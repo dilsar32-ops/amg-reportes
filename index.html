@@ -21746,7 +21746,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-28-R569';
+  const APP_BUILD = '2026-11-28-R570';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -45680,12 +45680,15 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return mejor;
   }
   // Las casas de Clientes (la misma lista de "¿De qué trabajo?") con su punto, si ya lo tienen.
+  // (r7) un punto repetido (cliGeoRepetidos: el mismo punto en casas distintas) cuenta como sin punto: «Aquí» no casa por él y
+  // trAquiUbicarFaltan lo vuelve a buscar con Apple.
   function trAquiCasas(){
-    let l = [], geo = {};
+    let l = [], geo = {}, rep = null;
     try{ l = clientesLeer(); }catch(e){ l = []; }
     try{ geo = cliGeoLeer(); }catch(e){ geo = {}; }
+    try{ rep = typeof cliGeoRepetidos === 'function' ? cliGeoRepetidos(geo) : null; }catch(e){ rep = null; }
     return l.map(c => {
-      const k = clienteClave(c), g = k ? geo[k] : null, ok = !!(g && Number.isFinite(+g.lat) && Number.isFinite(+g.lng));
+      const k = clienteClave(c), g = k ? geo[k] : null, ok = !!(g && Number.isFinite(+g.lat) && Number.isFinite(+g.lng)) && !(rep && rep.has(k));
       return { id: c.id, dir_key: k, nombre: c.nombre || '', direccion: c.direccion || '', telefono: c.telefono || '', lat: ok ? +g.lat : null, lng: ok ? +g.lng : null };
     });
   }
@@ -45726,16 +45729,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   // Las casas sin punto: Apple las ubica (hasta 60 por visita, con pausa; sin señal se deja para después). Se PARA en cuanto
   // una ubicada queda cerca del punto `fix` (así la casa de aquí no se queda detrás de otras 20). Devuelve cuántas ubicó.
-  async function trAquiUbicarFaltan(fix, maxM){
+  // (r7, vuelta 2) primero: llaves (dir_key) que van antes que todas (las casas dudosas de trAquiDudosas); no se para por «cerca»
+  // hasta haberlas pedido todas.
+  async function trAquiUbicarFaltan(fix, maxM, primero){
     const Loc = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Location;
     if(TR_AQUI_GEO_CORRIENDO || !isNative() || !Loc || typeof Loc.geocode !== 'function' || navigator.onLine === false){ trAquiBit('no ubica', { corriendo: TR_AQUI_GEO_CORRIENDO, online: navigator.onLine !== false, geocode: !!(Loc && Loc.geocode) }); return 0; }
     try{ if(visGeoCorriendo){ trAquiBit('no ubica: Visitas ubicando'); return 0; } }catch(e){}   // Visitas ya está ubicando: Apple pide calma
     // (R5) PRIMERO las casas que ya se trabajaron desde este teléfono (un plano o unas medidas guardadas, o el trabajo
     // abierto): la casa donde uno está parado casi siempre es una de esas, y así no se queda detrás de 20 clientes nuevos de
     // CompanyCam. Los puntos solo los guardaba el pin de Visitas, así que una casa escaneada hace días puede no tener punto.
-    const conTrabajo = trAquiCasasConTrabajo();
+    const conTrabajo = trAquiCasasConTrabajo(), prim = new Set(Array.isArray(primero) ? primero : []);
     const faltan = trAquiCasas().filter(c => c.direccion && c.dir_key && c.lat == null && !TR_AQUI_SIN_PUNTO[c.dir_key])
-      .map((c, i) => ({ c, i, p: conTrabajo.has(c.dir_key) ? 0 : 1 })).sort((a, b) => a.p - b.p || a.i - b.i).map(x => x.c).slice(0, TR_AQUI_GEO_MAX);
+      .map((c, i) => ({ c, i, p: prim.has(c.dir_key) ? -1 : conTrabajo.has(c.dir_key) ? 0 : 1 })).sort((a, b) => a.p - b.p || a.i - b.i).map(x => x.c).slice(0, TR_AQUI_GEO_MAX);
+    const nPrim = faltan.filter(c => prim.has(c.dir_key)).length;
     if(!faltan.length){ trAquiBit('nada que ubicar'); return 0; }
     TR_AQUI_GEO_CORRIENDO = true;
     let n = 0, errores = 0, porque = 'fin', reintento = false;
@@ -45745,8 +45751,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         try{
           const r = await Loc.geocode({ address: c.direccion });
           if(r && cliPuntoOk(r.lat, r.lng)){   // (R555) sin punto (null) no es el 0,0
-            cliGeoPoner(c.dir_key, +r.lat, +r.lng); n++;
-            if(fix && trAquiMasCercana(fix, [Object.assign({}, c, { lat: +r.lat, lng: +r.lng })], maxM)){ porque = 'cerca'; break; }
+            cliGeoPoner(c.dir_key, +r.lat, +r.lng, true, 'apple'); n++;   // (r7) el de Apple para esa dirección
+            if(k >= nPrim - 1 && fix && trAquiMasCercana(fix, [Object.assign({}, c, { lat: +r.lat, lng: +r.lng })], maxM)){ porque = 'cerca'; break; }
           }
           else TR_AQUI_SIN_PUNTO[c.dir_key] = 1;
         }catch(err){
@@ -45777,8 +45783,25 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     trAquiBit('clientes', { total: casas.length, conPunto: conPunto.length, nube: (typeof CLIENTES_NUBE !== 'undefined' ? CLIENTES_NUBE : null), geoNube: (typeof CLI_GEO_NUBE !== 'undefined' ? CLI_GEO_NUBE : null) });
     let r = trAquiMasCercana(fix, casas, maxM);
     trAquiBit('comparo', { casas: casas.length, conPunto: conPunto.length, acc: fix.acc, metros: r ? r.metros : null, masCerca: (() => { let m = null; conPunto.forEach(c => { const p = cliDistanciaPies(fix, c); if(p != null && (m == null || p * 0.3048 < m)) m = Math.round(p * 0.3048); }); return m; })() });
-    if(r) return r;
-    r = (await trAquiUbicarFaltan(fix, maxM)) ? trAquiMasCercana(fix, trAquiCasas(), maxM) : null;
+    // (r7, vuelta 2 de Tamiz) Las casas escondidas por punto repetido cuyo punto guardado queda MÁS cerca del teléfono que la ganadora
+    // (a `metros`): mientras Apple no diga dónde están de verdad, la ganadora no es segura. Apple las ubica primero y se compara otra
+    // vez; si la duda sigue (sin señal, Apple no la encontró), no se adivina: sin casa (como «no hay ninguna cerca»). Nunca truena.
+    const trAquiDudosas = (casas, metros) => {
+      try{
+        if(typeof cliGeoRepetidos !== 'function') return [];
+        const geo = cliGeoLeer(), rep = cliGeoRepetidos(geo);
+        if(!rep || !rep.size) return [];
+        return (casas || []).filter(c => c && c.lat == null && c.dir_key && rep.has(c.dir_key) && geo[c.dir_key]).filter(c => {
+          const p = cliDistanciaPies({ lat: +fix.lat, lng: +fix.lng }, { lat: +geo[c.dir_key].lat, lng: +geo[c.dir_key].lng });
+          return p != null && p * 0.3048 < +metros;
+        });
+      }catch(e){ return []; }
+    };
+    const dudosas = r ? trAquiDudosas(casas, r.metros) : [];
+    if(r && !dudosas.length) return r;
+    if(dudosas.length) trAquiBit('dudosas', { n: dudosas.length, metros: r.metros });
+    r = ((await trAquiUbicarFaltan(fix, maxM, dudosas.map(c => c.dir_key))) || dudosas.length) ? trAquiMasCercana(fix, trAquiCasas(), maxM) : null;
+    if(r && trAquiDudosas(trAquiCasas(), r.metros).length){ trAquiBit('sigue la duda', { metros: r.metros }); r = null; }
     trAquiBit(r ? 'encontrada tras ubicar' : 'nada cerca', r ? { metros: r.metros } : undefined);
     // (R7) RESPALDO SIN GEOCODIFICAR: Apple ya dijo la dirección del punto donde está parado (suggestAddress). Si esa calle y
     // ese número son los de UN cliente, es esa casa (un vecino tiene otro número). Vale aunque Apple no ubique direcciones.
@@ -45787,7 +45810,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const de = trAquiCasaDeTexto(fix.dir);
       const iguales = de ? trAquiCasas().filter(c => trAquiMismaCasaTexto(de, trAquiCasaDeTexto(c.direccion))) : [];
       trAquiBit('por dirección', { leida: !!de, iguales: iguales.length });
-      if(iguales.length === 1){ r = { casa: iguales[0], metros: 0, porDireccion: true }; if(iguales[0].dir_key) cliGeoPoner(iguales[0].dir_key, +fix.lat, +fix.lng); }
+      // (r7) el punto del teléfono no se guarda si cae encima de la casa de otro cliente (sería un punto repetido)
+      if(iguales.length === 1){ r = { casa: iguales[0], metros: 0, porDireccion: true }; if(iguales[0].dir_key && !(typeof cliGeoChoca === 'function' && cliGeoChoca(iguales[0], +fix.lat, +fix.lng))) cliGeoPoner(iguales[0].dir_key, +fix.lat, +fix.lng); }
     }
     return r;
   }
@@ -79838,7 +79862,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   const CLIENTES_DIAS = 15;
   const clienteVence = c => Math.max(+(c && c.at) || 0, +(c && c.nubeAt) || 0) + CLIENTES_DIAS * 86400000;
   const clientesLeer = () => { try{ if(cliEsDeOtra()) return []; const l = JSON.parse(localStorage.getItem(CLIENTES_KEY) || '[]'); return Array.isArray(l) ? l.filter(c => c && clienteVence(c) > Date.now()) : []; }catch(e){ return []; } };
-  const clientesEscribir = l => { try{ localStorage.setItem(CLIENTES_KEY, JSON.stringify(l)); const e = cliEmpresa(); if(e) localStorage.setItem(CLIENTES_EMPRESA_KEY, e); return true; }catch(e){ almacenLleno('los clientes'); return false; } };
+  const clientesEscribir = l => { try{ CLI_REP_VER++; }catch(e){} try{ localStorage.setItem(CLIENTES_KEY, JSON.stringify(l)); const e = cliEmpresa(); if(e) localStorage.setItem(CLIENTES_EMPRESA_KEY, e); return true; }catch(e){ almacenLleno('los clientes'); return false; } };
   const cliNorm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   // (31 oct 2026, el dueño: "si entra a CompanyCam, cómo buscar los clientes automáticamente") Lumi dice "abre CompanyCam en Anderson":
   // se busca el cliente en la lista de Clientes, se pregunta a CompanyCam por su proyecto y se abre ESE proyecto. Si no sale, se abre
@@ -80103,6 +80127,114 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const a = n(lat), b = n(lng);
     return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0);
   }
+  // ---- (28-nov-2026, agente Faro, r7) EL PUNTO REPETIDO. Con datos de verdad: seis clientes de cinco casas en cinco ciudades
+  // distintas tenían el MISMO punto en job_clients (a menos de 50 m), y el Mapa de trabajos los ponía uno encima del otro, en un
+  // lugar que no era ninguna de esas casas, con las rutas desde la bodega mal. Una regla, como cliPuntoOk: un punto que comparten,
+  // a 50 m o menos, dos o más clientes de casas DISTINTAS no es de fiar. cliGeoDe (y con él el mapa, Visitas y «Aquí») lo da por
+  // «sin punto» SIN borrarlo; la app lo vuelve a buscar con Apple y ese punto (marcado de: 'apple') reemplaza al de la nube por el
+  // PATCH de siempre (cliGeoSubir). Lo que NO es repetir: el mismo cliente (la misma llave), los apartamentos del mismo edificio
+  // (el mismo número y calle), la misma casa escrita con un error de dedo («Dover Ct» / «Donver ct»: el mismo número y la calle a
+  // una o dos letras, como rdmtCasaParecida), el mismo número con el mismo cliente, y dos vecinos de la misma calle con el mismo zip
+  // (casas pegadas: el agua pasa de una a la otra). Sin número de casa no se sabe: no cuenta. El punto que dio Apple para ESA dirección
+  // en este teléfono (de: 'apple') sí es de fiar aunque tenga un vecino cerca; el otro de la pareja, no.
+  // (vuelta 2 de Tamiz, 28-nov) Estar cerca NO basta: dos vecinos de verdad (de esquina, de atrás, un condominio) tienen puntos BUENOS
+  // a 30-50 m, y esconderlos dejaba la casa de «Aquí» detrás de otra y en la web «Sin ubicación» para siempre (la marca de Apple no
+  // viaja a la nube). Ahora un punto es repetido SOLO si, entre las casas distintas a 50 m o menos, pasa una de estas:
+  //   a) los zips se conocen y son distintos (el caso de verdad: cinco ciudades en el mismo punto);
+  //   b) son 3 casas distintas o más, todas a 50 m o menos una de la otra;
+  //   c) dos casas distintas a 5 m o menos (el MISMO punto, no un vecino).
+  // Y no son casas distintas, si los zips no chocan: la misma calle (vecinos, aunque falte el zip), ni el mismo número con la calle
+  // casi igual («123 N Ficticia St» / «123 Ficticia St», «45 Ficticia» / «45 Ficticia St», «Ct» / «Cir»: el núcleo de la calle).
+  // ¿Dos calles de cliCasa que son la misma con un error de dedo? La misma clase (Ct, Dr...), la misma orientación, los mismos números,
+  // y el nombre a 1 letra (4 o 5 letras) o a 2 (6 o más); con menos de 4 letras, nunca (lo mismo que rdmtCasaParecida).
+  function cliCallesParecidas(x, y){
+    const parte = s => {
+      const p = String(s || '').split(' ').filter(Boolean); let pre = '', post = '';
+      if(p.length > 2 && CLI_ORIENTA.has(p[p.length - 1])) post = p.pop();
+      if(p.length > 2 && CLI_ORIENTA.has(p[0])) pre = p.shift();
+      const tipo = (p.length > 1 && CLI_TIPO_CALLE.has(p[p.length - 1])) ? p.pop() : '';
+      return { pre, post, tipo, nombre: p.join(' ') };
+    };
+    const a = parte(x), b = parte(y);
+    if(!a.tipo || a.tipo !== b.tipo || a.pre !== b.pre || a.post !== b.post || !a.nombre || !b.nombre) return false;
+    if(a.nombre.replace(/[^0-9]/g, '') !== b.nombre.replace(/[^0-9]/g, '')) return false;
+    const corta = Math.min(a.nombre.replace(/[^a-z]/g, '').length, b.nombre.replace(/[^a-z]/g, '').length);
+    return corta >= 4 && rdmtDistancia(a.nombre, b.nombre) <= (corta < 6 ? 1 : 2);
+  }
+  // a, b: { k, direccion, nombre } con su casa (cliCasa) ca, cb. true = pueden tener el mismo punto (no son casas distintas).
+  // (vuelta 2) Con zips que chocan (se conocen los dos y son distintos) siempre son casas distintas.
+  function cliPuedenCompartir(a, b, ca, cb){
+    if(a.k === b.k || !ca || !cb) return true;
+    const zipDe = (d, c) => { const z = visZip(d); return (z && z !== String(c.num)) ? z : ''; };   // (R555) el número de casa no es zip
+    const za = zipDe(a.direccion, ca), zb = zipDe(b.direccion, cb);
+    if(za && zb && za !== zb) return false;
+    if(ca.num !== null && ca.num === cb.num){
+      const na = cliNorm(a.nombre), nb = cliNorm(b.nombre);
+      // (vuelta 2) el nombre de la calle sin la clase ni la orientación («n ficticia st» -> ficticia): el de una empieza con el de la
+      // otra («ficticia» / «ficticia lake»: la ciudad sin coma se pega a la calle). Vacío (la calle es solo «Ridge Rd»): no se sabe.
+      const nu = s => String(s || '').split(' ').filter(w => w && !CLI_TIPO_CALLE.has(w) && !CLI_ORIENTA.has(w));
+      let x = nu(ca.calle), y = nu(cb.calle); if(x.length > y.length){ const t = x; x = y; y = t; }
+      const nucleo = x.length > 0 && x.every((w, i) => w === y[i]);
+      if((na && na === nb) || cliCallesParecidas(ca.calle, cb.calle) || nucleo) return true;   // la misma casa escrita de dos maneras
+    }
+    if(ca.calle === cb.calle) return true;   // la misma casa, el mismo edificio (cliMismaCasa) o vecinos de la misma calle, con el zip igual o sin zip
+    return false;
+  }
+  // Pura. ps: [{ k, lat, lng, direccion, nombre, apple }] -> Set de las llaves cuyo punto es repetido (las reglas a, b, c de arriba).
+  function cliPuntosRepetidos(ps){
+    const M = 50, PEGADO = 5, out = new Set();
+    const l = (ps || []).filter(p => p && p.k && cliPuntoOk(p.lat, p.lng)).map(p => ({ p, lat: +p.lat, lng: +p.lng, c: cliCasa(p.direccion) }))
+      .filter(x => x.c).sort((a, b) => a.lat - b.lat);
+    l.forEach(x => { const z = visZip(x.p.direccion); x.z = (z && z !== String(x.c.num)) ? z : ''; x.v = []; });   // el zip (R555)
+    const dLat = M / 111000;                                                                // un poco más de 50 m en grados de latitud
+    for(let i = 0; i < l.length; i++){
+      const dLng = dLat / Math.max(0.1, Math.cos(l[i].lat * Math.PI / 180));
+      for(let j = i + 1; j < l.length && l[j].lat - l[i].lat <= dLat; j++){
+        const a = l[i], b = l[j];
+        if(Math.abs(a.lng - b.lng) > dLng) continue;
+        const pies = cliDistanciaPies(a, b);
+        if(pies == null || pies * 0.3048 > M || cliPuedenCompartir(a.p, b.p, a.c, b.c)) continue;
+        a.v.push({ o: b, m: pies * 0.3048 }); b.v.push({ o: a, m: pies * 0.3048 });     // casas distintas a 50 m o menos
+      }
+    }
+    const distintas = (x, y) => x.v.some(w => w.o === y);
+    l.forEach(x => {
+      if(x.p.apple || !x.v.length) return;
+      if(x.v.some(w => w.m <= PEGADO || (x.z && w.o.z && x.z !== w.o.z))                    // c) el mismo punto; a) zips distintos
+        || x.v.some((w, i) => x.v.some((u, j) => j > i && distintas(w.o, u.o)))) out.add(x.p.k);   // b) tres casas distintas o más
+    });
+    return out;
+  }
+  // Los puntos del teléfono con la dirección de su casa (la de Clientes; si ya no está en Clientes, la de sus visitas). Una llave
+  // sin dirección conocida no se juzga.
+  function cliGeoPuntos(geo){
+    const dir = new Map();
+    try{ clientesLeer().forEach(c => { const k = clienteClave(c); if(k && c.direccion && !dir.has(k)) dir.set(k, { direccion: c.direccion, nombre: c.nombre || '' }); }); }catch(e){}
+    try{ visLeer().forEach(v => { if(v && v.dir_key && v.direccion && !dir.has(v.dir_key)) dir.set(v.dir_key, { direccion: v.direccion, nombre: v.cliente || '' }); }); }catch(e){}
+    const ps = [];
+    Object.keys(geo || {}).forEach(k => { const g = geo[k], d = dir.get(k); if(g && d && cliPuntoOk(g.lat, g.lng)) ps.push({ k, lat: +g.lat, lng: +g.lng, direccion: d.direccion, nombre: d.nombre, apple: g.de === 'apple' }); });
+    return ps;
+  }
+  // Las llaves con punto repetido, de una vez (se vuelve a contar si cambian los puntos o Clientes, o al minuto). Nunca truena.
+  var CLI_REP = null, CLI_REP_VER = 0, CLI_GEO_LEIDO = null;   // (vuelta 2) CLI_GEO_LEIDO: lo último que leyó cliGeoDe
+  function cliGeoRepetidos(geo){
+    try{
+      const m = geo || cliGeoLeer(), firma = cliGeoKey() + '|' + (CLI_REP_VER | 0);
+      if(CLI_REP && CLI_REP.firma === firma && Date.now() - CLI_REP.at < 60000) return CLI_REP.set;
+      const set = cliPuntosRepetidos(cliGeoPuntos(m));
+      CLI_REP = { firma, at: Date.now(), set };
+      return set;
+    }catch(e){ return new Set(); }
+  }
+  // ¿El punto (lat, lng) para la casa c ({dir_key, direccion, nombre}) caería encima de otra casa? (para no guardarlo)
+  function cliGeoChoca(c, lat, lng){
+    try{
+      if(!c || !c.dir_key || !cliPuntoOk(lat, lng)) return false;
+      const ps = cliGeoPuntos(cliGeoLeer()).filter(p => p.k !== c.dir_key);
+      ps.push({ k: c.dir_key, lat: +lat, lng: +lng, direccion: c.direccion || '', nombre: c.nombre || '', apple: false });
+      return cliPuntosRepetidos(ps).has(c.dir_key);
+    }catch(e){ return false; }
+  }
   // (R555) al leer se quitan los puntos malos que ya quedaron en el teléfono (y se guarda sin ellos): esa casa vuelve a
   // «sin punto», así el punto de la nube o el de Apple la llenan por el camino de siempre.
   function cliGeoLeer(){
@@ -80115,11 +80247,24 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       return m;
     }catch(e){ return {}; }
   }
-  function cliGeoEscribir(m){ try{ localStorage.setItem(cliGeoKey(), JSON.stringify(m)); }catch(e){} }
-  function cliGeoDe(k){ const g = cliGeoLeer()[k]; return (g && cliPuntoOk(g.lat, g.lng)) ? g : null; }
-  function cliGeoPoner(k, lat, lng, subir){
+  function cliGeoEscribir(m){ try{ localStorage.setItem(cliGeoKey(), JSON.stringify(m)); }catch(e){} try{ CLI_REP_VER++; }catch(e){} }
+  // (r7) un punto repetido (cliGeoRepetidos) = sin punto; se queda guardado
+  // (vuelta 2) cliGeoDe va una vez por casa (el mapa, Visitas): el JSON se lee de nuevo solo si lo guardado cambió (otra cadena);
+  // ese objeto solo se lee (cliGeoDe da una copia del punto).
+  function cliGeoDe(k){
+    let m = null;
+    try{
+      const key = cliGeoKey(), raw = localStorage.getItem(key);
+      if(CLI_GEO_LEIDO && CLI_GEO_LEIDO.key === key && CLI_GEO_LEIDO.raw === raw) m = CLI_GEO_LEIDO.m;
+      else { m = cliGeoLeer(); CLI_GEO_LEIDO = { key, raw: localStorage.getItem(key), m }; }
+    }catch(e){ m = cliGeoLeer(); }
+    const g = m[k];
+    return (g && cliPuntoOk(g.lat, g.lng) && !(typeof cliGeoRepetidos === 'function' && cliGeoRepetidos(m).has(k))) ? Object.assign({}, g) : null;
+  }
+  // (r7) de: 'apple' = el punto que Apple dio para esa dirección (visGeocodificar, trAquiUbicarFaltan): de fiar aunque tenga un vecino cerca
+  function cliGeoPoner(k, lat, lng, subir, de){
     if(!k || !cliPuntoOk(lat, lng)) return;
-    const m = cliGeoLeer(); m[k] = { lat: +lat, lng: +lng, at: Date.now() }; cliGeoEscribir(m);
+    const m = cliGeoLeer(); m[k] = Object.assign({ lat: +lat, lng: +lng, at: Date.now() }, de === 'apple' ? { de } : {}); cliGeoEscribir(m);
     if(subir !== false) cliGeoSubir(k, +lat, +lng);
   }
   async function cliGeoSubir(k, lat, lng){
@@ -80207,10 +80352,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(!Array.isArray(pag)) return false;
         // El punto que ya buscó otro teléfono llega con el cliente: aquí ya no se busca.
         const geo = cliGeoLeer(); let hayGeo = false;
+        // (r7) el punto repetido del teléfono tampoco detiene al de la nube, si la nube ya trae otro (el de Apple de otro teléfono)
+        let rep = null; try{ rep = typeof cliGeoRepetidos === 'function' ? cliGeoRepetidos(geo) : null; }catch(e){ rep = null; }
         // (R555) solo un punto bueno (el null de la nube no es el 0,0); y si el del teléfono está malo, el de la nube lo reemplaza
         pag.forEach(f => {
           const ya = (f && f.dir_key) ? geo[f.dir_key] : null;
-          if(f && f.dir_key && cliPuntoOk(f.lat, f.lng) && !(ya && cliPuntoOk(ya.lat, ya.lng))){ geo[f.dir_key] = { lat: +f.lat, lng: +f.lng, at: Date.now() }; hayGeo = true; }
+          const yaOk = !!(ya && cliPuntoOk(ya.lat, ya.lng)) && !(rep && rep.has(f.dir_key) && (+f.lat !== +ya.lat || +f.lng !== +ya.lng));
+          if(f && f.dir_key && cliPuntoOk(f.lat, f.lng) && !yaOk){ geo[f.dir_key] = { lat: +f.lat, lng: +f.lng, at: Date.now() }; hayGeo = true; }
         });
         if(hayGeo) cliGeoEscribir(geo);
         remotas.push(...pag);
@@ -80663,7 +80811,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       for(const c of faltan){
         try{
           const r = await Loc.geocode({ address: c.direccion });
-          if(r && cliPuntoOk(r.lat, r.lng)) cliGeoPoner(c.dir_key, +r.lat, +r.lng);   // (R555) sin punto (null) no es el 0,0
+          if(r && cliPuntoOk(r.lat, r.lng)) cliGeoPoner(c.dir_key, +r.lat, +r.lng, true, 'apple');   // (R555) sin punto (null) no es el 0,0; (r7) de Apple
         }catch(err){
           if(err && (err.code === 'red' || err.errorMessage === 'red')) break;      // sin senal: se deja para despues
         }
@@ -97332,6 +97480,16 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   var RDMT_ETAPAS = { instalacion: ['Instalación', 1], secando: ['Secando', 2], parcial: ['Retiro parcial', 3], pickup: ['Pick up', 4], nuevo: ['Nuevo · falta instalar', 0] };
   function rdmtNorm(x){ return String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
   function rdmtMismoNombre(a, b){ return !!a && !!b && (a === b || a.indexOf(b + ' ') === 0 || b.indexOf(a + ' ') === 0); }
+  // (r7, vuelta 2) ¿podría ser? (para ver si hay DUDA, no para juntar): rdmtMismoNombre, o el mismo primer nombre y lo demás que
+  // empieza igual palabra por palabra («harold p» / «harold perez»). Normalizados (rdmtNorm).
+  function rdmtNombreCabe(a, b){
+    if(rdmtMismoNombre(a, b)) return true;
+    if(!a || !b) return false;
+    const x = a.split(' '), y = b.split(' ');
+    if(x[0] !== y[0]) return false;
+    for(let i = 1; i < Math.min(x.length, y.length); i++) if(x[i].indexOf(y[i]) !== 0 && y[i].indexOf(x[i]) !== 0) return false;
+    return true;
+  }
   // "5512 Oak Terrace Dr, Apt 204, Alexandria, VA 22310" -> "Alexandria"
   function rdmtCiudad(dir){
     const p = String(dir || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -97413,9 +97571,15 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const esMio = v => (!!uid && v.creado === uid) || gente(v).some(p => yo.some(n => rdmtMismoNombre(n, p)));
     const vs = (o.visitas || []).filter(v => v && !v.borrado && v.dir_key && v.fecha);
     // (r6 ronda 2) las cuentas que se conocen: las de los grupos y quien llenó cada visita (por -> creado)
-    const cuentas = [];
-    (o.grupos || []).forEach(g => (g && Array.isArray(g.miembros) ? g.miembros : []).forEach(x => { if(x && x.user_id && x.nombre) cuentas.push({ user_id: x.user_id, nombre: x.nombre }); }));
-    vs.forEach(v => { if(v.creado && v.por) cuentas.push({ user_id: v.creado, nombre: v.por }); });
+    // (r7) primero las del equipo con todos sus nombres (o.perfiles = rdmtPerfilesDe: la cuenta y su alias; solo el manager las lee)
+    // y la mía con los míos (o.nombres: la cuenta y mi alias). Una cuenta quitada no entra por ningún lado.
+    const perf = o.perfiles || {}, fuera = new Set(Array.isArray(perf.fuera) ? perf.fuera.map(String) : []), cuentas = [];
+    (Array.isArray(perf.cuentas) ? perf.cuentas : []).forEach(x => { if(x && x.user_id && x.nombre && !fuera.has(String(x.user_id))) cuentas.push(x); });
+    if(uid && !fuera.has(String(uid))){ const ms = (o.nombres || []).map(x => String(x || '').trim()).filter(Boolean); ms.forEach(x => cuentas.push({ user_id: uid, nombre: x, muestra: ms[0] })); }
+    (o.grupos || []).forEach(g => (g && Array.isArray(g.miembros) ? g.miembros : []).forEach(x => { if(x && x.user_id && x.nombre && !fuera.has(String(x.user_id))) cuentas.push({ user_id: x.user_id, nombre: x.nombre }); }));
+    vs.forEach(v => { if(v.creado && v.por && !fuera.has(String(v.creado))) cuentas.push({ user_id: v.creado, nombre: v.por }); });
+    // quién fue en una visita; la que llenó una cuenta quitada se busca por el nombre
+    const quienVis = v => { const d = v.data || {}; return fuera.has(String(v.creado || '')) ? rdmtPersona(d.leader || v.por, '', '', cuentas) : rdmtPersona(d.leader, v.creado, v.por, cuentas); };
     const idosLL = (o.idos || []).filter(x => x && x.fecha && x.n);
     // como «Hoy»: estuvo hoy = una visita guardada hoy, o el GPS 10 min o más, o una foto (rutaLeer)
     const ruta = (o.ruta || []).filter(e => e && e.k && e.f === hoy && (e.o !== 'gps' || (+e.t1 - +e.t0) >= 10 * 60000));
@@ -97449,7 +97613,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const pt = rdmtPunto(geo(c.dir_key, c.direccion));
       // (r6 ronda 2) quién fue, desde que se puso el equipo: las visitas de la casa y los labor logs con su dirección
       const ini = String(racha[0].fecha).slice(0, 10);
-      const idos = deCasa.filter(v => String(v.fecha).slice(0, 10) >= ini).map(v => { const p = rdmtPersona((v.data || {}).leader, v.creado, v.por, cuentas); return p && { id: p.id, n: p.n, f: v.fecha, at: v.at }; })
+      const idos = deCasa.filter(v => String(v.fecha).slice(0, 10) >= ini).map(v => { const p = quienVis(v); return p && { id: p.id, n: p.n, f: v.fecha, at: v.at }; })
         .concat(idosLL.filter(x => String(x.fecha) >= ini && misma(x, c)).map(x => { const p = rdmtPersona(x.n, '', '', cuentas); return p && { id: p.id, n: p.n, f: x.fecha, at: 0 }; }));
       trabajos.push({ k: 'c:' + c.dir_key, tipo: 'activo', gente: rdmtGente(idos.filter(Boolean), hoy), cliente: c.cliente, direccion: c.direccion, dir_key: c.dir_key, ciudad: rdmtCiudad(c.direccion),
         lat: pt ? pt.lat : null, lng: pt ? pt.lng : null, dia: dias(racha[0].fecha) + 1, etapa, paso: RDMT_ETAPAS[etapa][1], quedan: q, retiro: q <= 0 ? String(ult.fecha).slice(0, 10) : '',
@@ -97653,13 +97817,60 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // separa del mapa. Turquesa claro y azul oscuro se separan por lo claro. Con más de 8 personas en el mismo mapa se repiten.
   var RDMT_PERSONAS = ['#e8590c', '#fcc419', '#2f9e44', '#22b8cf', '#1864ab', '#ae3ec9', '#faa2c1', '#000000'];   // naranja, amarillo, verde, turquesa, azul, morado, rosa, negro
   var RDMT_CLAROS = ['#fcc419', '#22b8cf', '#faa2c1'];   // en estos el número va oscuro (blanco no se leería)
-  // la persona: la cuenta que la llenó si el nombre es el suyo; si no, la cuenta con ese nombre (cuentas: [{user_id, nombre}]); sin cuenta, el nombre
+  // la persona: la cuenta que la llenó si el nombre es el suyo; si no, la cuenta con ese nombre (cuentas: [{user_id, nombre, muestra?}]); sin cuenta, el nombre
+  // (28-nov, r7) Con datos de verdad la misma persona salía dos veces, con dos colores: su cuenta se llama «Aroldo» y su alias de labor
+  // log (profiles.labor_alias) es «Harold»; él llena sus visitas (por = Aroldo) pero escribe «Harold» de líder. Ahora cada cuenta trae
+  // todos sus nombres (rdmtPerfilesDe: full_name y labor_alias) y sale con el nombre de la cuenta (muestra). El orden:
+  //   1. el nombre es uno de los de quien la llenó (el que guardó la visita o los de su cuenta) -> quien la llenó;
+  //   2. el nombre es, tal cual, el de UNA sola cuenta -> esa (le gana a «empieza igual» con quien la llenó: «Juan Lopez» no es «Juan»);
+  //   3. empieza igual que uno de los de quien la llenó -> quien la llenó (como antes: «Tomás» / «Tomás Rivas»);
+  //   4. empieza igual que el de UNA sola cuenta -> esa. Si son dos cuentas («Juan» con «Juan Perez» y «Juan Lopez»), no se adivina:
+  //      el nombre mismo (n:…). Así dos personas que se llaman parecido nunca se juntan.
+  // (vuelta 2 de Tamiz) «Empieza igual» solo sin duda: si el nombre le podría quedar a otra cuenta (rdmtNombreCabe: «Harold P» con
+  // «Harold Perez»), a nadie (a quien la llenó, solo si es su nombre más corto: «Nico» de Nico Vega); nunca por el alias («Harold P»
+  // no es Aroldo por su alias «Harold»); y a una
+  // cuenta de profiles (perfil: se conocen TODOS sus nombres) solo si lo escrito es su nombre y algo más («Aroldo Gonzalez» -> Aroldo),
+  // no si es más corto: «Jose», un temporal sin cuenta, no es «Jose Martinez». Sin profiles (la cuadrilla) queda como antes.
   function rdmtPersona(nombre, creado, por, cuentas){
-    const n = rdmtNorm(nombre || por);
-    if(!n) return creado ? { id: String(creado), n: String(por || '') } : null;
-    if(creado && (!por || rdmtMismoNombre(n, rdmtNorm(por)))) return { id: String(creado), n: String(nombre || por) };
-    const c = (cuentas || []).find(x => x && x.user_id && rdmtMismoNombre(n, rdmtNorm(x.nombre)));
-    return { id: c ? String(c.user_id) : 'n:' + n, n: String(nombre || por) };
+    const cs = (cuentas || []).filter(x => x && x.user_id), id0 = creado ? String(creado) : '';
+    const muestra = id => { const c = cs.find(x => String(x.user_id) === id && x.muestra); return c ? String(c.muestra) : ''; };
+    const n = rdmtNorm(nombre || por), escrito = String(nombre || por || '');
+    if(!n) return id0 ? { id: id0, n: muestra(id0) || String(por || '') } : null;
+    const de = id => ({ id, n: muestra(id) || escrito });
+    const suyos = id0 ? [rdmtNorm(por)].concat(cs.filter(x => String(x.user_id) === id0).map(x => rdmtNorm(x.nombre))).filter(Boolean) : [];
+    if(id0 && (!por || suyos.includes(n))) return de(id0);
+    const ids = f => [...new Set(cs.filter(x => f(rdmtNorm(x.nombre))).map(x => String(x.user_id)))];
+    const igual = ids(m => m === n);
+    if(igual.length === 1) return de(igual[0]);
+    if(!igual.length){
+      const cabe = ids(m => rdmtNombreCabe(n, m));                                         // todas las cuentas a las que les podría quedar
+      // quien la llenó: su nombre más corto («Nico» de Nico Vega) es él; uno más largo que el suyo («Harold P» de Aroldo, alias Harold)
+      // solo si no le podría quedar a otra cuenta («Harold Perez»)
+      if(id0 && (suyos.some(m => m.indexOf(n + ' ') === 0) || (suyos.some(m => rdmtMismoNombre(n, m)) && cabe.every(u => u === id0)))) return de(id0);
+      const parecido = ids(m => rdmtMismoNombre(n, m));
+      if(parecido.length === 1 && cabe.length === 1 && cabe[0] === parecido[0]){
+        const u = parecido[0], conPerfil = cs.some(x => String(x.user_id) === u && x.perfil);
+        if(cs.some(x => { if(String(x.user_id) !== u || x.alias) return false; const m = rdmtNorm(x.nombre);
+          return n.indexOf(m + ' ') === 0 || (!conPerfil && m.indexOf(n + ' ') === 0); })) return de(u);
+      }
+    }
+    return { id: 'n:' + n, n: escrito };
+  }
+  // (r7) las filas de profiles (id, full_name, labor_alias, status) -> { cuentas: [{user_id, nombre, muestra}], fuera: [id] }. Cada
+  // cuenta una vez por cada nombre suyo (la cuenta y el alias), y sale con el de la cuenta. Las quitadas (status 'removed') no
+  // entran: un duplicado quitado («Aroldo Gonzalez») no se queda con el nombre del de verdad; de ellas solo queda el id (fuera).
+  function rdmtPerfilesDe(filas){
+    const cuentas = [], fuera = [];
+    (Array.isArray(filas) ? filas : []).forEach(p => {
+      if(!p || !p.id) return;
+      if(p.status === 'removed'){ fuera.push(String(p.id)); return; }
+      const full = String(p.full_name || '').trim(), al = String(p.labor_alias || '').trim(), muestra = full || al;
+      if(full) cuentas.push({ user_id: String(p.id), nombre: full, muestra, perfil: true });
+      if(al) cuentas.push({ user_id: String(p.id), nombre: al, muestra, perfil: true, alias: true });
+    });
+    // (vuelta 2, BAJO 6 de Tamiz) sin la columna status en NINGUNA fila no se sabe cuáles son quitadas: no se usa la lista (como sin profiles)
+    if(Array.isArray(filas) && filas.some(p => p && p.id) && !filas.some(p => p && typeof p === 'object' && 'status' in p)) return { cuentas: [], fuera: [] };
+    return { cuentas, fuera };
   }
   // [{id, n, f, at}] -> [{id, n, f, veces}], el último que fue primero. Lo escrito para más adelante (el pick up de otro día) no cuenta.
   function rdmtGente(idos, hoy){
@@ -97754,6 +97965,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
                  nRutas: 3, rutaGrupo: {}, rutaSel: -1, armar: [], armarHist: [], pie: null, lineas: [], firmaK: '',
                  // (r6 ronda 2) el color de los puntos (por ruta o grupo / por persona), la leyenda y quién fue según los labor logs (solo en la memoria)
                  colorPor: 'ruta', leyenda: true, idos: [], idosAt: 0,
+                 // (r7) los nombres de cada cuenta del equipo (rdmtPerfilesDe: la cuenta y su alias; solo el manager; solo en la memoria)
+                 perfiles: null, perfilesAt: 0, perfilesCo: '',
                  // (r6 ronda 3) la barra A: la hoja chica abierta (filtros / color / notas / mandar / grupo / nota) y lo de mandar;
                  // las notas de la casa (solo en la memoria: nunca en el teléfono) y la que se está escribiendo
                  panel: '', R: [], enviando: false, mandarRes: null, armarGrupo: '', verGrupo: '', entro: false,
@@ -97792,6 +98005,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
           if(rl.ok){ const ls = await rl.json(), m = {}; (Array.isArray(ls) ? ls : []).forEach(l => { if(l && l.card_id) m[l.card_id] = l; }); RDMT.lugares = m; }
         }catch(e){}
       }
+      // (r7) los nombres de cada cuenta, a la vez que los labor logs (no espera a nadie y nunca truena)
+      const perfilesVa = (rdmtSoyJefe() && (Date.now() - RDMT.perfilesAt > 5 * 60000 || RDMT.perfilesCo !== rdmtCo())) ? rdmtPerfilesCargar() : null;
       // (r6 ronda 2) quién fue según los labor logs (solo el manager; solo los turnos: payload->s, sin tarifa ni dinero; solo en la memoria)
       if(rdmtSoyJefe() && Date.now() - RDMT.idosAt > 5 * 60000){
         try{
@@ -97800,11 +98015,25 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
           if(rl.ok){ RDMT.idos = rdmtIdosDe(await rl.json()); RDMT.idosAt = Date.now(); }
         }catch(e){}
       }
+      if(perfilesVa) await perfilesVa;
       return true;
     }catch(e){ return false; }
     finally{ RDMT.cargando = false; }
   }
   const rdmtSoyJefe = () => { try{ return typeof isManagerDe === 'function' ? isManagerDe('restauracion') : isManager(); }catch(e){ return false; } };
+  // (28-nov, r7) LOS NOMBRES DE CADA CUENTA: full_name y labor_alias (el «Harold» del labor log es la cuenta «Aroldo»). Solo esas
+  // cuatro columnas (nunca teléfono ni código), solo de esta compañía, solo el manager (la nube no le deja ver a los demás las cuentas
+  // de otros) y solo en la memoria. Si falla, el mapa sigue como antes y se vuelve a pedir en 5 minutos.
+  const rdmtCo = () => { try{ return String((SES && SES.company_id) || ''); }catch(e){ return ''; } };
+  async function rdmtPerfilesCargar(){
+    RDMT.perfilesAt = Date.now();
+    try{
+      const co = rdmtCo(); if(!co) return false;
+      const r = await authFetch('/rest/v1/profiles?select=id,full_name,labor_alias,status&company_id=eq.' + encodeURIComponent(co), { headers: cloudHeaders() });
+      if(r.ok){ const filas = await r.json(); if(rdmtCo() === co){ RDMT.perfiles = rdmtPerfilesDe(filas); RDMT.perfilesCo = co; return true; } }
+    }catch(e){}
+    return false;
+  }
   function rdmtGeo(k, dir){ try{ return cliGeoDe(k) || (dir ? cliGeoDe(cliNorm(dir)) : null); }catch(e){ return null; } }
   // (R555) la casa para rdmtCasaParecida: número, calle partida en nombre / clase (Ct, Dr...) / orientación, zip y apartamento.
   // Sin número de casa o sin la clase de calle no se adivina nada (null).
@@ -97856,7 +98085,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     try{
       return rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: RDMT.grupos || [],
         turnos: RDMT.turnos || [], lugares: RDMT.lugares || {}, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(), geo: rdmtGeo, mismaCasa: visMismaCasa, enSitio: visEnSitio, casaDe: rdmtCasaDe,
-        idos: RDMT.idos || [], mandadas: rdmtSoyJefe() ? null : rdmtMandadasOk(todayStr()) });
+        idos: RDMT.idos || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtMandadasOk(todayStr()) });
     }catch(e){ console.warn('rdmtDatos', e); return { trabajos: [], grupos: [], misGrupos: [], personas: [] }; }
   }
 
@@ -99522,7 +99751,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   window.__rdmt = { calcular: rdmtCalcular, filtrar: rdmtFiltrar, paradas: rdmtParadas, ruta: rdmtRuta, google: rdmtGoogle, apple: rdmtApple, ciudad: rdmtCiudad, pintar: rdmtPintar, estado: () => RDMT, rdtg: RDTG, rdtgHtml, rdtgQueDijo,
     sugerir: rdmtSugerir, rutaGrupos: rdmtRutaGrupos, rutaColores: rdmtRutaColores, tramos: rdmtTramos, largo: rdmtLargo, mover: rdmtMover, rumbo: rdmtRumbo, gris: RDMT_GRIS,
     modo: rdmtModo, modoPoner: rdmtModoPoner, hojaPx: rdmtHojaPx, bodegaAqui: rdmtBodegaAqui, bodegaPoner: rdmtBodegaPoner, armarTocar: rdmtArmarTocar, armarOrdenar: rdmtArmarOrdenar, encuadrar: rdmtEncuadrar,
-    gente: rdmtGente, persona: rdmtPersona, cortos: rdmtCortos, idosDe: rdmtIdosDe, avisoMgr: rdmtAvisoMgr, rutaMensaje: rdmtRutaMensaje, mandarRuta: rdmtMandarRuta, mandarTodas: rdmtMandarTodas,
+    gente: rdmtGente, persona: rdmtPersona, perfilesDe: rdmtPerfilesDe, perfilesCargar: rdmtPerfilesCargar, cortos: rdmtCortos, idosDe: rdmtIdosDe, avisoMgr: rdmtAvisoMgr, rutaMensaje: rdmtRutaMensaje, mandarRuta: rdmtMandarRuta, mandarTodas: rdmtMandarTodas,
     mandadas: rdmtMandadas, rutaCardHtml: rdmtRutaCardHtml, rutasHoy: rdmtRutasHoy, datos: rdmtDatos,
     notasCasa: rdmtNotasCasa, notasLista: rdmtNotasLista, notasPend: rdmtNotasPend, notaTexto: rdmtNotaTexto, rutaDeHoy: rdmtRutaDeHoy, notaSubir: rdmtNotaSubir,
     notaHecho: rdmtNotaHecho, notasCargar: rdmtNotasCargar, notaAbrir: rdmtNotaAbrir, notaGuardar: rdmtNotaGuardar, teclado: rdmtTeclado, barra: rdmtBarra,
