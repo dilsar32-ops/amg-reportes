@@ -21854,7 +21854,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R574';
+  const APP_BUILD = '2026-11-29-R575';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -91725,7 +91725,7 @@ const LUMI_LABOR_READ = (() => {
     .replace(/\s{2,}/g,' ').trim();
   // Lo VAGO: "leelos", "muestramelos". Solo cuenta si VENIAMOS hablando de labor logs; si no,
   // son los mensajes, que es lo que el dijo que quiere decir por defecto.
-  const VAGO=/^(?:leelos|leemelos|leelas|leemelas|muestramelos|muestramelas|ensenamelos|ensenamelas|dimelos|pasamelos|mandamelos|read them|show them)$/;
+  const VAGO=/^(?:leelos|leemelos|leelas|leemelas|muestramelos|muestramelas|ensenamelos|ensenamelas|dimelos|pasamelos|mandamelos|read them|show them|muestramelo|muestramela|ensenamelo|ensenamela|quiero verlos|quiero verlas|dejame verlos|dejame verlas|verlos|verlas|show it to me|show me them)$/;   // (Bitácora 28-nov) + el singular: «Muéstramelo» (19-nov en vivo) no pegaba
   function parse(text,today,area=null,tema=null) {
     let t=dictado(norm(String(text||'').replace(/\.{2,}|…/g,' '))).replace(/^(?:hey |hola |oye )?lumi\s*/,'').replace(/^(?:oye|hola|hey)\s+/, '').replace(/^(?:por favor|please)\s+/, '').replace(/\.$/,'');
     // EXAMEN A CIEGAS A (12-nov-2026, 62%). Entendia la frase limpia y se caia con lo que va
@@ -91838,6 +91838,23 @@ const LUMI_LABOR_READ = (() => {
     // si dice "al grupo" o "a todos", esto no lo toca -- esa es otra orden.
     if(!/\b(?:al grupo|a todos|al chat|to the group|al equipo)\b/.test(t))
       t=t.replace(/^(?:mandame|enviame|pasame|echame|mandemelos|mandemelas)\s+/,'muestrame ');
+    // (Bitácora, 28-nov-2026) FILTRAR LAS HOJAS. En vivo: «muéstrame los no enviados» (11-nov), «no, muéstrame solo los que no
+    // han sido enviados» (12-nov), «muéstrame los labor log que devolví» (10-nov). «No enviados» se leía ENVIADOS (ganaba la
+    // palabra «enviados») y sin decir «labor logs» no se entendía aunque veníamos hablando de eso.
+    // 1) «no, muéstrame…» es corregirse, no un «no».
+    t=t.replace(/^no (?=(?:muestrame|ensename|solo|solamente|nada mas|nomas)\b)/,'');
+    // 2) Cómo dice cada filtro, a la forma que el resto del lector ya entiende.
+    // («los que no HAN mandado» son PERSONAS que no han mandado su hoja: ese no se toca.)
+    t=t.replace(/\b(los|las|labor logs?) (?:que )?(?:todavia |aun )?no (?:han sido |ha sido |se han |se ha |he |hemos )?(?:enviad|mandad)[oa]s?(?: (?:al grupo|todavia|aun|ya))*(?=\s|$)/g,'$1 sin enviar')
+       .replace(/\b(los|las|labor logs?) que (?:ya )?(?:mande|envie|mandamos|enviamos|se mandaron|se enviaron|salieron)(?: al grupo)?(?=\s|$)/g,'$1 enviados')
+       .replace(/\b(los|las|labor logs?) (?:que )?(?:regrese|regresamos|regresad[oa]s?|devueltas)(?=\s|$)/g,'$1 devueltos')
+       .replace(/\benviadas\b/g,'enviados').replace(/\bmandadas\b/g,'mandados');
+    // 3) Hablando de labor logs, el filtro a secas ya son ellos: «(muéstrame) (solo) los sin enviar / devueltos / que devolví /
+    //    enviados / sin revisar / archivados (de hoy…)». Sin ese tema no se toca: «los no enviados» puede ser de mensajes.
+    if(tema==='labor'&&!/\blabor logs?\b/.test(t)){
+      const f=/^(?:(?:muestrame|ensename|muestra|ensena) )?(?:(?:solo|solamente|nada mas|nomas|only) )?(?:los|las) ((?:sin enviar|sin mandar|pendientes?|por (?:mandar|enviar)|que (?:faltan?|quedan?) (?:por|de) (?:mandar|enviar)|devueltos?|(?:que )?(?:devolvi|devolvimos)|enviados?|mandados?|sin revisar|sin ver|que no (?:he|hemos) (?:visto|revisado|abierto)|archivados?|archivadas?)(?: (?:de|del) \S+(?: \S+){0,3})?)$/.exec(t);
+      if(f)t='muestrame los labor logs '+f[1];
+    }
     // DE LO QUE VENIMOS HABLANDO. "Leelos" despues de hablar de labor logs son los labor
     // logs; sin ese tema no son de aqui y se deja pasar para que lo agarren los mensajes.
     const tv=t.replace(/^(?:muestrame|revisa|si|a ver)\s+(?=\S)/,'');
@@ -91989,7 +92006,19 @@ const LUMI_LABOR_READ = (() => {
     }
     throw Error('La revisión quedó incompleta. No puedo confirmar cuántos pendientes hay.');
   }
-  return {parse,select,summarize,state,readAll};
+  // (Bitácora, 28-nov-2026) «Muéstramelos» enseña LAS HOJAS: antes repetía, palabra por palabra, la lista que él acababa de
+  // oír y las hojas quedaban abajo, chiquitas. Ahora se dice cuáles hojas son y que se tocan para verlas completas.
+  function hojasTexto(items,total,q){
+    const en=!!(q&&q.en),n=Array.isArray(items)?items.length:0;if(!n)return '';
+    const quienes=[...new Set(items.map(r=>String(r.crew_leader||r.lider||'').trim().split(/\s+/)[0]).filter(Boolean))];
+    const y=en?' and ':' y ';
+    const lista=quienes.length>5?quienes.slice(0,5).join(', ')+(en?' and others':' y otros'):quienes.length>1?quienes.slice(0,-1).join(', ')+y+quienes.at(-1):(quienes[0]||'');
+    const filtro=q&&q.returned?(en?' sent back':' devueltas'):q&&q.pending?(en?' not sent yet':' sin enviar'):q&&q.sent?(en?' already sent':' enviadas'):q&&q.unread?(en?' not reviewed':' sin revisar'):q&&q.archived?(en?' archived':' archivadas'):'';
+    const masN=total>n?(en?' These are the '+n+' newest of '+total+'.':' Son las '+n+' más nuevas de '+total+'.'):'';
+    if(n===1)return (en?'Here is the'+filtro+' sheet'+(lista?' from '+lista:'')+'. Tap it to see it full size.':'Aquí está la hoja'+(lista?' de '+lista:'')+(filtro?' ('+filtro.trim()+')':'')+'. Tócala para verla completa.')+masN;
+    return (en?'Here are the '+n+filtro+' sheets'+(lista?': '+lista:'')+'.':'Aquí están las '+n+' hojas'+filtro+(lista?': '+lista:'')+'.')+masN+(en?' Tap one to see it full size.':' Toca una para verla completa.');
+  }
+  return {parse,select,summarize,state,readAll,hojasTexto};
 })();
 if(typeof module==='object'&&module.exports)module.exports=LUMI_LABOR_READ;
 // LUMI_LABOR_READ_END
@@ -92368,13 +92397,16 @@ async function asLaborRead(texto) {
     const get=async path=>{if(!active())throw Error('La sesión cambió.');const r=await authFetch(path,{headers:cloudHeaders(),signal:AbortSignal.timeout(15000)});if(!active())throw Error('La sesión cambió.');if(!r.ok)throw Error('No pude actualizar los reportes. No significa que no haya.');return r.json();};
     const rows=query.error?[]:await LUMI_LABOR_READ.readAll(get,company);
     if(!active())return true;
-    const answer=LUMI_LABOR_READ.summarize(rows,query);asRecordarAccionMac(texto,answer);asMostrarRespuesta(answer);
-    if(query.show&&!query.error){
-      const selected=LUMI_LABOR_READ.select(rows,query).slice(0,12);
+    // (Bitácora, 28-nov-2026) «Muéstramelos» / «muéstrame los no enviados»: con hojas que enseñar se dice CUÁLES son (hojasTexto)
+    // y se enseñan; la lista de texto queda solo para la pregunta («¿tenemos labor logs?») o cuando no hay ninguna.
+    const verHojas=!!(query.show&&!query.error&&LUMI_LABOR_READ.select(rows,query).length);
+    let answer=LUMI_LABOR_READ.summarize(rows,query);if(!verHojas){asRecordarAccionMac(texto,answer);asMostrarRespuesta(answer);}
+    if(verHojas){
+      const todas=LUMI_LABOR_READ.select(rows,query),selected=todas.slice(0,12);
       if(selected.length){const ids=selected.map(r=>r.id).join(',');const full=await get('/rest/v1/labor_logs?select=id,payload,crew_leader,log_date,work_kind,seen,sent_group_at,archived_at,returned_at&company_id=eq.'+encodeURIComponent(company)+'&id=in.('+ids+')');
         if(active()){
           if(!Array.isArray(full)||full.length!==selected.length||new Set(full.map(r=>r.id)).size!==full.length||full.some(r=>!r.payload||typeof r.payload!=='object')||selected.some(r=>!full.some(x=>x.id===r.id)))throw Error(query.en?'The preview is incomplete. Please try again; nothing was sent.':'La vista previa está incompleta. Vuelva a pedir las hojas; no envié nada.');
-          const map=new Map(full.map(r=>[r.id,r]));const items=selected.map(r=>map.get(r.id)).map(r=>({id:r.id,fecha:r.log_date,lider:r.crew_leader,empresa:r.work_kind||'restauracion',payload:r.payload,visto:r.seen,archivado:!!r.archived_at,devuelto:!!r.returned_at,mandado:!!r.sent_group_at}));asGaleriaMostrar({tipo:'labor_logs',titulo:query.en?'Received reports':'Reportes recibidos',total:LUMI_LABOR_READ.select(rows,query).length,items});
+          const map=new Map(full.map(r=>[r.id,r]));const items=selected.map(r=>map.get(r.id)).map(r=>({id:r.id,fecha:r.log_date,lider:r.crew_leader,empresa:r.work_kind||'restauracion',payload:r.payload,visto:r.seen,archivado:!!r.archived_at,devuelto:!!r.returned_at,mandado:!!r.sent_group_at}));answer=LUMI_LABOR_READ.hojasTexto(selected,todas.length,query)||answer;asRecordarAccionMac(texto,answer);asMostrarRespuesta(answer);asGaleriaMostrar({tipo:'labor_logs',titulo:query.en?'Received reports':'Reportes recibidos',total:LUMI_LABOR_READ.select(rows,query).length,items});
         }
       }
     }
@@ -93464,12 +93496,14 @@ function lumiIncompleteSpeechReply(text){
     if(!Array.isArray(results)||!results.length)return;
     const owner=SES.user_id+'|'+SES.company_id, log=document.getElementById('asConversacion');
     const status=document.createElement('p');status.dataset.role='action';status.textContent='En cola para la Mac…';if(log)log.appendChild(status);
+    // (Bitácora, 28-nov-2026) Antes se salía en silencio si la plática se cerraba (AS.abierto): el «Listo» nunca llegaba y la última
+    // burbuja guardada era «Está esperando su turno». Ahora sigue (solo la cuenta manda) hasta el «Listo» o hasta decir que no llegó confirmación.
     for(let attempt=0;attempt<60;attempt++){
-      if(!AS.abierto||owner!==SES.user_id+'|'+SES.company_id)return;
+      if(owner!==SES.user_id+'|'+SES.company_id)return;
       try{
         const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);let receipts;
         try{const keys=results.map(r=>'lumi_mac_result_'+r.jobId);const r=await authFetch('/rest/v1/asistente_ajustes?select=valor&company_id=eq.'+encodeURIComponent(SES.company_id)+'&clave=in.('+keys.join(',')+')',{headers:cloudHeaders(),signal:ctl.signal});if(!r.ok)throw Error('No se pudo consultar el estado');receipts=await r.json();}finally{clearTimeout(timer);}
-        if(!AS.abierto||owner!==SES.user_id+'|'+SES.company_id)return;
+        if(owner!==SES.user_id+'|'+SES.company_id)return;
         const expected=new Set(results.map(r=>r.jobId));
         const done=new Set(receipts.filter(r=>r.valor?.state==='transfer_finished'&&expected.has(r.valor.jobId)).map(r=>r.valor.jobId));
         results.forEach((r,i)=>{if(done.has(r.jobId))document.querySelectorAll('#asConversacion [data-report-id]').forEach(e=>{if(e.dataset.reportId===ids[i])e.textContent='Enviado · transferencia completada';});});
@@ -93479,6 +93513,7 @@ function lumiIncompleteSpeechReply(text){
       await new Promise(resolve=>setTimeout(resolve,3000));
     }
     status.textContent='El envío sigue sin confirmación. Revisa Mensajes antes de repetirlo.';
+    {const m=asEn()?'The Mac has not confirmed the send yet. Check Messages before repeating it.':'La Mac todavía no confirma que salió. Revisa Mensajes antes de repetirlo.';asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);}
   }
   // BEGIN LAB LOTE MAC (R541, 25-nov-2026)
   // El 25-nov el lote de 7 labor logs se quedó callado después del primero: la hoja del 2º nunca terminó de pintarse
@@ -95332,8 +95367,12 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     };
     const message = messages[job.state];
     if(!message) throw new Error('Estado de envío desconocido. Revisa antes de repetir.');
-    if(typeof asMostrarRespuesta==='function') asMostrarRespuesta(message);
-    if(typeof asHablar==='function') asHablar(message);
+    // (Bitácora, 28-nov-2026) En el lote (callado) no se dice «esperando su turno» por CADA reporte: el lote dice su resumen y luego
+    // «Listo, mandé N». Antes quedaban 2-7 burbujas iguales y, si algo se cortaba, la última palabra era «esperando su turno».
+    if(!input.callado){
+      if(typeof asMostrarRespuesta==='function') asMostrarRespuesta(message);
+      if(typeof asHablar==='function') asHablar(message);
+    }
     return {estado:'mac_'+job.state,jobId:job.id,marcado:false};
   };
 
@@ -95394,7 +95433,11 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       // Automatic Mac path: queued/uncertain is NEVER sent/archived and never falls back to a second send.
       const macTransport = deps.macTransport || window.__lumiMacTransport;
       if(macTransport){
-        const queued = await labConLimite(macTransport({reportId:id,files:archivos}), 240000, 'la cola de la Mac no contestó', true);
+        const queued = await labConLimite(macTransport({reportId:id,files:archivos,callado:!!(nav && nav.requireMac)}), 240000, 'la cola de la Mac no contestó', true);
+        // (Bitácora, 28-nov-2026) EL ENVÍO DE UNO TAMBIÉN SE CONFIRMA. El botón Grupo de la lista y la tarjeta de una hoja dejaban
+        // «Está esperando su turno» como última palabra para siempre (28-nov 14:40: la Mac lo mandó en 7 s y nadie lo dijo).
+        // El lote (requireMac) sigue con su propio seguimiento.
+        if(queued && !(nav && nav.requireMac) && /^mac_(?:queued|claimed|submitted)$/.test(String(queued.estado || '')) && queued.jobId && !deps.sinSeguir){ try{ void asSeguirEnvioMac([queued], [id]); }catch(e){} }
         if(queued) return Object.assign({hojas:imagenes.length,recibos:recibos.length},queued);
       }
       if(nav && nav.requireMac) throw new Error('La Mac no aceptó el reporte. No se abrió el envío manual.');
