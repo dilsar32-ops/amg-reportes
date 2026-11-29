@@ -21804,7 +21804,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-28-R572';
+  const APP_BUILD = '2026-11-28-R573';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -85389,6 +85389,8 @@ function intent(text){
    &&!/^(?:y )?(?:(?:el|la|don|dona) )?[a-z]+(?: [a-z]+)? que (?:me |nos )?(?:dijo|dice)$/.test(crudo))return null;   // OIDO 3: "Carlos que dijo" es preguntar
  const t=dictado(crudo);
  const temaM=temaAhora()==='mensajes'||!!corregido;
+ // LECTOR (28-nov-2026): «¿a quién le tengo que responder?» y sus primas = la lista de los que esperan respuesta.
+ if(pendientesDeResponder(t))return {action:'overview',pendientes:true,sources:sources(t),english:english(t)};
  // OIDO 3 (27-nov-2026): "algo urgente por ahi", "¿hay algo urgente?", "¿algo importante en los mensajes?": la OJEADA (que hay y de
  // quien, sin leer). Si nombra otra cosa ("en el calendario", "en los labor logs") no es de aqui.
  if(/^(?:(?:y|oye|lumi|oiga|hay|tengo|tenemos|no hay|hay algo)\s+)*(?:algo|alguna cosa|nada|anything|something)(?: (?:mas|muy|tan))? (?:urgente|importante|urgent|important)(?: (?:por ahi|por alli|ahi|alli|en (?:los |mis )?(?:mensajes|chats|whatsapp)|que (?:me )?(?:hayan?|han) (?:mandado|escrito)|que (?:deba|tenga que) (?:saber|ver|contestar)|out there|in my messages))?$/.test(t)
@@ -85560,8 +85562,14 @@ function snapshot(data,owner,selected=Object.keys(APPS),now=Date.now()){
    // RD-FOTOS, Nancy 502"). La llave de un chat de WhatsApp sale de su lugar en la lista, y el
    // lugar cambia cada vez que entra un mensaje: el mismo chat quedaba guardado con dos llaves.
    // En WhatsApp se junta por nombre y se queda la llave mas nueva, que es la que sirve para abrirlo.
-   byKey.set(app+'|'+(app==='whatsapp'?norm(query):(key||norm(query))),item);
-  }items.push(...byKey.values());
+   const llave=app+'|'+(app==='whatsapp'?norm(query):(key||norm(query))),antes=byKey.get(llave);
+   byKey.set(llave,{...item,_orden:antes?antes._orden:byKey.size,_at:Number.isFinite(r.at)?r.at:null});
+  }
+  // LECTOR (28-nov-2026): con la HORA del mensaje, lo mas nuevo primero. Sin hora se respeta el orden de la bandeja
+  // (el de la lista de la app). Lo general ya no se lee de aqui: va a la lectura de la Mac (fraseDelPuente), que
+  // ordena por la hora del ultimo mensaje; el "1/54 · Horas 2" del 23-oct salia de esta lista vieja.
+  const deApp=[...byKey.values()].sort((x,y)=>x._at!==null&&y._at!==null?(y._at-x._at||x._orden-y._orden):x._at!==null?-1:y._at!==null?1:x._orden-y._orden);
+  items.push(...deApp.map(({_orden,_at,...x})=>x));
  }
  return {owner,at:now,items,health,selected,index:-1,phase:'offer',english:false};
 }
@@ -85583,6 +85591,95 @@ function overview(s){
   :(exact?'Tienes '+cuantos+' mensaje'+(cuantos===1?'':'s')+' sin leer, de ':'Tienes mensajes sin leer en '+cuantos+' conversaci'+(cuantos===1?'ón':'ones')+': ')+lista+'.';
  return primera+fallo+(en?' Do you want me to read them?':' ¿Quieres que te los lea?');
 }
+// =============================================================================================
+// LECTOR (28-nov-2026): LEER Y CONTESTAR POR UN SOLO CAMINO.
+// Desde R535 la lectura guiada de los mensajes la lleva la Mac (bandeja-platica / bandeja-lectura): «¿tengo
+// mensajes?», «léeme los mensajes», «¿a quién le tengo que responder?» van derecho alla. Pero las OTRAS formas de
+// pedir lo mismo («échale un ojo a mis mensajes», «a quién tengo que responderle», lo que el entendedor de la Mac
+// traduce a «léeme los mensajes») caian aqui, en la guia vieja de la web, con OTRA lista: empezaba por chats viejos
+// y un «siguiente» de una lectura repetia el 1/12 de la otra. Ahora esas formas se dicen con la frase de la Mac
+// (fraseDelPuente) y van por su puerta. La guia de la web se queda con lo que la Mac no hace: leer a UNA persona.
+// ---------------------------------------------------------------------------------------------
+// «sigue leyendo», «continúa con los mensajes», «pasa al siguiente», «y el siguiente», «otro mensaje»
+function esSiguiente(t){
+ return /^(?:y |ok |va |bueno |ahora )?(?:(?:sigue|siguele|continua|continuale|seguimos|sigamos|continuemos)(?: (?:leyendo|leyendome|con))?(?: (?:los|mis|el|las))?(?: (?:mensajes|chats|siguiente|siguientes|que sigue|otro))?|(?:pasa|pasate|vamos|vete|brinca|salta)(?: (?:al|con el|a el))? (?:siguiente|otro|que sigue)(?: mensaje| chat)?|(?:el |la )?(?:siguiente|otro|otra) (?:mensaje|chat|persona|conversacion)|(?:lee|leeme|dime) (?:el |la )?(?:otro|otra|que sigue)(?: mensaje| chat)?|y (?:el|la) (?:siguiente|otro|otra|que sigue)|next (?:message|chat|one)|go on|keep reading)$/.test(t);
+}
+// «¿a quién le tengo que responder?» y sus primas: es la lista de los que esperan respuesta (no leerlos).
+function pendientesDeResponder(text){
+ const t=normal(text).replace(/\bq\b/g,'que').replace(/\bkien(es)?\b/g,'quien$1').replace(/\s+(?:hoy|ahorita|todavia|lumi|porfa|por favor)$/,'');
+ return /^(?:y )?(?:a )?quien(?:es)? (?:le |les )?(?:tengo|tenemos|debo|debemos|necesito|me falta|nos falta|hay que|falta)(?: que)? (?:responder|contestar|escribir)(?:le|les)?(?: todavia)?$/.test(t)
+  ||/^(?:y )?(?:a )?quien(?:es)? (?:no )?(?:le |les )?(?:he|hemos|ha) (?:contestado|respondido)(?: todavia)?$/.test(t)
+  ||/^(?:y )?(?:a )?quien(?:es)? (?:le |les )?(?:debo|debemos) (?:una )?respuesta$/.test(t)
+  ||/^(?:y )?quien(?:es)? (?:me |nos )?(?:falta|faltan) (?:por )?(?:contestar|responder)$/.test(t)
+  ||/^(?:y )?quien(?:es)? (?:esta|estan|sigue|siguen) esperando(?: (?:mi |una |que le )?(?:respuesta|conteste|responda))?$/.test(t)
+  ||/^(?:y )?(?:quien|quienes) (?:espera|esperan) (?:mi |una )?respuesta$/.test(t)
+  ||/^(?:que|cuales) (?:chats|mensajes|conversaciones) (?:tengo|hay) (?:que|por) (?:contestar|responder)$/.test(t)
+  ||/^who (?:do i|should i|do we) (?:need to |have to )?(?:reply|respond|answer|get back) to$/.test(t)
+  ||/^who(?:'s| s| is) waiting (?:for )?(?:an |a |my )?(?:answer|reply|response)$/.test(t);
+}
+// La frase con la que la Mac reconoce cada pedido (RE_MENSAJES / RE_LEER / RE_LEER_APP de bandeja-*.mjs).
+// Solo lo general: lo de UNA persona (request.who) se queda en la web.
+function fraseDelPuente(request){
+ if(!request||request.who)return null;
+ if(request.pendientes)return '¿a quién le tengo que responder?';
+ if(request.action==='overview')return '¿tengo mensajes?';
+ if(request.action!=='read')return null;
+ const s=Array.isArray(request.sources)?request.sources:[];
+ if(s.length===1)return {whatsapp:'léeme los mensajes de WhatsApp',messages:'léeme los mensajes de mensajes normales',workspace:'léeme los mensajes de Workspace'}[s[0]]||null;
+ return 'léeme los mensajes';
+}
+// ¿En que va la lectura de la Mac? Se sabe por lo ULTIMO que ella dijo (sus frases fijas de bandeja-lectura.mjs).
+// -> {fase:'sugerencia'|'pregunta'|'que_digo'|'completo'|'sigo', quien, sug} | null
+function lecturaDelPuente(ultima){
+ const r=String(ultima||'').replace(/\s+/g,' ').trim();if(!r)return null;
+ const quien=((/(?:^|[.:!?] )(?:El siguiente: |En [A-Za-z]+(?: normales)?: )?([^.:!?«»]{1,60}?) dice: /.exec(r)||/¿Qu[eé] le digo a ([^?]{1,60}?)(?: por [A-Za-z ]+)?\?/.exec(r)||[])[1]||'').trim();
+ let m=/¿Le digo «([^»]{1,400})»\?$/.exec(r);if(m)return {fase:'sugerencia',quien,sug:m[1]};
+ if(/¿Le quieres responder\?$/.test(r))return {fase:'pregunta',quien};
+ if(/¿Qu[eé] le digo a [^?]{1,80}\?$/.test(r)&&!/Dime «dile que/.test(r))return {fase:'que_digo',quien};
+ if(/¿Te lo leo completo\?$/.test(r))return {fase:'completo',quien};
+ if(/contéstale tú\. ¿Sigo con el siguiente\?$|¿Sigo con [^?]{1,60}\?$/.test(r))return {fase:'sigo',quien};
+ return null;
+}
+// Lo que el dice MIENTRAS la Mac le lee. La Mac manda como respuesta casi todo lo que no reconoce (con la
+// sugerencia puesta, «cancélalo» o «deja ese mensaje en visto» salian como mensaje a la persona; ver la nota
+// del puente en el reporte de LECTOR). Aqui se traduce a SU palabra lo que si tiene una:
+//  -> {decir:'no'|'nada'|'siguiente'} (se manda esa palabra a la Mac) | {local:'que_contesto'|'duda'} | null (va tal cual)
+function enLecturaDelPuente(text,fase){
+ if(!fase)return null;
+ const t=normal(text).replace(/\bq\b/g,'que').replace(/\bcans/g,'canc').replace(/\s+(?:lumi|porfa|por favor|please|gracias)$/,'');if(!t||t.split(' ').length>9)return null;
+ const salto=fase.fase==='que_digo'?'nada':'no';
+ const decir=w=>w===t?null:{decir:w};   // si ya dijo la palabra de la Mac, va tal cual
+ if(/^(?:no(?: no)?[, ]+)?(?:cancela(?:lo|la|los|r)?(?: eso| ese| ese mensaje| el mensaje)?|cancel(?: it)?|no (?:lo|la|se lo|se la|le) (?:mandes|envies|digas(?: nada)?|contestes|respondas)|no le (?:mandes|envies|digas|escribas) nada|no (?:mandes|envies) nada|(?:mejor )?no(?: le digas)?(?: nada)?|olvidalo|olvidala|olvida eso|dejalo|dejala|deja eso|mejor no|nada|don't send(?: it)?|do not send(?: it)?)$/.test(t))return decir(salto);
+ if(/\b(?:visto|seen)\b/.test(t)&&/^(?:(?:no le contestes|no le respondas|no)[, ]+)?(?:deja(?:lo|la|le|melo)?|dejalo|dejala|ponlo|ponla|marca(?:lo|la)?|leave it|mark it)(?: (?:ese|el|este) (?:mensaje|chat))?(?: (?:en|como|as|on))? (?:visto|seen|leido)$/.test(t))return decir(salto);
+ if(esSiguiente(t)||/^(?:el siguiente|siguiente|el que sigue|que sigue)(?: (?:mensaje|chat|por favor))?$/.test(t))return fase.fase==='que_digo'||!/^(?:siguiente|el siguiente|el que sigue|que sigue|sigue|otro|el otro)$/.test(t)?decir('siguiente'):null;
+ if(/^(?:que|como) (?:le )?(?:contesto|respondo|digo|pongo|escribo|contestamos|respondemos|decimos)$|^que (?:me )?(?:sugieres|recomiendas)$|^what (?:should|do) i (?:say|reply)$/.test(t))return {local:'que_contesto'};
+ // a «¿Qué le digo a X?» un «sí» suelto no es el texto (la Mac le mandaba «sí»)
+ if(fase.fase==='que_digo'&&/^(?:si|sip|claro|dale|va|orale|yes|sure)$/.test(t))return {local:'duda'};
+ if((fase.fase==='sugerencia'||fase.fase==='que_digo')&&/^(?:no se|no lo se|no estoy seguro|mmm+|hmm+|eh|este|a ver|deja ver|dejame (?:ver|pensar)|espera(?:te)?|un momento|un segundo|ahorita|i don't know|let me think|hold on)$/.test(t))return {local:'duda'};
+ return null;
+}
+// «respóndele a X que …», «dile a X que …», «envíale el mensaje a X»: el NOMBRE, para saber por cual app (si ya
+// esta en la bandeja) antes de preguntar «¿Por dónde le escribo?».
+// «deja en visto el de Customer Care», «deja ese mensaje en visto»: marcarlo leido desde aqui todavia no se puede.
+function pideVisto(text){
+ const t=normal(text);
+ return /^(?:(?:no le contestes|no le respondas|no)[, ]+)?(?:deja(?:lo|la|le|melo)?|dejalo|dejala|ponlo|ponla|marca(?:lo|la)?|leave|mark)(?: (?:ese|el|este|esa|la|the|that) (?:mensaje|chat|conversacion|message))?(?: (?:el|la) (?:de|del) [a-z0-9 .'-]{2,40})? (?:en |como |as |on )?(?:visto|seen|leido)(?: (?:el|la) (?:de|del) [a-z0-9 .'-]{2,40})?$/.test(t);
+}
+// «muéstrame la imagen», «enséñame la foto del pago de Cristian», «ábreme el adjunto»: el adjunto de un chat.
+function pideAdjunto(text){
+ const t=normal(text);
+ if(/\b(?:companycam|plano|planos|cliente|casa|labor|hojas?|reportes?|calendario|galeria|camara|matterport|scanova|proyecto)\b/.test(t))return false;
+ return /^(?:muestrame|ensename|abreme|abre|ver|dejame ver|pasame|show me|open)(?: (?:la|el|esa|ese|las|los|una|un|the|that))? (?:imagen|imagenes|foto|fotos|adjunto|adjuntos|archivo|captura|screenshot|video|audio|image|picture|photo|attachment)(?: (?:que (?:me )?(?:mando|mandaron|envio|puso)|del mensaje|de ese mensaje|del chat|de (?:la|el) [a-z0-9 .'-]{2,40}|del pago de [a-z0-9 .'-]{2,40}|de [a-z0-9 .'-]{2,40}))?$/.test(t);
+}
+function nombreParaResponder(text){
+ const t=normal(text);
+ const m=/^(?:respondele|contestale|dile|digale|escribele|mandale|enviale|avisale|ponle)(?: (?:el|un|ese) (?:mensaje|texto))? (?:a |al )(?:la |el |don |dona )?(.{2,40}?)(?: (?:que|diciendole que)\b.*)?$/.exec(t);
+ if(!m)return null;
+ const q=m[1].replace(/\s+(?:por|en) (?:el |la )?(?:whatsapp|wasap|guasap|mensajes?(?: normales)?|workspace|texto)$/,'').trim();
+ if(!q||NO_ES_DESTINO.test(q)||CUADRILLA_R.test(q)||/\b(?:que|cuantos?|mis|los|las|todos|grupo de labor|labor logs?)\b/.test(q))return null;
+ if(/(?:por|en) (?:el |la )?(?:whatsapp|wasap|guasap|mensajes?|workspace)\b/.test(t))return null;   // ya dijo por donde
+ return q;
+}
 function follow(text,s,owner,now=Date.now()){
  if(!s||s.owner!==owner||now<s.at||now-s.at>900000)return null;
  if(s.phase==='idle')return null;
@@ -85590,7 +85687,7 @@ function follow(text,s,owner,now=Date.now()){
  if(/^(?:no|ahora no|despues|luego|not now|later|cancel|cancela)$/.test(t))return {action:'cancel'};
  const channel=channelReading(text);if(channel)return {action:'scope',sources:channel.sources};
  if(/^(?:si|si leelos|si leemelos|claro|dale|adelante|ok|okay|yes|sure|go ahead|leelos|leemelos|lee los mensajes|read them|read the messages)$/.test(t))return {action:'read',index:s.phase==='offer'?0:s.index+1};
- if(/^(?:el |la |los |las |the )?(?:siguiente|siguientes|otro|otra|next)(?: mensaje| chat| message| one)?$/.test(t)||/^(?:(?:sigue|continua)(?: leyendo)?|sigue con el siguiente|vamos (?:con el|al) siguiente|el que sigue|ahora el otro|(?:lee|leeme) el siguiente(?: mensaje)?|continue|keep (?:going|reading)|read (?:the )?next(?: message| one)?|read another)$/.test(t))return {action:'read',index:s.index+1};
+ if(/^(?:el |la |los |las |the )?(?:siguiente|siguientes|otro|otra|next)(?: mensaje| chat| message| one)?$/.test(t)||/^(?:(?:sigue|continua)(?: leyendo)?|sigue con el siguiente|vamos (?:con el|al) siguiente|el que sigue|ahora el otro|(?:lee|leeme) el siguiente(?: mensaje)?|continue|keep (?:going|reading)|read (?:the )?next(?: message| one)?|read another)$/.test(t)||esSiguiente(t))return {action:'read',index:s.index+1,next:true};
  // 13-nov-2026 (examen G): "otra vez ese, no le entendi", "repitelo", "say that again": se vuelve
  // a leer EL MISMO, no el siguiente.
  {const r=dictadoDuro(t);
@@ -85617,8 +85714,21 @@ function follow(text,s,owner,now=Date.now()){
  if(matches.length>1)return {action:'clarify',text:'Hay más de una conversación de '+q+': '+matches.map(r=>APPS[r.app]).join(', ')+'. ¿Cuál quieres leer?'};
  return null;
 }
+// LECTOR (28-nov-2026): EL MISMO CHAT ESCRITO DE OTRA FORMA. Visto en vivo (21 y 24-nov): los numeros sin guardar
+// ("+1 (227) 268-6750" en la lista, "+12272686750" al abrirlo; "878228") y el "Maybe " de iOS hacian que la
+// comprobacion dijera "No pude comprobar esa conversacion" de un chat que SI era el suyo. Sigue siendo estricta:
+// un numero vale solo si son los MISMOS digitos (7 o mas; con o sin el 1 del pais); un nombre, solo si es igual
+// letra por letra quitando el "Maybe", la tilde de grupo (~) y la puntuacion. Nunca por parecido.
+function mismoChat(a,b){
+ const limpio=x=>norm(sinMaybe(String(x||'').replace(/[‎‏‪-‮]/g,'').replace(/^\s*~\s*/,''))),la=limpio(a),lb=limpio(b);
+ if(la&&la===lb)return true;
+ const da=String(a||'').replace(/\D/g,''),db=String(b||'').replace(/\D/g,'');
+ if(/^[+\d\s().-]+$/.test(la)&&/^[+\d\s().-]+$/.test(lb)&&da.length>=6&&db.length>=6){const sin1=d=>d.length===11&&d[0]==='1'?d.slice(1):d;return sin1(da)===sin1(db);}
+ const pa=la.replace(/[^a-z0-9ñ ]+/g,' ').replace(/\s+/g,' ').trim(),pb=lb.replace(/[^a-z0-9ñ ]+/g,' ').replace(/\s+/g,' ').trim();
+ return !!pa&&pa===pb;
+}
 function evidence(result,item){
- if(!result||result.status!=='chat_messages'||result.app!==item.app||norm(result.title)!==norm(item.query)||!Array.isArray(result.messages))throw Error('No pude comprobar esa conversación. No usaré el contenido de otra persona.');
+ if(!result||result.status!=='chat_messages'||result.app!==item.app||!mismoChat(result.title,item.query)||!Array.isArray(result.messages))throw Error('No pude comprobar esa conversación. No usaré el contenido de otra persona.');
  if(result.syncPaused)throw Error('La sincronización está pausada. No puedo confirmar los mensajes más recientes.');
  return result.messages.filter(m=>typeof m.text==='string'&&typeof m.outgoing==='boolean').slice(-20);
 }
@@ -86033,7 +86143,7 @@ function avisoMudanzaFuera(cuantos,en){
  return en?(n===1?'I left out 1 moving report: those do not go to the group; it is in Moving reports received.':'I left out '+n+' moving reports: those do not go to the group; they are in Moving reports received.')
           :(n===1?'Dejé fuera 1 de mudanza: esos no van al grupo; está en Mudanzas recibidas.':'Dejé fuera '+n+' de mudanza: esos no van al grupo; están en Mudanzas recibidas.');
 }
-const api={quitarTarjeta,FRASE_MUDANZA_ES,FRASE_MUDANZA_EN,decirMejor,avisoMudanzaFuera,readingResumen,quiereTextual,huellaDeSonido,suenaComo,oidoDeObra,ordenHojasAlGrupo,vetada,candidata,frasePara,nombreParaDecir:sinMaybe,APPS,norm,clean,sources,english,helpAnswer,paraLaLectura,adviceRequest,resumeAdvice,intent,deleteIntent,snapshot,overview,follow,evidence,messageBody,messageSender,basicAdvice,safeAdvice,reading,paraOido,dictado,marcarTema,temaAhora,olvidarTema};
+const api={mismoChat,esSiguiente,pendientesDeResponder,fraseDelPuente,lecturaDelPuente,enLecturaDelPuente,pideVisto,pideAdjunto,nombreParaResponder,quitarTarjeta,FRASE_MUDANZA_ES,FRASE_MUDANZA_EN,decirMejor,avisoMudanzaFuera,readingResumen,quiereTextual,huellaDeSonido,suenaComo,oidoDeObra,ordenHojasAlGrupo,vetada,candidata,frasePara,nombreParaDecir:sinMaybe,APPS,norm,clean,sources,english,helpAnswer,paraLaLectura,adviceRequest,resumeAdvice,intent,deleteIntent,snapshot,overview,follow,evidence,messageBody,messageSender,basicAdvice,safeAdvice,reading,paraOido,dictado,marcarTema,temaAhora,olvidarTema};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.LumiInboxDialogue=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
 // LUMI_INBOX_DIALOGUE_CORE_END
@@ -86123,9 +86233,67 @@ async function lumiResumenMac(item,rows){
   return res;
  }catch(e){return null;}
 }
+// LECTOR (28-nov-2026): UN SOLO CAMINO PARA LEER. La lectura guiada la lleva la Mac (puerta LUMI_BANDEJA_PUENTE ->
+// bandeja-platica.mjs). Lo que aqui se entiende como "lo mismo" se le pasa a esa puerta con SU frase, dentro del
+// mismo turno (asEnviar oculto: en pantalla queda lo que EL dijo). Sin esa puerta (pruebas, otra version) todo
+// sigue como antes. LUMI_INBOX_DESVIO evita la vuelta: mientras corre, esta guia no toma nada.
+let LUMI_INBOX_DESVIO=false;
+function lumiInboxHayPuente(){return !AS.sandbox&&typeof asEnviar==='function'&&typeof lumiBandejaPuenteYa==='function';}
+async function lumiInboxPorElPuente(frase,texto){
+ if(LUMI_INBOX_DESVIO||!lumiInboxHayPuente())return false;
+ try{asPararOido();asCallar();asTranscribir(texto);asBit('lector -> puente: '+frase);}catch(e){}
+ LUMI_INBOX_DESVIO=true;
+ try{await asEnviar(frase,false,true);}finally{LUMI_INBOX_DESVIO=false;}
+ return true;
+}
+// ¿Va la Mac a media lectura? Se sabe por lo ultimo que dijo, si fue hace menos de 15 minutos.
+function lumiInboxFasePuente(){
+ try{
+  if(typeof lumiBandejaRespuestas!=='function')return null;
+  if(typeof window!=='undefined'&&window.__lumiUltimoTurno&&Date.now()-window.__lumiUltimoTurno>900000)return null;
+  return LumiInboxDialogue.lecturaDelPuente(lumiBandejaRespuestas(1)[0]||'');
+ }catch(e){return null;}
+}
+// El chat de esa persona en la bandeja, para que el redactor sepa la app. Solo si es UNO y su nombre EMPIEZA con
+// lo que el dijo (la misma regla del redactor); si ya hay una conversacion de ahorita de esa persona, no se toca.
+async function lumiInboxContextoPara(q,owner){
+ if(!q||AS.sandbox||typeof lumiSetMessageContext!=='function')return false;
+ const D=LumiInboxDialogue,qn=D.norm(q);
+ const empieza=x=>{const n=D.norm(D.nombreParaDecir(x));return n===qn||n.startsWith(qn+' ');};
+ const cur=typeof lumiCurrentMessageContext==='function'?lumiCurrentMessageContext(owner):null;
+ if(cur?.query&&empieza(cur.query))return false;
+ const r=await authFetch('/rest/v1/asistente_ajustes?select=valor&company_id=eq.'+encodeURIComponent(SES.company_id)+'&clave=eq.'+encodeURIComponent('lumi_arrival_watch_'+SES.user_id),{headers:cloudHeaders(),signal:AbortSignal.timeout(6000)});
+ if(!r.ok||owner!==SES.user_id+'|'+SES.company_id)return false;
+ let s;try{s=D.snapshot((await r.json())[0]?.valor,owner);}catch(e){return false;}
+ const xs=s.items.filter(x=>empieza(x.query));
+ if(xs.length!==1)return false;
+ const x=xs[0],query=/^(?:maybe|posible(?:mente)?)\s+/i.test(x.query)?D.nombreParaDecir(x.query):x.query;
+ lumiSetMessageContext([{...x,query,at:Date.now()}]);
+ return true;
+}
 async function asInboxDialogue(texto){
- if(SES.role!=='manager')return false;
+ if(SES.role!=='manager'||LUMI_INBOX_DESVIO)return false;
  const D=LumiInboxDialogue,owner=SES.user_id+'|'+SES.company_id;
+ // MIENTRAS LA MAC LEE: «cancélalo», «déjalo en visto», «sigue leyendo», «¿qué le contesto?», «no sé». Con la
+ // sugerencia puesta, la Mac manda como respuesta lo que no reconoce; esto le dice su palabra («no», «nada»,
+ // «siguiente») o contesta aqui, y NADA sale sin su sí.
+ if(lumiInboxHayPuente()&&D.enLecturaDelPuente){
+  const fase=lumiInboxFasePuente(),x=fase?D.enLecturaDelPuente(texto,fase):null;
+  if(x&&x.decir)return lumiInboxPorElPuente(x.decir,texto);
+  if(x&&x.local){
+   asPararOido();asCallar();asTranscribir(texto);
+   // Se cierra con LA MISMA pregunta de la Mac: asi su siguiente «sí» / «siguiente» sigue siendo de esa lectura.
+   const quien=fase.quien||'esa persona';
+   const otraVez={sugerencia:'¿Le digo «'+fase.sug+'»?',pregunta:'¿Le quieres responder?',que_digo:'¿Qué le digo a '+quien+'?',completo:'¿Te lo leo completo?',sigo:'¿Sigo con el siguiente?'}[fase.fase]||'';
+   const antes=x.local==='que_contesto'
+    ? (fase.fase==='sugerencia'?'Te propongo esa. Si quieres decirle otra cosa, dímela con «dile que …», o di «siguiente».'
+      :fase.fase==='que_digo'?'Lo que tú quieras: lo que me digas ahora se lo mando a '+quien+'. Si no, di «siguiente».'
+      :'Dímelo con «dile que …», o di «siguiente».')
+    : 'Va, no le mando nada todavía.';
+   lumiInboxPresent(antes+' '+otraVez);
+   return true;
+  }
+ }
  const help=D.helpAnswer(texto);
  if(help){asPararOido();asCallar();asTranscribir(texto);lumiInboxPresent(help);return true;}
  // BORRAR (12-nov-2026, el dueno: "incluso si le digo borra un mensaje o un chat de alguien,
@@ -86158,10 +86326,25 @@ async function asInboxDialogue(texto){
  }
  const fresh=LUMI_INBOX_SESSION?.owner===owner&&Date.now()-LUMI_INBOX_SESSION.at<900000;
  let request=D.intent(texto);const adviceRequest=D.adviceRequest(texto);let follow=fresh?D.follow(texto,LUMI_INBOX_SESSION,owner):null;
+ // LECTOR: «sigue leyendo los mensajes» a media lectura de AQUI es el siguiente, no empezar otra vez (repetia el 1/12).
+ if(request&&follow?.next&&['read','reading'].includes(LUMI_INBOX_SESSION?.phase))request=null;
  if(!request&&follow?.action==='scope')request={action:'read',sources:follow.sources,english:D.english(texto)};
+ // LECTOR: lo general (cuantos hay, leerlos, a quien responder) va por la puerta de la Mac, con su frase.
+ {const frase=request?D.fraseDelPuente(request):null;if(frase&&lumiInboxHayPuente())return lumiInboxPorElPuente(frase,texto);}
+ // LECTOR: dejar en visto y ver la imagen de un chat todavia no se pueden desde aqui: se dice derecho, sin mandar nada
+ // ni irse al modelo (el 9-nov «deja en visto el de custtumer care» contesto algo de Madeline Lee).
+ if(!request&&D.pideVisto&&D.pideVisto(texto)){asPararOido();asCallar();asTranscribir(texto);lumiInboxPresent(D.english(texto)?'I did not reply. I cannot mark a chat as seen from here yet; open it on your phone.':'No le contesté nada. Dejarlo en visto desde aquí todavía no puedo: ábrelo en tu teléfono y queda visto.');return true;}
+ if(!request&&D.pideAdjunto&&D.pideAdjunto(texto)&&(D.temaAhora()==='mensajes'||lumiInboxFasePuente()||/ dice: | · (?:WhatsApp|Mensajes|Workspace)\b|\[Adjunto\]|adjunto/.test((typeof lumiBandejaRespuestas==='function'?lumiBandejaRespuestas(1)[0]:'')||''))){asPararOido();asCallar();asTranscribir(texto);lumiInboxPresent(D.english(texto)?'I cannot open photos or attachments from chats here yet. Open the chat on your phone to see it.':'Las fotos y los adjuntos de los chats todavía no los puedo abrir desde aquí. Ábrelo en tu teléfono para verlo.');return true;}
  const resume=!request&&adviceRequest&&(adviceRequest.query||!follow||follow.index<0);
  if(!request&&LUMI_MESSAGE_DRAFT&&!LUMI_MESSAGE_DRAFT.fromInbox&&['incomplete','draft','prepared','uncertain','sending'].includes(LUMI_MESSAGE_DRAFT.status)&&!(LUMI_INBOX_SESSION?.phase==='offer'&&/^(si|yes|claro|dale|ok|okay|sure)$/i.test(D.norm(texto))))return false;
- if(!request&&!follow&&!resume){if(LUMI_INBOX_SESSION?.phase==='offer')LUMI_INBOX_SESSION.phase='idle';return false;}
+ if(!request&&!follow&&!resume){
+  if(LUMI_INBOX_SESSION?.phase==='offer')LUMI_INBOX_SESSION.phase='idle';
+  // LECTOR: «respóndele a Gumersindo que ya voy» sin que se haya leido su chat: si esta en la bandeja (UNA sola
+  // conversacion con ese nombre), se deja como la conversacion de ahorita y el redactor ya sabe por cual app
+  // -- antes preguntaba «¿Por dónde le escribo?». Aqui no se manda nada: sigue la tarjeta con su toque.
+  try{await lumiInboxContextoPara(D.nombreParaResponder&&D.nombreParaResponder(texto),owner);}catch(e){}
+  return false;
+ }
  if(!request&&follow?.action==='read'&&/^(si|yes|claro|dale|ok|okay|sure)$/i.test(D.norm(texto))&&LUMI_INBOX_SESSION.phase!=='offer'){
   asPararOido();asCallar();asTranscribir(texto);lumiInboxPresent('¿Quieres que envíe la respuesta que ves o que lea el siguiente mensaje?');return true;
  }
