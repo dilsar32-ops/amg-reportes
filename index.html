@@ -21912,7 +21912,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R582';
+  const APP_BUILD = '2026-11-29-R583';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -34748,6 +34748,26 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   const MED_LAVANDERIA_DESDE = '2026-11-30-1';   // (29-nov) Electrodomésticos y gabinetes: la lista de la lavandería
   const MED_LAVANDERIA = ['Washing Machine', 'Dryer', 'Water Heater', 'Utility Sink', 'Faucet', 'Washer Box', 'Washer Hoses', 'Dryer Vent', 'Drain Pan', 'Water Softener',
     'Freezer', 'Shelving', 'Cabinets – Upper', 'Cabinets – Lower', 'Countertop', 'Floor Tile', 'Mud Bed', 'Cement Board', 'Plywood / Underlayment', 'Light Fixture', 'Register / Vent'];
+  // (30-nov) app b53 (aparato 2026-11-30-2), solo el manager como lo de arriba: la ventana «Electrodomésticos y gabinetes» abre con lo
+  // que el cuarto ya tiene en Medidas (guardadosDelCuarto: no vuelve como medida nueva; solo lo cambiado, y lo desmarcado como «quitar»),
+  // y la cámara pregunta «¿Seguir?» con lo que quedó en el teléfono de una cámara que se cerró (retomar). Para regresar: que devuelva false.
+  const MED_B53_DESDE = '2026-11-30-2';
+  function medB53(nativo){ return medBanoCocinaCamara(nativo) && String(nativo || '').trim() >= MED_B53_DESDE; }
+  // Lo de la ventana que ya está en Medidas (Baño, Lavandería y Cocina), con el nombre de la ventana y su modo aparte.
+  function medGuardadosDelCuarto(){
+    const out = [];
+    ['bathroom', 'kitchen'].forEach(sec => { const cont = CONTENEDOR_DE[sec]; if(!cont) return;
+      $$('.measure-card', cont).forEach(card => { const lu = medPPLugar(card), conCuarto = !!$('.meas-room', card);
+        $$('.meas-cut', card).forEach(cut => { let l; try{ l = mepLeerCorte(cut); }catch(e){ return; }
+          if(!l || !l.mat) return;
+          const ll = medLlaveVentana({ material: l.mat, seccion: sec }); if(!ll) return;
+          const u = medUnidad(ll.base, sec), g = { nivel: lu.nivel || '', cuarto: conCuarto ? (lu.cuarto || '') : '', seccion: sec, material: ll.base, largo: +l.a || 0 };
+          if(ll.dr) g.accion = 'dr';
+          if(u === 'EA') g.cantidad = Math.max(1, Math.round(+l.a || 1));
+          if(u === 'SF' && +l.b > 0) g.ancho = +l.b;
+          if(g.largo > 0 || g.cantidad) out.push(g); }); }); });
+    return out;
+  }
   function medBanoCocinaCamara(nativo){
     const v = String(nativo || '').trim();
     if(!(/^\d{4}-\d{2}-\d{2}/.test(v) && v >= MED_BANO_COCINA_DESDE)) return false;
@@ -34995,7 +35015,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       lados.forEach(s => { const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y); if(L < 1 || s.puente) return;
         forma.paredes.push([r2(s.a.x), r2(s.a.y), r2(s.b.x), r2(s.b.y), s.ext ? 1 : 0, r2(s.h)]); });
       if(forma.paredes.length < 2) return;
-      const reales = lados.filter(s => !s.puente), vistas = [];
+      const reales = lados.filter(s => !s.puente), vistas = [], objs = [];
       // los huecos cerrados: un paso (como una abertura) del ancho del hueco
       lados.filter(s => s.puente).forEach(s => { const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y); if(L < 0.5) return;
         const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 }; vistas.push(m);
@@ -35004,9 +35024,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(!x || x._cierre || !x.position) return;
         if(!reales.some(s => distSeg(+x.position.x, +x.position.y, s.a, s.b) <= 0.8)) return;
         if(vistas.some(q => Math.hypot(q.x - x.position.x, q.y - x.position.y) < 0.3)) return;
-        const s = medSenaParaCamara(x, k); if(s){ vistas.push(x.position); forma.senas.push(s); } })));
+        const s = medSenaParaCamara(x, k); if(s){ vistas.push(x.position); forma.senas.push(s); objs.push({ x, k }); } })));
       usados.add(nombre.toLowerCase());
       formas[nombre] = forma;
+      // (30-nov) para Medir en plano (mepCuartosAMano): no va a la cámara (no enumerable: JSON no lo ve)
+      try{ Object.defineProperty(forma, '_mano', { value: { sp, si: (d._spaceLabels || []).indexOf(sp), lados, objs }, enumerable: false }); }catch(e){}
       out[nombre] = (out[nombre] || []).concat(forma.paredes.map(q => ({ largo: r2(Math.hypot(q[2] - q[0], q[3] - q[1])), exterior: !!q[4] })));
       hechos.push(reales);
     });
@@ -35192,7 +35214,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       && !MED_VOLCADAS_AQUI.has(x.sesion) && ahoraVolcadas.indexOf(x.sesion) < 0) })).filter(g => g.sesiones.length);
     medPintarBorradorCamara();
   }
-  const medCuantasDe = g => g.sesiones.reduce((t, s) => t + s.medidas.length, 0);
+  function medCamaraRetomo(ids){
+    ids.forEach(x => MED_SESIONES_CERRADAS.add(x));
+    MED_BORRADOR_PEND = MED_BORRADOR_PEND.map(g => Object.assign({}, g, { sesiones: g.sesiones.filter(x => ids.indexOf(x.sesion) < 0) })).filter(g => g.sesiones.length);
+    medPintarBorradorCamara();
+  }
+  const medCuantasDe = g => g.sesiones.reduce((t, s) => t + s.medidas.filter(m => !(m && m.quitar)).length, 0);
   const medCasaDe = g => g.dir || g.cliente || 'un trabajo sin nombre';
   function medPintarBorradorCamara(){
     const caja = document.getElementById('medBorradorCamara');
@@ -35476,7 +35503,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // ---- ABRIR LA CÁMARA NUEVA: lo que se le manda de más ----
   // Devuelve { params, llave }, o { bloqueo: true } si hay medidas de ESTA casa que la cámara dejó sin guardar (primero
   // Recuperar o Descartar: si no, el borrador viejo y el nuevo se mezclarían).
-  async function medExtrasCamaraNueva(op, cuartos){
+  async function medExtrasCamaraNueva(op, cuartos, retoma){
     const cliente = (($('#x-client') || {}).value || '').trim(), dir = (($('#x-address') || {}).value || '').trim();
     // El plano de otro teléfono de esta casa (fase 4), con tiempo límite corto: sin señal se mide igual (sin ubicarse).
     try{ await medConTiempo(medBajarPlanosEquipo(), 2500); }catch(e){}
@@ -35485,7 +35512,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const f = await medFormasParaCamara(nivel);
     const llave = medLlaveCamara(f.plan, cliente, dir) || medLlaveCamara(medPlanoDelTrabajo(), '', '') || medLlaveRespaldo();
     await medRecogerBorradorCamara();
-    if(MED_BORRADOR_PEND.some(g => g.k === llave)){
+    // (30-nov, b53) con la app nueva la cámara misma pregunta «¿Seguir?»: no se detiene aquí
+    if(!retoma && MED_BORRADOR_PEND.some(g => g.k === llave)){
       const caja = document.getElementById('medBorradorCamara');
       if(caja && caja.scrollIntoView) try{ caja.scrollIntoView({ block: 'start' }); }catch(e){}
       try{ hideOverlay(); }catch(e){}
@@ -35542,7 +35570,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   async function medirRecorridoAbierto(op, ARMeasure){
     // (20-oct) ¿La cámara nueva de Scanova? Solo con el aparato 2026-10-24 (app 15) o más nuevo.
     const nativoAqui = await medNativoInstalado();
-    const nueva = medEsAparatoNuevo(nativoAqui), banoCocina = nueva && medBanoCocinaCamara(nativoAqui);
+    const nueva = medEsAparatoNuevo(nativoAqui), banoCocina = nueva && medBanoCocinaCamara(nativoAqui), b53 = banoCocina && medB53(nativoAqui);
     // Los catalogos COMPLETOS: las cuatro secciones con sus materiales, los
     // cuartos, los niveles, y cuanto mide cada cuarto en el plano escaneado.
     // Sin esto la camara no puede cambiar de seccion sola.
@@ -35578,7 +35606,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(nueva){
       // (revisión) Buscar el plano (del disco o del equipo) puede tardar unos segundos: se dice, para que no toque dos veces.
       try{ showOverlay('Abriendo la cámara… / Opening the camera…'); }catch(e){}
-      try{ extra = await medExtrasCamaraNueva(op, cuartos); }
+      try{ extra = await medExtrasCamaraNueva(op, cuartos, b53); }
       catch(e){
         console.warn('cámara nueva: sin el plano', e);
         // Sin el plano igual se mide con la cámara nueva (sin ubicarse), y el borrador sigue guardando.
@@ -35612,8 +35640,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         crewName: fpFirstName((SES && SES.full_name) || ''),
         roomName: op.cuarto || '',
         roomAreaSqFt: op.cuarto ? (areasPorCuarto[op.cuarto] || 0) : 0,
-        ...(banoCocina ? { banoCocina: true } : {})        // (29-nov) la hoja de baño y cocina (app 1.3, manager)
+        ...(banoCocina ? { banoCocina: true } : {}),       // (29-nov) la hoja de baño y cocina (app 1.3, manager)
+        ...(b53 ? { guardadosDelCuarto: medGuardadosDelCuarto(), retomar: true } : {})   // (30-nov) app b53
       }, extra ? extra.params : {}));
+      // (30-nov, b53) lo que la cámara retomó (Seguir) o borró (Borrar) ya no se ofrece en la tarjeta de Recuperar
+      if(Array.isArray(result.retomadas) && result.retomadas.length) medCamaraRetomo(result.retomadas);
       if(result.cancelled){
         if(result.error) alert(result.error);
         return;
@@ -35716,6 +35747,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const cuarto = m.todoNivel ? '' : (m.cuarto || '');
       // (29-nov, Tamiz R580) el renglón de la ventana que el cuarto ya tiene: se actualiza ahí, no se agrega otro
       const ll = medLlaveVentana(m), ya = ll ? medCorteDeLaVentana(seccion, nivel, cuarto, ll) : null;
+      // (30-nov, b53) lo que estaba de antes y se desmarcó en la ventana: su renglón se va (nunca se agrega nada)
+      if(m.quitar){ if(ya) mepQuitarCorte(ya.cut); return; }
       if(ya){
         fillCutDims(ya.cut, m); refreshMaterialOther(ya.cut);
         if(ya.card.dataset) ya.card.dataset.deCamara = '1';
@@ -42544,7 +42577,50 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       vistos[n] = vistos[n] == null ? 0 : vistos[n] + 1;
       return { room: r, key: n + '#' + vistos[n], idx, nombre: mepNombreDe(r), carta: cartas.get(idx) || (medAInglesElCuarto(n) || n) };
     });
+    // (30-nov) el cuarto dibujado a mano (rótulo con nombre encerrado por paredes, huecos de 4 ft o menos), sin tamaño tecleado:
+    // un cuarto más, con la MISMA llave de tarjeta que le da la cámara («Bathroom#1» junto a otro Bathroom; se ve «Bathroom»)
+    try{ mepCuartosAMano(d, nivel, enNivel, cartas).forEach(m => {
+      const n = String(m.room.roomName || 'Room').trim() || 'Room';
+      vistos[n] = vistos[n] == null ? 0 : vistos[n] + 1;
+      lista.push({ room: m.room, key: n + '#' + vistos[n], idx: 'am:' + m.si, nombre: m.nombre, carta: m.carta, aMano: true });
+    }); }catch(e){}
     return { nivel, enNivel, lista };
+  }
+  // (30-nov) LOS CUARTOS DIBUJADOS A MANO, PARA MEDIR EN PLANO. La misma búsqueda que manda la cámara (medEspaciosAManoParaCamara: el
+  // rótulo con nombre fuera de todo cuarto y encerrado por las paredes del nivel; un hueco de puerta de hasta 4 ft se cierra), y de lo
+  // que arma se hace un cuarto de a mentiras que solo vive aquí: sus paredes (los tramos recortados a su orilla, con sus esquinas),
+  // su contorno y su piso, sus ventanas (las de las paredes que lo rodean; las puertas y pasos ya llegan de los cuartos de al lado) y
+  // sus huecos de puerta como pasos. NUNCA entra a d.rooms: lo guardado no cambia. El rótulo con su tamaño tecleado sigue siendo un
+  // espacio suelto (mepEtiquetasSueltas). Las llaves son las de la cámara: las tarjetas de los cuartos escaneados primero.
+  function mepCuartosAMano(d, nivel, enNivel, cartas){
+    if(!d || d.merged === false || !(d._spaceLabels || []).length || !enNivel.length) return [];
+    const formas = {};
+    enNivel.forEach(r => { const nm = cartas.get(d.rooms.indexOf(r)); if(!nm) return;
+      const ws = (r.walls || []).filter(w => w && w.start && w.end && !w._ajena && !w._cierre && !w._invisible && Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y) >= 1);
+      if(ws.length >= 3 || (r.walls || []).some(w => w && w._invisible)) formas[nm] = { paredes: [] }; });
+    medEspaciosAManoParaCamara(d, nivel, enNivel, {}, formas);
+    const hs = [].concat(...enNivel.map(r => (r.walls || []).map(w => +(w && w.heightFt) || 0))).filter(h => h > 0).sort((a, b) => a - b);
+    const H0 = hs.length ? hs[Math.floor(hs.length / 2)] : 8, out = [];
+    Object.keys(formas).forEach(nm => {
+      const f = formas[nm], m = f && f.aMano && f._mano;
+      if(!m || !Array.isArray(f.contorno) || f.contorno.length < 3) return;
+      const w0 = +m.sp.w, d0 = +m.sp.d; let tam = w0 > 0 && d0 > 0;
+      if(tam){ try{ tam = !!fpMedidaSirve(w0, d0); }catch(e){} }
+      if(tam) return;
+      const poly = f.contorno.map(q => ({ x: q[0], y: q[1] })), walls = [];
+      m.lados.forEach((x, i) => { if(x.puente) return; const L = Math.hypot(x.b.x - x.a.x, x.b.y - x.a.y); if(L < 1) return;
+        walls.push({ id: 'mano' + m.si + ':' + i, start: { x: x.a.x, y: x.a.y }, end: { x: x.b.x, y: x.b.y }, lengthFt: L, heightFt: x.h > 0 ? x.h : H0 }); });
+      if(walls.length < 2) return;
+      const room = { roomName: String(m.sp.name).trim(), level: nivel, walls, doors: [], windows: [], openings: [], objects: [], _subAreas: [] };
+      const suPared = q => { let mejor = null, dm = 0.85; walls.forEach(w => { const dd = fpLgDistPS(q, w.start, w.end); if(dd < dm){ dm = dd; mejor = w; } }); return mejor; };
+      m.objs.forEach(({ x, k }) => { if(k !== 'windows') return; const w = suPared(x.position); room.windows.push(Object.assign({}, x, { wallId: w ? w.id : null })); });
+      m.lados.forEach((x, i) => { if(!x.puente) return; const L = Math.hypot(x.b.x - x.a.x, x.b.y - x.a.y); if(L < 0.5) return;
+        room.openings.push({ id: 'manoh' + m.si + ':' + i, position: { x: (x.a.x + x.b.x) / 2, y: (x.a.y + x.b.y) / 2 }, widthFt: L, heightFt: 6.8, bottomFt: 0 }); });
+      enNivel.forEach(r => (r.objects || []).forEach(o => { if(o && o.center && fpPointInPolygon(o.center, poly)) room.objects.push(o); }));
+      room._mepAMano = { poly, puentes: m.lados.filter(x => x.puente).map(x => ({ a: x.a, b: x.b })), si: m.si };
+      out.push({ room, carta: nm, nombre: mepNombreEspacio(m.sp.name), si: m.si });
+    });
+    return out;
   }
   // El nombre que imprime Plano (fpNombreImpreso: «londry» sale Laundry), tal cual, sin traducir. Nunca uno inventado.
   function mepNombreDe(room){
@@ -58039,6 +58115,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (fpContornoDeCuarto con su piso ajeno) y encima las dos reglas del dueño del 13-nov (ver fpPisoSuelto). Se saca una vez para
   // todo el nivel y se guarda mientras nada del plano cambie (fpClaveContornos). Sin plano (un cuarto suelto, una copia) sale como siempre.
   function fpOrderedRoomPolygon(room, gapInfo){
+    // (30-nov) el cuarto a mano de Medir en plano (mepCuartosAMano): su contorno ya viene hecho; sus huecos de puerta son los cierres
+    if(room && room._mepAMano){ const m = room._mepAMano;
+      if(gapInfo) gapInfo.bridgeSegs = m.puentes.map(x => ({ a: { x: x.a.x, y: x.a.y }, b: { x: x.b.x, y: x.b.y } }));
+      return m.poly.map(q => ({ x: q.x, y: q.y })); }
     const d = typeof fpContornosDelNivel === 'function' && room && typeof room === 'object' && !room.deleted ? fpPlanoDe(room, gapInfo && gapInfo.plano) : null;
     const r = d ? fpContornosDelNivel(d, room) : null;
     let poly;
@@ -61611,6 +61691,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // by a wall-only heuristic, and tightening the tolerance to catch it
   // would risk reintroducing the original bug on real scan noise.
   function floorplanIsExteriorWall(wall, ownRoom, allRooms){
+    if(ownRoom && ownRoom._mepAMano) return true;   // (30-nov) cuarto a mano de Medir en plano: decide mepDaAfuera
     if(!allRooms) return true; // unmerged/standalone view - every wall is its own room's exterior
     // Una copia prestada (vista por una abertura) no es borde de este cuarto.
     if(wall._ajena) return false;
