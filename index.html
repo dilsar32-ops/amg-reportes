@@ -19238,6 +19238,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     if(guardar) guardar.hidden = !last;
     const enviar = bar.querySelector('[data-labor-enviar]');
     if(enviar) enviar.hidden = !last;
+    if(enviar && window.laborRotuloEnviar) window.laborRotuloEnviar(enviar);   // (R581) manager: Guardar cambios
     const ccNav = bar.querySelector('[data-cc-nav]');
     if(ccNav){
       const hay = (typeof ccDisponible !== 'function') || ccDisponible();
@@ -21911,7 +21912,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R580';
+  const APP_BUILD = '2026-11-29-R581';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -27823,8 +27824,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(c) c.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0);
   });
 
-  $('#convSave').addEventListener('click', async ()=>{
-    if(!openLogId) return;
+  // (R581) El guardado del reporte abierto es UNA funcion: la usa el boton del panel y el de abajo del formulario.
+  async function convGuardar(){
+    if(!openLogId) return false;
     if(!(await laborConfirmContinuity())) return;
     const btn = $('#convSave'); const old = btn.textContent;
     btn.textContent = 'Guardando…'; btn.disabled = true;
@@ -27860,11 +27862,28 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       showConversion();
       btn.textContent = 'Guardado ✓';
       setTimeout(()=>{ btn.textContent = old; btn.disabled = false; }, 2000);
+      return true;
     }catch(e){
       btn.textContent = old; btn.disabled = false;
       alert('No se pudo guardar. Revise su internet.');
+      return false;
     }
-  });
+  }
+  $('#convSave').addEventListener('click', convGuardar);
+  // (R581, 29-nov) Su pedido: "a mi, al manager, me deberia salir la opcion de Guardar" al final, cuando compone un labor
+  // log que le mandaron. Antes el ultimo paso decia Enviar y ese boton MANDABA OTRO reporte (una copia a nombre del
+  // manager); el Guardar cambios de verdad estaba arriba, en el panel. Ahora el de abajo guarda ESE MISMO reporte y
+  // regresa al panel, donde se ve "Guardado ✓".
+  window.laborGuardarEdicion = async function(){
+    const b = $('#convSave');
+    if(b && /^Guardando/.test(b.textContent || '')) return false;
+    if(b && b.disabled){ alert('Todavía no se puede guardar: a este reporte le falta un precio. Revíselo en el panel del reporte.'); return false; }
+    const ok = await convGuardar();
+    if(!ok) return false;
+    laborFormOpen = false; goStep('labor', 0);
+    try{ showConversion(); mostrarLogAbierto(); }catch(e){}
+    return true;
+  };
 
   $('#convDelete').addEventListener('click', async ()=>{
     if(!openLogId) return;
@@ -28519,6 +28538,22 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "read own logs" ya deja a cada quien ver lo que el mismo mando.
   const SENT_DAYS = 3;
   let fixingLogId = null;        // el reporte devuelto que se esta corrigiendo
+  // (R581) El manager tiene abierto un reporte que le mandaron: al final se GUARDA, no se manda.
+  window.laborEditandoRecibido = function(){
+    try{ return typeof openLogId !== 'undefined' && openLogId !== null && !fixingLogId && isManager(); }catch(e){ return false; }
+  };
+  window.laborRotuloEnviar = function(el){
+    if(!el) return;
+    if(window.laborEditandoRecibido()){ if(!el.dataset.guardar) el.dataset.guardar = el.textContent; el.textContent = 'Guardar cambios'; }
+    else if(el.dataset.guardar){ el.textContent = el.dataset.guardar; delete el.dataset.guardar; }
+    // y lo que dice la tarjeta de arriba de ese boton
+    const ed = window.laborEditandoRecibido(), h = document.getElementById('sendHint');
+    if(h){ if(ed){ if(h.dataset.guardar == null) h.dataset.guardar = h.innerHTML; h.innerHTML = 'Revise los cambios. Abajo, <b>Guardar</b> los deja en este mismo reporte; no se manda otro.'; }
+           else if(h.dataset.guardar != null){ h.innerHTML = h.dataset.guardar; delete h.dataset.guardar; } }
+    const card = h && h.closest('.card'), h2 = card && card.querySelector('h2');
+    const tn = h2 && [...h2.childNodes].find(n => n.nodeType === 3 && /Revisar y (Enviar|Guardar)/.test(n.nodeValue));
+    if(tn){ const t = ed ? 'Revisar y Guardar' : 'Revisar y Enviar'; if(tn.nodeValue !== t) tn.nodeValue = t; }
+  };
   let SENT_ROWS   = [];          // [] = no hay; null = no se pudo leer (sin señal)
   let SENT_READY  = true;        // se apaga solo si falta correr el SQL
 
@@ -72832,6 +72867,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // CORRIGIENDO UNO DEVUELTO: se actualiza EL MISMO reporte, no se manda otro.
     // Dos reportes del mismo dia es como se le cobro dos veces a Susan.
     if(fixingLogId) return resendFixedLog();
+    // (R581) EL MANAGER CORRIGIENDO UNO RECIBIDO: se guarda ese mismo, nunca se manda una copia.
+    if(window.laborEditandoRecibido && window.laborEditandoRecibido()) return window.laborGuardarEdicion();
     // Una mudanza SIN CLIENTE no se puede cobrar: el invoice busca los reportes
     // por cliente, y uno con el nombre en blanco no aparece bajo ninguno. Queda
     // huerfano para siempre, con horas y nomina reales. Esta reja NO mira el
@@ -97291,6 +97328,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(s) s.innerHTML = modo === 'p2' ? '<path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.63l-19 6.5a.5.5 0 0 0-.02.93l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/>'
         : modo === 'prev' ? '<path d="M12 3v11M7 9.5l5 5 5-5M3 14.5v3.5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3.5"/>' : '<path d="M5 12h14M13 6l6 6-6 6"/>'; }
     de.disabled = !!(enviar && !prev && send.disabled);
+    { const g = !!(enviar && !prev && window.laborEditandoRecibido && window.laborEditandoRecibido());   // (R581) manager: Guardar
+      if(g && td && de.dataset.g !== '1'){ de.dataset.g = '1'; td.textContent = 'Guardar cambios'; const s = de.querySelector('svg'); if(s) s.innerHTML = '<path d="M20 6 9 17l-5-5"/>'; }
+      else if(!g && de.dataset.g === '1'){ delete de.dataset.g; de.dataset.modo = ''; iz.dataset.modo = ''; setTimeout(() => { try{ rdlBarra(); }catch(e){} }, 0); } }
     const w = d.querySelector('.stepwarn'), a = $('#rdAccAviso');
     if(a){ const t = (w && !w.hidden) ? String(w.textContent || '').trim() : ''; if(a.textContent !== t) a.textContent = t; a.hidden = !t; }
   }
@@ -104574,11 +104614,13 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   RDMS_BI.lfSigue = ['#ffffff', 'M5 12h14M13 6l6 6-6 6'];
   RDMS_BI.lfBajar = ['#22c3e6', 'M12 3v11M7 9.5l5 5 5-5M3 14.5v3.5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3.5'];
   RDMS_BI.lfEnviar = ['#ffffff', 'M21 3 3 10.5l7 2.5 2.5 7zM10 13l5-5'];
+  RDMS_BI.lfGuardar = ['#ffffff', 'M20 6 9 17l-5-5'];
   function rdmsLfPaso(){
     const r = { i: 0, n: 2, enviar: false, editando: false };
     try{ r.n = stepsFor('labor').length || 2; r.i = Math.min(stepIdx.labor || 0, r.n - 1); }catch(e){}
     try{ const s = document.querySelector('#barraPie #sendMgrBtn2'); r.enviar = !!(s && !s.hidden); }catch(e){}
     try{ r.editando = openLogId !== null; }catch(e){}
+    try{ r.guardar = !!(window.laborEditandoRecibido && window.laborEditandoRecibido()); }catch(e){}
     return r;
   }
   // (13-nov) los iconos de la barra del reporte de mudanza del manager
@@ -104613,7 +104655,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         { i: 'lfAtras', t: en ? 'Back' : 'Atrás', acc: atras, on: () => false },
         { i: 'ver', t: en ? 'Preview' : 'Vista previa', id: 'laborPreviaBtn', on: () => false },
         { i: 'lfBajar', t: en ? 'Download' : 'Descargar', acc: 'sel:.tab-panel[data-tab=labor] [data-bajar=labor]', on: () => false },
-        { i: 'lfEnviar', t: en ? 'Send' : 'Enviar', id: 'sendMgrBtn2', on: () => false } ];
+        p.guardar ? { i: 'lfGuardar', t: en ? 'Save' : 'Guardar', id: 'sendMgrBtn2', on: () => false }   // (R581) el manager guarda el que le mandaron
+          : { i: 'lfEnviar', t: en ? 'Send' : 'Enviar', id: 'sendMgrBtn2', on: () => false } ];
       return [
         { i: 'lfAtras', t: p.i > 0 ? (en ? 'Back' : 'Atrás') : (en ? 'Menu' : 'Menú'), acc: atras, on: () => false },
         { i: 'lfMas', t: en ? 'Add shift' : 'Agregar turno', id: 'addShiftBtn', on: () => false },
