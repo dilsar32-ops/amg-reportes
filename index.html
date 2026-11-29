@@ -21912,7 +21912,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R583';
+  const APP_BUILD = '2026-11-29-R584';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -34832,7 +34832,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     });
     return out;
   }
-  function medFormasDelPlano(d, nivelPlano){
+  function medFormasDelPlano(d, nivelPlano){ return fpEnPasada(() => medFormasDelPlanoYa(d, nivelPlano)); }   // (30-nov, R584)
+  function medFormasDelPlanoYa(d, nivelPlano){
     const out = {}, formas = {};
     if(!d || !Array.isArray(d.rooms)) return { paredes: out, formas };
     if(typeof fpConocerPlano === 'function') fpConocerPlano(d);        // (12-nov) ver fpPlanoDelCuarto
@@ -34884,7 +34885,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   //  · rápido en un plano grande: sin un rótulo fuera de los cuartos no se arma nada, y la rejilla se llena pared por pared;
   //  · el nombre es el del plano: «Bathroom» junto a otro «Bathroom» se llama «Bathroom» en pantalla y en el papel; su llave es
   //    «Bathroom#1» (la misma regla de Medir en plano para la 2.ª cocina del nivel), y medCuartoVisible le quita el «#N» al enseñarlo.
-  function medEspaciosAManoParaCamara(d, nivelPlano, rooms, out, formas){
+  // (30-nov, R584) `dobles` (opcional): cada rótulo que cae en un espacio cerrado que YA tomó otro rótulo (ese se queda como el cuarto)
+  function medEspaciosAManoParaCamara(d, nivelPlano, rooms, out, formas, dobles){
     if(!d || d.merged === false || !rooms.length) return;
     const labels = (d._spaceLabels || []).filter(sp => sp && String(sp.name || '').trim() && (Math.round(+sp.level) || 1) === nivelPlano
       && Number.isFinite(+sp.x) && Number.isFinite(+sp.y));
@@ -34936,12 +34938,16 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(gx > 0) pila.push(k - 1); if(gx < nx - 1) pila.push(k + 1); if(gy > 0) pila.push(k - nx); if(gy < ny - 1) pila.push(k + nx); }
     const comp = new Int32Array(nx * ny);   // 0 = de nadie; i+1 = del rótulo i
     const usados = new Set(Object.keys(formas).map(k => k.trim().toLowerCase()));
-    const hechos = [];
+    const hechos = [], hechosLi = new Set();
     sueltos.forEach((sp, li) => {
       const x = +sp.x, y = +sp.y;
       let k0 = -1;
       for(const [ox, oy] of [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [1, 0], [-1, 0], [0, 1], [0, -1]]){ const k = celda(x + ox, y + oy); if(k >= 0 && G[k] === 0 && !comp[k]){ k0 = k; break; } }
-      if(k0 < 0) return;
+      if(k0 < 0){
+        // (30-nov, R584) su lugar ya es de otro rótulo: el mismo cuarto con dos nombres
+        if(dobles) for(const [ox, oy] of [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [1, 0], [-1, 0], [0, 1], [0, -1]]){ const k = celda(x + ox, y + oy); if(k >= 0 && G[k] === 0 && comp[k]){ dobles.push({ sp, de: comp[k] - 1 }); break; } }
+        return;
+      }
       const id = li + 1, cel = [k0]; comp[k0] = id;
       for(let i = 0; i < cel.length; i++){ const k = cel[i], gx = k % nx, gy = (k - gx) / nx;
         [gx > 0 ? k - 1 : -1, gx < nx - 1 ? k + 1 : -1, gy > 0 ? k - nx : -1, gy < ny - 1 ? k + nx : -1].forEach(q => { if(q >= 0 && G[q] === 0 && !comp[q]){ comp[q] = id; cel.push(q); } }); }
@@ -35027,6 +35033,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         const s = medSenaParaCamara(x, k); if(s){ vistas.push(x.position); forma.senas.push(s); objs.push({ x, k }); } })));
       usados.add(nombre.toLowerCase());
       formas[nombre] = forma;
+      hechosLi.add(li);
       // (30-nov) para Medir en plano (mepCuartosAMano): no va a la cámara (no enumerable: JSON no lo ve)
       try{ Object.defineProperty(forma, '_mano', { value: { sp, si: (d._spaceLabels || []).indexOf(sp), lados, objs }, enumerable: false }); }catch(e){}
       out[nombre] = (out[nombre] || []).concat(forma.paredes.map(q => ({ largo: r2(Math.hypot(q[2] - q[0], q[3] - q[1])), exterior: !!q[4] })));
@@ -35035,6 +35042,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // (Tamiz R580) lo que el editor le pegó al cuarto escaneado de al lado y es del cuarto a mano: fuera de su lista para la cámara.
     // Se quita solo el tramo que corre sobre una pared del cuarto a mano Y queda lejos del contorno del cuarto escaneado (la pared que
     // los dos comparten se queda en los dos).
+    if(dobles){ const ok = dobles.filter(x => hechosLi.has(x.de)).map(x => ({ sp: x.sp, de: sueltos[x.de], nombre: String(sueltos[x.de].name || '').trim() })); dobles.length = 0; ok.forEach(x => dobles.push(x)); }
     if(!hechos.length) return;
     const lineas = [].concat(...hechos);
     Object.keys(formas).forEach(nm => {
@@ -42565,7 +42573,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(ent.cu) ent.cu[planta] = r;
     return r;
   }
-  function mepCuartosYa(ent, planta){
+  function mepCuartosYa(ent, planta){ return fpEnPasada(() => mepCuartosLeer(ent, planta)); }   // (30-nov, R584)
+  function mepCuartosLeer(ent, planta){
     const d = ent.d; let nivel = null;
     try{ nivel = fpNivelDeLaPlanta(d, planta); }catch(e){}
     if(nivel == null) return { nivel: null, enNivel: [], lista: [] };
@@ -42806,7 +42815,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
 
   // ---------- un cuarto: sus paredes, sus espacios ----------
-  function mepAnalizar(ent, planta, key){
+  function mepAnalizar(ent, planta, key){ return fpEnPasada(() => mepAnalizarYa(ent, planta, key)); }   // (30-nov, R584)
+  function mepAnalizarYa(ent, planta, key){
     const llave = planta + '|' + key; if(ent.an.has(llave)) return ent.an.get(llave);
     if(String(key).indexOf('E:') === 0) return mepAnalizarSuelto(ent, planta, key);
     const C = mepCuartos(ent, planta), x = C.lista.find(c => c.key === key); if(!x) return null;
@@ -49818,6 +49828,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     fpClampPan();
     fpApplyTransform();
     try{ fpLugarApuntar(); }catch(e){}   // (R505) si estaba editando, regresa editando
+    if(fpEditMode){ try{ fpAvisoNombresDobles(null); }catch(e){} }   // (30-nov, R584) el plano ya trae dos nombres en un cuarto
   }
   // Done VALIDATES before it closes - a hand edit that left an open
   // corner or a floating wall gets highlighted in red and explained,
@@ -50435,6 +50446,21 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Un nombre puesto a mano donde el tecnico quiera. Se guarda como los rotulos
   // de espacio que ya existen (_spaceLabels), asi que se dibuja, se renombra y
   // sale en el PDF sin codigo nuevo.
+  // (30-nov, R584) DOS NOMBRES EN EL MISMO CUARTO DIBUJADO A MANO: solo el primero es el cuarto (como siempre); el editor lo avisa al
+  // poner el 2.º nombre y al abrir el editor si ya pasa, con su aviso de siempre (fpHint). Solo se lee: nada se cambia ni se quita.
+  function fpNombresDobles(d, nivel){
+    if(!d || !Array.isArray(d.rooms) || !(d._spaceLabels || []).length) return [];
+    const rooms = d.rooms.filter(x => x && !x.deleted && (x.walls || []).length && (x.level || 1) === nivel), dobles = [];
+    try{ fpEnPasada(() => medEspaciosAManoParaCamara(d, nivel, rooms, {}, {}, dobles)); }catch(e){ return []; }
+    return dobles;
+  }
+  function fpAvisoNombresDobles(nuevo){
+    if(!floorplanData) return false;
+    const l = fpNombresDobles(floorplanData, floorplanSelectedLevel || 1).filter(x => !nuevo || x.sp === nuevo);
+    if(!l.length) return false;
+    fpHint(r135('Este cuarto ya tiene nombre: ' + l[0].nombre + '. Quite uno.', 'This room already has a name: ' + l[0].nombre + '. Remove one.'));
+    return true;
+  }
   function fpPlaceName(svgEl, clientX, clientY, dado){
     const pt = dado ? dado.pt : fpClientToFeet(svgEl, clientX, clientY);
     if(!pt) return false;
@@ -50461,16 +50487,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       }
     }
     fpPushUndo();
+    let nuevo = null;
     fpCommitEdit(() => {
       floorplanData._spaceLabels = floorplanData._spaceLabels || [];
-      floorplanData._spaceLabels.push({
+      nuevo = {
         x: Math.round(pt.x*100)/100, y: Math.round(pt.y*100)/100,
         w: 0, d: 0, level: floorplanSelectedLevel || 1, name: txt, _byHand: true
-      });
+      };
+      floorplanData._spaceLabels.push(nuevo);
     }, []);
     renderFloorplan(floorplanData);
     fpSetTool('select');
-    fpHint('Name added.');
+    let doble = false; try{ doble = fpAvisoNombresDobles(nuevo); }catch(e){}   // (30-nov, R584)
+    if(!doble) fpHint('Name added.');
     return true;
   }
 
@@ -57283,8 +57312,26 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   function fpContornoArea(poly){ let t = 0; for(let i = 0, j = poly.length - 1; i < poly.length; j = i++) t += poly[j].x * poly[i].y - poly[i].x * poly[j].y; return Math.abs(t) / 2; }
   function fpContornoRoto(poly){ return !poly || poly.length < 3 || fpContornoRepetido(poly) || fpContornoCruces(poly) > 0; }
+  // (30-nov, R584) UNA PASADA DE LECTURA. En un plano de 60 cuartos la clave de los contornos (fpClaveContornos) y la firma de las
+  // paredes (fpFirmaDeParedes) se sacaban de nuevo en cada pregunta por un contorno: ~17,000 veces, cada una recorriendo TODAS las
+  // paredes del plano (2.3 s). Mientras corre una lectura que no cambia el plano (lo que se le manda a la cámara, la lista y cada cuarto
+  // de Medir en plano), cada plano saca su clave y su firma una sola vez; fuera de la pasada todo es como siempre (el editor cambia
+  // paredes y vuelve a preguntar). El resultado es el mismo, solo más rápido. Para regresar: que fpEnPasada solo llame fn().
+  var FP_PASADA = null;   // Map(plano -> { clave, firma }) mientras corre una pasada de lectura
+  function fpEnPasada(fn){
+    if(FP_PASADA) return fn();
+    FP_PASADA = new Map();
+    try{ return fn(); } finally { FP_PASADA = null; }
+  }
+  function fpDePasada(d, k, sacar){
+    if(!FP_PASADA || !d || typeof d !== 'object') return sacar(d);
+    let c = FP_PASADA.get(d); if(!c){ c = {}; FP_PASADA.set(d, c); }
+    if(c[k] === undefined) c[k] = sacar(d);
+    return c[k];
+  }
   // La firma de las paredes del plano: si cambia una, los contornos guardados se vuelven a sacar.
-  function fpFirmaDeParedes(d){
+  function fpFirmaDeParedes(d){ return fpDePasada(d, 'firma', fpFirmaDeParedesYa); }
+  function fpFirmaDeParedesYa(d){
     let s = '' + d.rooms.length;
     d.rooms.forEach((r, ri) => { if(!r || r.deleted) return; s += '|' + ri + ':' + (r.level || 1) + (r._anillo ? 'A' + (r._anillo.n || '') : '');
       (r.walls || []).forEach(w => { if(!w || !w.start || !w.end) return; const q = fpRecorteVigente(w) || w;
@@ -58331,7 +58378,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   // (13-nov-2026, Cara) Todo lo que mueve un contorno: las paredes (puntas, recorte, marcas), las puertas y aberturas (la regla del
   // clóset de pared las mira), el nivel, y si el cuarto está borrado. Si algo de esto cambia, los contornos del plano se sacan otra vez.
-  function fpClaveContornos(d){
+  function fpClaveContornos(d){ return fpDePasada(d, 'clave', fpClaveContornosYa); }
+  function fpClaveContornosYa(d){
     const n = v => (typeof v === 'number' && isFinite(v)) ? v.toFixed(3) : String(v);
     const pt = p => p ? n(p.x) + ',' + n(p.y) : '-';
     let s = (d.merged === false ? 'M' : '') + d.rooms.length;
@@ -65121,7 +65169,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     });
     return out;
   }
-  function buildFloorplanSvg(data, level){
+  function buildFloorplanSvg(data, level){ return fpEnPasada(() => buildFloorplanSvgYa(data, level)); }   // (30-nov, R584) ver fpEnPasada
+  function buildFloorplanSvgYa(data, level){
     const svg = data.merged ? buildFloorplanSvgMerged(data, level) : buildFloorplanSvgUnmerged(data, level);
     return (typeof rdEsRd === 'function' && rdEsRd()) ? rdhjCajasEnSvg(svg) : svg;   // (R132) el nombre de cada cuarto en su cuadrito rojo
   }
