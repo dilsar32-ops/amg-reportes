@@ -21911,7 +21911,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R578';
+  const APP_BUILD = '2026-11-29-R579';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -48231,6 +48231,38 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   ];
   const SC = { inst: [], aqui: { r: null, en: 0, buscando: false }, v: 0, iniciado: false };
   const SC_AQUI_MS = 60000;
+  // ===== LA BODEGA en el selector del labor log (29-nov-2026, R579) =====
+  // "están en la bodega y no les sugiere la ubicación": la bodega no es un cliente (la lista de clientes se borra a los 15 días), así que
+  // va aparte y fija. El punto y la dirección vienen de la nube (rpc empresa_bodega, fr-37): aquí no se escribe ninguna dirección.
+  const SC_BOD_KEY = 'scBodega1', SC_BOD_NOMBRE = 'Bodega / Warehouse', SC_BOD_MS = 10 * 60 * 1000;
+  function scBodEmpresa(){ try{ return cliEmpresa(); }catch(e){ return ''; } }
+  function scBodegaFila(){
+    if(SC.bod === undefined){ try{ SC.bod = JSON.parse(localStorage.getItem(SC_BOD_KEY) || 'null'); }catch(e){ SC.bod = null; } }
+    const b = SC.bod;
+    return (b && b.direccion && b.c === scBodEmpresa()) ? { nombre: SC_BOD_NOMBRE, direccion: String(b.direccion), telefono: '', lat: b.lat, lng: b.lng, bodega: true } : null;
+  }
+  async function scBodegaLeer(){
+    if(SC.bodEn && Date.now() - SC.bodEn < SC_BOD_MS) return;
+    try{ if(!cloudOn() || !signedIn() || navigator.onLine === false) return; }catch(e){ return; }
+    SC.bodEn = Date.now();
+    try{
+      const r = await authFetch('/rest/v1/rpc/empresa_bodega', { method: 'POST', headers: cloudHeaders(), body: '{}' });
+      if(!r.ok){ SC.bodEn = 0; return; }
+      const x = await r.json().catch(() => null);
+      SC.bod = (x && x.direccion) ? { c: scBodEmpresa(), direccion: String(x.direccion), lat: +x.lat, lng: +x.lng } : null;
+      try{ if(SC.bod) localStorage.setItem(SC_BOD_KEY, JSON.stringify(SC.bod)); else localStorage.removeItem(SC_BOD_KEY); }catch(e){}
+      SC.v++;
+    }catch(e){ SC.bodEn = 0; }
+  }
+  // ¿El teléfono está en la bodega? (la misma regla de "esta casa": 250 m; una casa de cliente más cerca le gana)
+  function scBodegaCerca(){
+    try{
+      const b = scBodegaFila(), f = LAST_FIX, r = SC.aqui.r;
+      if(!b || !f || Date.now() - (+f.at || 0) > 5 * 60 * 1000) return false;
+      const m = trAquiMasCercana(f, [b], TR_AQUI_M);
+      return !!(m && (!r || !r.casa || m.metros <= r.metros));
+    }catch(e){ return false; }
+  }
   function scClientes(){ try{ return (typeof clientesLeer === 'function' ? clientesLeer() : []) || []; }catch(e){ return []; } }
   function scMios(){ try{ return (typeof window.misClientes === 'function' ? window.misClientes(5) : []) || []; }catch(e){ return []; } }
   function scVal(el){ return String((el && el.value) || '').trim(); }
@@ -48247,7 +48279,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!forzar && A.en && Date.now() - A.en < SC_AQUI_MS) return;
     if(window.__aquiPrueba){ A.r = { casa: window.__aquiPrueba, metros: 4 }; A.en = Date.now(); SC.v++; return; }   // (R121) las pruebas: sin GPS
     A.buscando = true;
+    try{ await scBodegaLeer(); }catch(e){}
     try{ A.r = await trAquiEncontrar(TR_AQUI_ESPERA_MS, TR_AQUI_M); }catch(e){ A.r = null; }
+    A.bod = scBodegaCerca();
     A.en = Date.now(); A.buscando = false; SC.v++;
   }
   // (R138) en RD, las casas de Hoy: las suyas (con equipo puesto, o donde estuvo hoy) y las de los otros trabajos activos
@@ -48271,13 +48305,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   //   medio (o "Usar este cliente") la escoge. Los demás se buscan con la lupa (ahí sí el teclado); el + es el cliente nuevo.
   const SC_FILA = 54;
   function scRuedaEn(){ return typeof rdEsRd === 'function' && rdEsRd(); }
-  function scRuedaHtml(aqui, mios, activos, lista, ruta){
+  function scRuedaHtml(aqui, mios, activos, lista, ruta, bod){
     const filas = [];
     if(ruta && ruta.casa) filas.push({ at: 'data-sc-ruta', n: ruta.casa.n || ruta.casa.d, d: ruta.casa.n ? ruta.casa.d : '', tag: ruta.pos === 0 ? 'Estuviste aquí primero' : 'Después estuviste aquí' });   // (R146) la primera, en medio
     if(aqui) filas.push({ at: 'data-sc-aqui', n: aqui.nombre || aqui.direccion, d: aqui.nombre ? aqui.direccion : '', tag: 'Estás aquí' });
     if(mios.length) mios.forEach((m, k) => filas.push({ at: 'data-sc-mio="' + k + '"', n: m.cliente || m.direccion, d: m.cliente ? m.direccion : '', tag: scDiasTxt(m) }));
     else if(activos.length) activos.forEach((m, k) => filas.push({ at: 'data-sc-mio="' + k + '"', n: m.cliente || m.direccion, d: m.cliente ? m.direccion : '', tag: scDiasTxt(m) }));
     else lista.forEach((c, k) => filas.push({ at: 'data-sc-pick="' + k + '"', n: c.nombre || c.direccion, d: c.nombre ? c.direccion : '', tag: '' }));
+    if(bod) filas.push({ at: 'data-sc-bodega', n: bod.nombre, d: bod.direccion, tag: '' });   // (R579) siempre en la ruleta: una vuelta hacia arriba
     const fila = (f, extra) => '<button type="button" class="sc-fila sc-rf' + (extra || '') + '" ' + f.at + ' role="option"><span class="sc-t"><div class="sc-n">' + scEsc(f.n) + '</div>'
       + (f.d ? '<div class="sc-d">' + scEsc(String(f.d).split(',').slice(0, 2).join(',')) + '</div>' : '') + '</span>' + (f.tag ? '<span class="sc-r">' + f.tag + '</span>' : '') + '</button>';
     // una o dos: sus filas, sin ruleta (no queda nada en blanco)
@@ -48322,12 +48357,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const f = e.target.closest('[data-sc-rueda] .sc-rf');
     if(f){ const w = f.closest('[data-sc-rueda]'), c = scRuedaCentro(w), k = c ? [...c.fs].indexOf(f) : -1;
       if(c && k !== c.i){ e.preventDefault(); e.stopImmediatePropagation(); w.scrollTo({ top: (k - 1) * SC_FILA, behavior: 'smooth' }); return; } }   // una de arriba o de abajo: se trae a en medio
-    if(e.target.closest('[data-sc-pick],[data-sc-mio],[data-sc-aqui],[data-sc-cambiar],[data-sc-cancelar]')){ const r = e.target.closest('.sc'); if(r) setTimeout(() => { if(r.classList.contains('sc-busca')) r.classList.remove('sc-busca'); }, 0); }
+    if(e.target.closest('[data-sc-pick],[data-sc-mio],[data-sc-aqui],[data-sc-bodega],[data-sc-cambiar],[data-sc-cancelar]')){ const r = e.target.closest('.sc'); if(r) setTimeout(() => { if(r.classList.contains('sc-busca')) r.classList.remove('sc-busca'); }, 0); }
   }, true);
-  function scCasaAqui(){ const r = SC.aqui.r; return r && r.casa ? { nombre: r.casa.nombre || '', direccion: r.casa.direccion || '', telefono: r.casa.telefono || '' } : null; }
+  function scCasaAqui(i){ if(i && i.tab === 'labor' && SC.aqui.bod){ const b = scBodegaFila(); if(b) return b; } const r = SC.aqui.r; return r && r.casa ? { nombre: r.casa.nombre || '', direccion: r.casa.direccion || '', telefono: r.casa.telefono || '' } : null; }
   // Lo que se ve cuando ya hay cliente (el nombre de Clientes si la dirección es de uno).
   function scNombreDe(v){
     if(v.nombre) return v.nombre;
+    const bd = scBodegaFila(); if(bd && scNorm(v.direccion) === scNorm(bd.direccion)) return bd.nombre;
     const hit = scClientes().find(function(c){ return scMisma(c, v); });
     return hit ? String(hit.nombre || '') : '';
   }
@@ -48338,7 +48374,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(i.telEl) cliLlenar(i.telEl, tel);
     } else cliLlenar(i.dirEl, dir || nombre);
     i.cambiando = false; i.modo = 'sel'; i.q = '';
-    try{ if(typeof mcVisto === 'function') mcVisto({ nombre: nombre, direccion: dir, telefono: tel }, 'lumi'); }catch(e){}
+    try{ if(typeof mcVisto === 'function' && nombre !== SC_BOD_NOMBRE) mcVisto({ nombre: nombre, direccion: dir, telefono: tel }, 'lumi'); }catch(e){}   // la bodega no es un cliente
     scPintar(i, true);
   }
   function scTope(i){
@@ -48354,6 +48390,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function scCuerpo(i){
     const cu = i.root.querySelector('.sc-cuerpo'); if(!cu) return;
     const q = String(i.q || '').trim(); let h = '', lista = [];
+    const bod = i.tab === 'labor' ? scBodegaFila() : null;   // (R579)
     // (24 oct, R33) ARRIBA DEL BUSCADOR, en el turno: "Estuviste aquí primero" / "Después estuviste aquí" = la casa N del día para
     // el turno N, con "Usar". Nunca se llena sola; sin datos, escribiendo en el buscador o con el cliente nuevo abierto, no sale nada.
     { const rb = i.root.querySelector('.sc-ruta'); let hr = '';
@@ -48369,18 +48406,20 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         + '<label>Dirección<input type="text" data-sc-n="direccion" autocomplete="off" placeholder="Calle, Ciudad, Estado" value="' + scEsc(n.direccion) + '"></label></div>'
         + '<div class="sc-acc"><button type="button" class="sc-no" data-sc-no>Cancelar</button>' + ((n.nombre || n.direccion) ? '<button type="button" class="sc-si" data-sc-si>Usar este cliente</button>' : '<button type="button" class="sc-si" data-sc-si disabled>Usar este cliente</button>') + '</div>';
     } else if(q){
-      lista = scFiltrar(scParaBuscar(), q, 8);   // (R138) con las casas de Hoy
+      lista = scFiltrar(bod ? [bod].concat(scParaBuscar()) : scParaBuscar(), q, 8);   // (R138) con las casas de Hoy
       h = lista.length ? '<div class="sc-eti">' + lista.length + (lista.length === 1 ? ' resultado' : ' resultados') + '</div><div class="sc-grupo">'
         + lista.map(function(c, k){ return scFilaHtml(scMarcar(c.nombre || c.direccion, q), c.nombre ? scMarcar(String(c.direccion || '') + (c.telefono ? ' · ' + c.telefono : ''), q) : '', '', 'data-sc-pick="' + k + '"'); }).join('') + '</div>'
         : '<div class="sc-nada">Sin resultados. Toca + para agregar un cliente nuevo.</div>';
     } else {
       // (R33) Si la casa sugerida del turno es la misma de "Estás aquí", sale una sola vez (arriba).
       const ruta = i.rutaVista || null;
-      const aqui0 = scCasaAqui(), aqui = (aqui0 && ruta && scMisma(aqui0, { nombre: ruta.casa.n, direccion: ruta.casa.d })) ? null : aqui0; lista = [];
+      const aqui0 = scCasaAqui(i), aqui = (aqui0 && ruta && scMisma(aqui0, { nombre: ruta.casa.n, direccion: ruta.casa.d })) ? null : aqui0; lista = [];
       if(aqui){
         h += '<div class="sc-eti">Estás aquí</div><div class="sc-grupo">' + scFilaHtml(scEsc(aqui.nombre || aqui.direccion), aqui.nombre ? scEsc(aqui.direccion) : '', '<span class="sc-usar">Usar</span>', 'data-sc-aqui', '<span class="sc-punto"></span>') + '</div>';
       }
-      const fuera = function(m){ const mm = m.cliente !== undefined ? { nombre: m.cliente, direccion: m.direccion } : m; return !!((aqui && scMisma(mm, aqui)) || (ruta && scMisma(mm, { nombre: ruta.casa.n, direccion: ruta.casa.d }))); };
+      const bodAqui = !!(aqui && aqui.bodega), casaAqui = bodAqui ? null : aqui;   // la bodega no esconde clientes que tengan su dirección
+      if(bod && !bodAqui) h += '<div class="sc-eti">Bodega</div><div class="sc-grupo">' + scFilaHtml(scEsc(bod.nombre), scEsc(bod.direccion.split(',').slice(0, 2).join(',')), '<span class="sc-usar">Usar</span>', 'data-sc-bodega') + '</div>';
+      const fuera = function(m){ const mm = m.cliente !== undefined ? { nombre: m.cliente, direccion: m.direccion } : m; return !!((casaAqui && scMisma(mm, casaAqui)) || (ruta && scMisma(mm, { nombre: ruta.casa.n, direccion: ruta.casa.d }))); };
       const enRd = typeof rdEsRd === 'function' && rdEsRd();   // (R138) en RD: las casas de Hoy (las suyas y los otros trabajos activos)
       const sug = enRd ? scSugeridos() : null;
       const mios = enRd ? sug.mios.filter(m => !fuera(m)) : scMios().filter(m => !fuera(m)).slice(0, 4);
@@ -48394,19 +48433,20 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(activos.length) h += '<div class="sc-eti">' + (mios.length ? 'Otros trabajos activos' : 'Trabajos activos') + '</div><div class="sc-grupo">' + activos.map(function(m, k){ return filaMio(m, mios.length + k); }).join('') + '</div>';
       // (R138) "trato de cambiar cliente y no me muestra ningún cliente": en todos los selectores, debajo, todos los demás por nombre
       if(i.tab){
-        const ya = c => (aqui && scMisma(c, aqui)) || (i.mios || []).some(m => scMisma(c, { nombre: m.cliente, direccion: m.direccion }));
+        const ya = c => (casaAqui && scMisma(c, casaAqui)) || (i.mios || []).some(m => scMisma(c, { nombre: m.cliente, direccion: m.direccion }));
         lista = scClientes().filter(c => c && (c.nombre || c.direccion) && !ya(c))
           .sort((a, b) => String(a.nombre || a.direccion).localeCompare(String(b.nombre || b.direccion), 'es', { sensitivity: 'base' })).slice(0, 400);
         if(lista.length) h += '<div class="sc-eti">' + ((i.mios || []).length || aqui ? 'Los demás clientes' : 'Todos los clientes') + '</div><div class="sc-grupo">'
           + lista.map(function(c, k){ return scFilaHtml(scEsc(c.nombre || c.direccion), c.nombre ? scEsc(String(c.direccion || '').split(',').slice(0, 2).join(',')) : '', '', 'data-sc-pick="' + k + '"'); }).join('') + '</div>';
         else if(!(i.mios || []).length && !aqui) h += '<div class="sc-nada">Todavía no hay clientes. Toca + para agregar uno.</div>';
       }
-      if(enRd && (aqui || (i.mios || []).length || lista.length || ruta)) h = scRuedaHtml(aqui, mios, activos, lista, ruta);   // (R146) con la casa del turno adentro   // (R141) en RD: la ruleta (los demás, con la lupa)
+      if(enRd && (aqui || (i.mios || []).length || lista.length || ruta || bod)) h = scRuedaHtml(aqui, mios, activos, lista, ruta, bodAqui ? null : bod);   // (R146) con la casa del turno adentro   // (R141) en RD: la ruleta (los demás, con la lupa)
       if(i.cambiando) h += '<button type="button" class="sc-cancelar" data-sc-cancelar>Cancelar</button>';
     }
     i.lista = lista;
     if(cu._h !== h){
-      const w0 = cu.querySelector('[data-sc-rueda]'), c0 = w0 && scRuedaCentro(w0), era = c0 ? c0.fila.textContent : '';   // (R141) la ruleta no brinca al repintar
+      const w0 = cu.querySelector('[data-sc-rueda]'), c0 = w0 && scRuedaCentro(w0); let era = c0 ? c0.fila.textContent : '';
+      if(i.tab === 'labor' && SC.aqui.bod && !i._bodMedio){ i._bodMedio = true; era = ''; }   // (R579) al saber que está en la bodega, ella queda en medio   // (R141) la ruleta no brinca al repintar
       cu.innerHTML = h; cu._h = h;
       scRuedaIniciar(cu, era);
     }
@@ -48485,11 +48525,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     else try{ t.blur(); }catch(err){}
   }, true);
   document.addEventListener('click', function(e){
-    const b = e.target && e.target.closest && e.target.closest('[data-sc-pick],[data-sc-mio],[data-sc-aqui],[data-sc-ruta],[data-sc-mas],[data-sc-cambiar],[data-sc-cancelar],[data-sc-no],[data-sc-si]'); if(!b) return;
+    const b = e.target && e.target.closest && e.target.closest('[data-sc-pick],[data-sc-mio],[data-sc-aqui],[data-sc-bodega],[data-sc-ruta],[data-sc-mas],[data-sc-cambiar],[data-sc-cancelar],[data-sc-no],[data-sc-si]'); if(!b) return;
     const i = scInstDe(b); if(!i) return;
     if(b.hasAttribute('data-sc-pick')){ const c = (i.lista || [])[+b.getAttribute('data-sc-pick')]; if(c) scPonerValor(i, c); return; }
     if(b.hasAttribute('data-sc-mio')){ const c = (i.mios || [])[+b.getAttribute('data-sc-mio')]; if(c) scPonerValor(i, { nombre: c.cliente, direccion: c.direccion, telefono: c.telefono }); return; }
-    if(b.hasAttribute('data-sc-aqui')){ const c = scCasaAqui(); if(c) scPonerValor(i, c); return; }
+    if(b.hasAttribute('data-sc-aqui')){ const c = scCasaAqui(i); if(c) scPonerValor(i, c); return; }
+    if(b.hasAttribute('data-sc-bodega')){ const c = scBodegaFila(); if(c) scPonerValor(i, c); return; }
     if(b.hasAttribute('data-sc-ruta')){ const r = rutaSugerenciaTurno(i.dirEl && i.dirEl.closest('.shift-card')); if(r) scPonerValor(i, { nombre: r.casa.n, direccion: r.casa.d }); return; }
     if(b.hasAttribute('data-sc-cambiar')){ const vv = scValores(i); i.sigCambiar = vv.nombre + '|' + vv.direccion + '|' + vv.telefono; i.cambiando = true; i.modo = 'buscar'; i.q = ''; scPintar(i, true); try{ const inp = i.root.querySelector('[data-sc-q]'); if(inp) inp.focus(); }catch(err){} scBuscarAqui(false); return; }
     if(b.hasAttribute('data-sc-cancelar')){ i.cambiando = false; i.q = ''; scPintar(i, true); return; }
