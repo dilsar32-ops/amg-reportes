@@ -21912,7 +21912,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R581';
+  const APP_BUILD = '2026-11-29-R582';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -31245,7 +31245,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   const MED_SUPERFICIE_EN = { floor:'Floor', wall:'Wall', ceiling:'Ceiling', kitchen:'Kitchen', bathroom:'Bathroom', materiales:'Materials' };
   // (1-nov-2026) EL PAPEL VA EN INGLÉS, venga como venga lo guardado: una superficie que quedó en español (o con la
   // etiqueta "Pared / Wall") se vuelve a su palabra en inglés. Un solo mapa para todos los PDF. Lo guardado no se toca.
-  const MED_SUPERFICIE_ES_EN = { 'Piso':'Floor', 'Pared':'Wall', 'Techo':'Ceiling', 'Cocina':'Kitchen', 'Baño':'Bathroom', 'Materiales':'Materials' };
+  const MED_SUPERFICIE_ES_EN = { 'Piso':'Floor', 'Pared':'Wall', 'Techo':'Ceiling', 'Cocina':'Kitchen', 'Baño':'Bathroom', 'Materiales':'Materials', 'Lavandería':'Laundry' };   // (29-nov) la lavandería, su propio tipo
   function medSuperficieEn(v){
     const s = String(v == null ? '' : v).trim();
     if(!s) return '';
@@ -34792,6 +34792,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // al primero y la cámara no podía ubicarse en él. Cada uno lleva su nombre: "Closet", "Closet 2" (o el siguiente número
   // libre si el plano ya tiene un "Closet 2" escrito). Mismo orden del plano siempre: el resultado no cambia de una vez a
   // otra. Devuelve Map(índice en d.rooms -> nombre).
+  // (29-nov) La llave de un cuarto que repite el nombre de otro del mismo nivel termina en «#N» («Bathroom#1»): al enseñarlo
+  // (pantallas, papel) va sin eso. La llave se queda tal cual en lo guardado: un cuarto, una llave.
+  function medCuartoVisible(n){ return String(n == null ? '' : n).replace(/#\d+$/, ''); }
   function medNombresDelNivel(d, nivelPlano){
     const out = new Map();
     if(!d || !Array.isArray(d.rooms)) return out;
@@ -34854,30 +34857,58 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // el mapita no lo pintaba, «Ahora:» no lo decía y sus paredes no se ofrecían. Aquí, cada rótulo con nombre de ESE nivel que cae fuera
   // de todo cuarto y queda ENCERRADO por las paredes del nivel se manda como un cuarto más: sus paredes son los tramos de pared que lo
   // rodean (recortados a su orilla, con sus esquinas), su contorno y su piso. Solo se lee: lo guardado no se toca. Sin encierro, nada.
+  // (29-nov, Tamiz R580)
+  //  · la PUERTA dibujada como hueco (dos paredes con un espacio de hasta 4 ft entre sus puntas sueltas) ya no deja salir el encierro:
+  //    el hueco se cierra para buscar el cuarto y va a la cámara como un paso (seña), no como pared;
+  //  · las paredes del cuarto a mano ya NO se ofrecen en el cuarto escaneado de al lado (el editor se las había pegado a él);
+  //  · rápido en un plano grande: sin un rótulo fuera de los cuartos no se arma nada, y la rejilla se llena pared por pared;
+  //  · el nombre es el del plano: «Bathroom» junto a otro «Bathroom» se llama «Bathroom» en pantalla y en el papel; su llave es
+  //    «Bathroom#1» (la misma regla de Medir en plano para la 2.ª cocina del nivel), y medCuartoVisible le quita el «#N» al enseñarlo.
   function medEspaciosAManoParaCamara(d, nivelPlano, rooms, out, formas){
     if(!d || d.merged === false || !rooms.length) return;
     const labels = (d._spaceLabels || []).filter(sp => sp && String(sp.name || '').trim() && (Math.round(+sp.level) || 1) === nivelPlano
       && Number.isFinite(+sp.x) && Number.isFinite(+sp.y));
     if(!labels.length) return;
+    const polys = rooms.map(r => { try{ const p = fpOrderedRoomPolygon(r); return p && p.length >= 3 ? p : null; }catch(e){ return null; } });
+    // solo los rótulos que caen fuera de todo cuarto (adentro de uno, es su rótulo); sin ninguno, no hay nada que buscar
+    const sueltos = labels.filter(sp => !polys.some(p => p && fpPointInPolygon({ x: +sp.x, y: +sp.y }, p)));
+    if(!sueltos.length) return;
     const r2 = v => Math.round(v * 100) / 100;
     const walls = [];
     rooms.forEach(r => (r.walls || []).forEach(w => { if(w && w.start && w.end && !w._removed && Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y) >= 0.2) walls.push({ w, r }); }));
     if(!walls.length) return;
+    // los huecos de puerta: puntas sueltas (que no tocan otra pared) a 4 ft o menos de otra punta suelta
+    const toca = (p, yo) => walls.some(({ w }) => w !== yo && fpLgDistPS(p, w.start, w.end) <= 0.3);
+    const puntas = [];
+    walls.forEach(({ w }) => { if(w._invisible) return; [w.start, w.end].forEach(p => { if(!toca(p, w)) puntas.push({ p, w }); }); });
+    const puentes = [];
+    puntas.forEach((a, i) => { let mejor = null, dm = 4.05;
+      puntas.forEach((b, j) => { if(j === i || b.w === a.w) return; const dd = Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y); if(dd >= 0.5 && dd < dm){ dm = dd; mejor = j; } });
+      if(mejor != null && mejor > i){ const b = puntas[mejor]; let suyo = null, d2 = 4.05;
+        puntas.forEach((c, j) => { if(j === mejor || c.w === b.w) return; const dd = Math.hypot(c.p.x - b.p.x, c.p.y - b.p.y); if(dd >= 0.5 && dd < d2){ d2 = dd; suyo = j; } });
+        if(suyo === i) puentes.push({ w: { start: { x: a.p.x, y: a.p.y }, end: { x: b.p.x, y: b.p.y }, _puente: true }, r: null }); } });
+    const todas = walls.concat(puentes);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    walls.forEach(({ w }) => [w.start, w.end].forEach(p => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }));
+    todas.forEach(({ w }) => [w.start, w.end].forEach(p => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }));
     x0 -= 1.5; y0 -= 1.5; x1 += 1.5; y1 += 1.5;
     let C = 0.5, nx = Math.ceil((x1 - x0) / C), ny = Math.ceil((y1 - y0) / C);
-    while(nx * ny > 90000){ C *= 1.5; nx = Math.ceil((x1 - x0) / C); ny = Math.ceil((y1 - y0) / C); }
-    const polys = rooms.map(r => { try{ const p = fpOrderedRoomPolygon(r); return p && p.length >= 3 ? p : null; }catch(e){ return null; } }).filter(Boolean);
+    while(nx * ny > 160000){ C *= 1.5; nx = Math.ceil((x1 - x0) / C); ny = Math.ceil((y1 - y0) / C); }
     const distSeg = (px, py, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy; let t = L2 > 1e-9 ? ((px - a.x) * dx + (py - a.y) * dy) / L2 : 0;
       t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t)); };
-    // 0 libre · 1 pared · 2 afuera · 4 dentro de un cuarto
-    const G = new Uint8Array(nx * ny), celda = (x, y) => { const gx = Math.floor((x - x0) / C), gy = Math.floor((y - y0) / C); return gx < 0 || gy < 0 || gx >= nx || gy >= ny ? -1 : gy * nx + gx; };
-    for(let gy = 0; gy < ny; gy++) for(let gx = 0; gx < nx; gx++){
-      const px = x0 + (gx + 0.5) * C, py = y0 + (gy + 0.5) * C;
-      if(walls.some(({ w }) => distSeg(px, py, w.start, w.end) <= 0.45)) G[gy * nx + gx] = 1;
-      else if(polys.some(p => fpPointInPolygon({ x: px, y: py }, p))) G[gy * nx + gx] = 4;
-    }
+    const gxDe = x => Math.floor((x - x0) / C), gyDe = y => Math.floor((y - y0) / C);
+    // 0 libre · 1 pared · 2 afuera · 4 dentro de un cuarto. La rejilla se llena por pieza (su caja), no celda por todas las paredes.
+    const G = new Uint8Array(nx * ny), celda = (x, y) => { const gx = gxDe(x), gy = gyDe(y); return gx < 0 || gy < 0 || gx >= nx || gy >= ny ? -1 : gy * nx + gx; };
+    polys.forEach(p => { if(!p) return;
+      const xs = p.map(q => q.x), ys = p.map(q => q.y);
+      for(let gy = Math.max(0, gyDe(Math.min(...ys))); gy <= Math.min(ny - 1, gyDe(Math.max(...ys))); gy++)
+        for(let gx = Math.max(0, gxDe(Math.min(...xs))); gx <= Math.min(nx - 1, gxDe(Math.max(...xs))); gx++){
+          const k = gy * nx + gx; if(G[k]) continue;
+          if(fpPointInPolygon({ x: x0 + (gx + 0.5) * C, y: y0 + (gy + 0.5) * C }, p)) G[k] = 4; } });
+    todas.forEach(({ w }) => {
+      const a = w.start, b = w.end;
+      for(let gy = Math.max(0, gyDe(Math.min(a.y, b.y) - 0.45)); gy <= Math.min(ny - 1, gyDe(Math.max(a.y, b.y) + 0.45)); gy++)
+        for(let gx = Math.max(0, gxDe(Math.min(a.x, b.x) - 0.45)); gx <= Math.min(nx - 1, gxDe(Math.max(a.x, b.x) + 0.45)); gx++)
+          if(distSeg(x0 + (gx + 0.5) * C, y0 + (gy + 0.5) * C, a, b) <= 0.45) G[gy * nx + gx] = 1; });
     const pila = [];
     for(let gx = 0; gx < nx; gx++) pila.push(gx, (ny - 1) * nx + gx);
     for(let gy = 0; gy < ny; gy++) pila.push(gy * nx, gy * nx + nx - 1);
@@ -34885,9 +34916,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(gx > 0) pila.push(k - 1); if(gx < nx - 1) pila.push(k + 1); if(gy > 0) pila.push(k - nx); if(gy < ny - 1) pila.push(k + nx); }
     const comp = new Int32Array(nx * ny);   // 0 = de nadie; i+1 = del rótulo i
     const usados = new Set(Object.keys(formas).map(k => k.trim().toLowerCase()));
-    labels.forEach((sp, li) => {
+    const hechos = [];
+    sueltos.forEach((sp, li) => {
       const x = +sp.x, y = +sp.y;
-      try{ if(fpCuartoEnPunto({ x, y }, rooms, r => !!(r && !r.deleted && (r.walls || []).length))) return; }catch(e){ return; }   // adentro de un cuarto: es su rótulo
       let k0 = -1;
       for(const [ox, oy] of [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [1, 0], [-1, 0], [0, 1], [0, -1]]){ const k = celda(x + ox, y + oy); if(k >= 0 && G[k] === 0 && !comp[k]){ k0 = k; break; } }
       if(k0 < 0) return;
@@ -34896,16 +34927,20 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         [gx > 0 ? k - 1 : -1, gx < nx - 1 ? k + 1 : -1, gy > 0 ? k - nx : -1, gy < ny - 1 ? k + nx : -1].forEach(q => { if(q >= 0 && G[q] === 0 && !comp[q]){ comp[q] = id; cel.push(q); } }); }
       const areaCel = cel.length * C * C;
       if(areaCel < 6 || areaCel > 1500) return;
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      cel.forEach(k => { const gx = k % nx, gy = (k - gx) / nx; bx0 = Math.min(bx0, gx); bx1 = Math.max(bx1, gx); by0 = Math.min(by0, gy); by1 = Math.max(by1, gy); });
+      const caja = { x0: x0 + bx0 * C - 1.5, x1: x0 + (bx1 + 1) * C + 1.5, y0: y0 + by0 * C - 1.5, y1: y0 + (by1 + 1) * C + 1.5 };
       const en = (px, py) => { const k = celda(px, py); return k >= 0 && comp[k] === id; };
       const fuera = (px, py) => { const k = celda(px, py); return k < 0 || G[k] === 2; };
-      // los tramos de pared que dan a este espacio
+      // los tramos de pared (y de hueco) que dan a este espacio: solo las piezas que pasan por su caja
       const tramos = [];
-      walls.forEach(({ w }) => {
+      todas.forEach(({ w }) => {
         if(w._invisible) return;
+        if(Math.max(w.start.x, w.end.x) < caja.x0 || Math.min(w.start.x, w.end.x) > caja.x1 || Math.max(w.start.y, w.end.y) < caja.y0 || Math.min(w.start.y, w.end.y) > caja.y1) return;
         const L = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y), ux = (w.end.x - w.start.x) / L, uy = (w.end.y - w.start.y) / L, nX = -uy, nY = ux;
         const n = Math.max(1, Math.ceil(L / 0.25)), paso = L / n;
         let ini = null, ext = 0, cuantos = 0;
-        const cerrar = fin => { if(ini != null && fin - ini >= 0.8) tramos.push({ w, t0: ini, t1: fin, ux, uy, ext: ext > cuantos / 2 }); ini = null; ext = 0; cuantos = 0; };
+        const cerrar = fin => { if(ini != null && fin - ini >= (w._puente ? 0.4 : 0.8)) tramos.push({ w, t0: ini, t1: fin, ux, uy, ext: ext > cuantos / 2, puente: !!w._puente }); ini = null; ext = 0; cuantos = 0; };
         for(let i = 0; i < n; i++){
           const t = (i + 0.5) * paso, sx = w.start.x + ux * t, sy = w.start.y + uy * t;
           const izq = en(sx + nX * 0.75, sy + nY * 0.75) || en(sx + nX, sy + nY), der = en(sx - nX * 0.75, sy - nY * 0.75) || en(sx - nX, sy - nY);
@@ -34916,12 +34951,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       });
       // la misma línea en dos cuartos (pared compartida): una sola
       const segs = [];
-      tramos.sort((a, b) => (b.t1 - b.t0) - (a.t1 - a.t0)).forEach(s => {
+      tramos.sort((a, b) => (a.puente - b.puente) || ((b.t1 - b.t0) - (a.t1 - a.t0))).forEach(s => {
         const a = { x: s.w.start.x + s.ux * s.t0, y: s.w.start.y + s.uy * s.t0 }, b = { x: s.w.start.x + s.ux * s.t1, y: s.w.start.y + s.uy * s.t1 };
         if(segs.some(o => distSeg(a.x, a.y, o.a, o.b) <= 0.35 && distSeg(b.x, b.y, o.a, o.b) <= 0.35)) return;
-        segs.push({ a, b, ext: s.ext, h: Number(s.w.heightFt) || 0 });
+        segs.push({ a, b, ext: s.ext, h: Number(s.w.heightFt) || 0, puente: s.puente });
       });
-      if(segs.length < 3) return;
+      if(segs.filter(s => !s.puente).length < 2 || segs.length < 3) return;
       // esquinas: los tramos en cadena (punta con punta, hasta 1.5 ft), cada esquina donde se cruzan sus líneas
       const cruce = (s, t) => { const dx1 = s.b.x - s.a.x, dy1 = s.b.y - s.a.y, dx2 = t.b.x - t.a.x, dy2 = t.b.y - t.a.y, den = dx1 * dy2 - dy1 * dx2;
         if(Math.abs(den) < 1e-6 * Math.hypot(dx1, dy1) * Math.hypot(dx2, dy2)) return { x: (s.b.x + t.a.x) / 2, y: (s.b.y + t.a.y) / 2 };
@@ -34934,35 +34969,75 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
           libres.forEach((s, i) => { const da = Math.hypot(s.a.x - e.x, s.a.y - e.y), db = Math.hypot(s.b.x - e.x, s.b.y - e.y);
             if(da < dm){ dm = da; mejor = i; voltear = false; } if(db < dm){ dm = db; mejor = i; voltear = true; } });
           if(mejor < 0) break;
-          const s = libres.splice(mejor, 1)[0]; orden.push(voltear ? { a: s.b, b: s.a, ext: s.ext, h: s.h } : s);
+          const s = libres.splice(mejor, 1)[0]; orden.push(voltear ? { a: s.b, b: s.a, ext: s.ext, h: s.h, puente: s.puente } : s);
         }
         const f = orden[orden.length - 1].b, s0 = orden[0].a;
         if(orden.length >= 3 && Math.hypot(f.x - s0.x, f.y - s0.y) < 1.5 && libres.every(s => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 2)) cadena = orden;
       }
+      // (Tamiz R580) el nombre del plano, tal cual; si otro cuarto del nivel ya lo usa, la llave lleva la marca invisible
       const nombre0 = String(sp.name).trim(), base = medAInglesElCuarto(nombre0) || nombre0;
-      let nombre = base, j = 2; while(usados.has(nombre.toLowerCase())) nombre = base + ' ' + (j++);
+      let nombre = base, j = 1; while(usados.has(nombre.toLowerCase())) nombre = base + '#' + (j++);
       const forma = { paredes: [], senas: [], marco: 0, aMano: 1 };
       let lados = segs;
       if(cadena){
+        // una esquina entre una pared y un hueco que siguen la MISMA línea no es esquina: el hueco queda entre sus dos paredes
         const esq = cadena.map((s, i) => cruce(cadena[(i - 1 + cadena.length) % cadena.length], s));
-        lados = cadena.map((s, i) => ({ a: esq[i], b: esq[(i + 1) % esq.length], ext: s.ext, h: s.h }));
+        lados = cadena.map((s, i) => ({ a: esq[i], b: esq[(i + 1) % esq.length], ext: s.ext, h: s.h, puente: s.puente }));
         const xs = esq.map(q => q.x), ys = esq.map(q => q.y);
         let A = 0; esq.forEach((q, i) => { const r = esq[(i + 1) % esq.length]; A += q.x * r.y - r.x * q.y; }); A = Math.abs(A) / 2;
         const la = Math.max(...xs) - Math.min(...xs), an = Math.max(...ys) - Math.min(...ys);
-        if(A > 1 && A <= areaCel * 1.6 + 20){ forma.piso = [r2(A), r2(Math.max(la, an)), r2(Math.min(la, an)), 0]; forma.contorno = esq.map(q => [r2(q.x), r2(q.y)]); }
+        if(A > 1 && A <= areaCel * 1.6 + 20){ forma.piso = [r2(A), r2(Math.max(la, an)), r2(Math.min(la, an)), 0];
+          // el contorno sin los puntos de en medio de una línea (pared · hueco · pared seguidos)
+          const limpio = esq.filter((q, i) => { const p = esq[(i - 1 + esq.length) % esq.length], r = esq[(i + 1) % esq.length];
+            return Math.abs((q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x)) > 0.05 * Math.hypot(q.x - p.x, q.y - p.y) * Math.hypot(r.x - q.x, r.y - q.y) + 1e-6; });
+          forma.contorno = (limpio.length >= 3 ? limpio : esq).map(q => [r2(q.x), r2(q.y)]); }
       }
-      lados.forEach(s => { const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y); if(L < 1) return;
+      lados.forEach(s => { const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y); if(L < 1 || s.puente) return;
         forma.paredes.push([r2(s.a.x), r2(s.a.y), r2(s.b.x), r2(s.b.y), s.ext ? 1 : 0, r2(s.h)]); });
-      if(forma.paredes.length < 3) return;
-      const vistas = [];
+      if(forma.paredes.length < 2) return;
+      const reales = lados.filter(s => !s.puente), vistas = [];
+      // los huecos cerrados: un paso (como una abertura) del ancho del hueco
+      lados.filter(s => s.puente).forEach(s => { const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y); if(L < 0.5) return;
+        const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 }; vistas.push(m);
+        forma.senas.push([r2(m.x), r2(m.y), 0, r2(L), 0, 6.8, 1]); });
       rooms.forEach(r => ['windows', 'doors', 'openings'].forEach(k => (r[k] || []).forEach(x => {
         if(!x || x._cierre || !x.position) return;
-        if(!lados.some(s => distSeg(+x.position.x, +x.position.y, s.a, s.b) <= 0.8)) return;
+        if(!reales.some(s => distSeg(+x.position.x, +x.position.y, s.a, s.b) <= 0.8)) return;
         if(vistas.some(q => Math.hypot(q.x - x.position.x, q.y - x.position.y) < 0.3)) return;
         const s = medSenaParaCamara(x, k); if(s){ vistas.push(x.position); forma.senas.push(s); } })));
       usados.add(nombre.toLowerCase());
       formas[nombre] = forma;
       out[nombre] = (out[nombre] || []).concat(forma.paredes.map(q => ({ largo: r2(Math.hypot(q[2] - q[0], q[3] - q[1])), exterior: !!q[4] })));
+      hechos.push(reales);
+    });
+    // (Tamiz R580) lo que el editor le pegó al cuarto escaneado de al lado y es del cuarto a mano: fuera de su lista para la cámara.
+    // Se quita solo el tramo que corre sobre una pared del cuarto a mano Y queda lejos del contorno del cuarto escaneado (la pared que
+    // los dos comparten se queda en los dos).
+    if(!hechos.length) return;
+    const lineas = [].concat(...hechos);
+    Object.keys(formas).forEach(nm => {
+      const f = formas[nm]; if(!f || f.aMano || !Array.isArray(f.contorno) || f.contorno.length < 3) return;
+      const ct = f.contorno.map(q => ({ x: q[0], y: q[1] }));
+      const cerca = (px, py) => ct.some((q, i) => distSeg(px, py, q, ct[(i + 1) % ct.length]) <= 0.35);
+      const sobreMano = (px, py) => lineas.some(s => distSeg(px, py, s.a, s.b) <= 0.3);
+      let cambio = false; const nuevas = [];
+      f.paredes.forEach(w => {
+        const a = { x: w[0], y: w[1] }, b = { x: w[2], y: w[3] }, L = Math.hypot(b.x - a.x, b.y - a.y);
+        const n = Math.max(1, Math.ceil(L / 0.25)), paso = L / n, ux = (b.x - a.x) / (L || 1), uy = (b.y - a.y) / (L || 1);
+        const quita = []; for(let i = 0; i < n; i++){ const t = (i + 0.5) * paso, px = a.x + ux * t, py = a.y + uy * t; quita.push(sobreMano(px, py) && !cerca(px, py)); }
+        if(!quita.some(Boolean)){ nuevas.push(w); return; }
+        cambio = true;
+        let ini = null;
+        // la punta del corte va a la esquina del cuarto escaneado (o a la del cuarto a mano) que tenga cerca: sin el cuarto de pie del muestreo
+        const pega = (px, py) => { let m = null, dm = 0.5; ct.concat(...lineas.map(s => [s.a, s.b])).forEach(q => { const dd = Math.hypot(q.x - px, q.y - py); if(dd < dm){ dm = dd; m = q; } }); return m ? [r2(m.x), r2(m.y)] : [r2(px), r2(py)]; };
+        const cierra = fin => { if(ini != null && fin - ini >= 1){ const p0 = ini > 0 ? pega(a.x + ux * ini, a.y + uy * ini) : [w[0], w[1]], p1 = fin < L ? pega(a.x + ux * fin, a.y + uy * fin) : [w[2], w[3]];
+          nuevas.push([p0[0], p0[1], p1[0], p1[1], w[4], w[5]]); } ini = null; };
+        quita.forEach((q, i) => { if(!q){ if(ini == null) ini = i * paso; } else cierra(i * paso); });
+        cierra(L);
+      });
+      if(!cambio) return;
+      f.paredes = nuevas;
+      if(out[nm]) out[nm] = nuevas.map(q => ({ largo: r2(Math.hypot(q[2] - q[0], q[3] - q[1])), exterior: !!q[4] }));
     });
   }
   const medPlanoTieneParedes = d => !!(d && Array.isArray(d.rooms) && d.rooms.some(r => r && !r.deleted && Array.isArray(r.walls) && r.walls.length));
@@ -35595,6 +35670,40 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   //   2. addMeasureRow ya crea UN corte vacio. Hay que reusarlo o queda basura
   //      en la tarjeta.
   //   3. Las tarjetas de cocina NO tienen selector de cuarto.
+  // (29-nov, Tamiz R580) LO DE «ELECTRODOMÉSTICOS Y GABINETES» VA UNA VEZ POR CUARTO. La ventana de la cámara guarda un solo renglón
+  // por material y modo (quitar / quitar y volver a poner) en una sesión, pero cada sesión nueva empieza vacía y lo que se volvía a
+  // marcar se AGREGABA al cuarto: 2 × «Toilet - Detach & Reset», 2 × Toe Kick. Ahora un renglón de la ventana (de su lista, nunca
+  // lo que se mide por paredes: regadera, piso) que ya existe en ese cuarto (sección + nivel + cuarto + material + modo) se ACTUALIZA
+  // con lo nuevo en vez de agregarse. Lo guardado de antes no se reescribe hasta que la cámara lo vuelve a mandar.
+  const MED_VENTANA_UNA_FILA = new Set(['Shower Door', 'Shower Rod', 'Glass Enclosure', 'Shower Valve / Faucet', 'Bathtub', 'Shower Drain', 'Shower Pan',
+    'Shower Curb', 'Shower Glass', 'Toilet', 'Vanity', 'Vanity Top', 'Sink', 'Faucet', 'Linen Cabinet', 'Vanity Toe Kick', 'Mirror', 'Medicine Cabinet',
+    'Towel Bar', 'Toilet Paper Holder', 'Grab Bar', 'Exhaust Fan', 'Light Fixture', 'Register / Vent', 'Accessories',
+    'Cabinets – Lower', 'Cabinets – Upper', 'Island', 'Cabinets – Full Height', 'Countertop', 'Backsplash', 'Toe Kick', 'Garbage Disposal', 'Water Filter',
+    'Dishwasher', 'Range / Oven', 'Cooktop', 'Wall Oven', 'Refrigerator', 'Ice Maker Line', 'Microwave', 'Range Hood', 'Trash Compactor', 'Beverage Cooler',
+    'Under-cabinet Light', 'Washing Machine', 'Dryer', 'Water Heater', 'Water Softener', 'Freezer', 'Utility Sink', 'Washer Box', 'Washer Hoses',
+    'Dryer Vent', 'Drain Pan', 'Shelving']);
+  function medLlaveVentana(m){
+    if(!m || !m.material || m.todoNivel || !(m.seccion === 'bathroom' || m.seccion === 'kitchen')) return null;
+    const base = medNombre(medBaseDR(m.material));
+    if(!MED_VENTANA_UNA_FILA.has(base)) return null;
+    return { base, dr: m.accion === 'dr' || m.detachReset === true || medEsDR(m.material) };
+  }
+  // El corte que ya tiene ese renglón en la pantalla (o null). La tarjeta de Cocina no tiene cuarto: ahí basta el nivel.
+  function medCorteDeLaVentana(seccion, nivel, cuarto, ll){
+    const cont = CONTENEDOR_DE[seccion]; if(!cont) return null;
+    for(const card of $$('.measure-card', cont)){
+      const lu = medPPLugar(card);
+      if(String(lu.nivel || '').toLowerCase() !== String(nivel || '').toLowerCase()) continue;
+      if($('.meas-room', card) && String(lu.cuarto || '').toLowerCase() !== String(cuarto || '').toLowerCase()) continue;
+      for(const cut of $$('.meas-cut', card)){
+        const sel = $('.meas-material', cut); if(!sel) continue;
+        const v = sel.value === 'Other' ? String((($('.meas-material-other', cut) || {}).value) || '').trim() : sel.value;
+        if(!v) continue;
+        if(medNombre(medBaseDR(v)) === ll.base && medEsDR(v) === ll.dr) return { card, cut };
+      }
+    }
+    return null;
+  }
   function volcarRecorrido(medidas){
     // Una tarjeta por (seccion + nivel + cuarto). Si dos medidas caen en el
     // mismo trio, van a la MISMA tarjeta: el PDF no junta tarjetas repetidas y
@@ -35605,6 +35714,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const nivel = m.nivel || '';
       // (20-oct) Lo de TODO EL NIVEL va sin cuarto aunque la cámara se haya abierto desde un cuarto (igual que Scanova).
       const cuarto = m.todoNivel ? '' : (m.cuarto || '');
+      // (29-nov, Tamiz R580) el renglón de la ventana que el cuarto ya tiene: se actualiza ahí, no se agrega otro
+      const ll = medLlaveVentana(m), ya = ll ? medCorteDeLaVentana(seccion, nivel, cuarto, ll) : null;
+      if(ya){
+        fillCutDims(ya.cut, m); refreshMaterialOther(ya.cut);
+        if(ya.card.dataset) ya.card.dataset.deCamara = '1';
+        updateCardTotal(ya.card);
+        return;
+      }
       const clave = seccion + '|' + nivel + '|' + cuarto;
       let entrada = tarjetas.get(clave);
       if(!entrada){
@@ -36029,9 +36146,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // la casa, y el material acompañante (la almohadilla debajo de la alfombra,
   // la insulación detrás del drywall) se mide justo después del suyo, así que
   // el orden de medición los deja pegados sin tener que forzarlo.
+  // (29-nov, Tamiz R580) LA LAVANDERÍA ES SU PROPIO TIPO. Sus renglones viven en la sección Baño (como en la cámara), y el papel decía
+  // «Bathroom» en la columna Surface y en Job Totals juntaba el Sink de la lavandería con el del baño. Ahora un corte de Baño cuyo cuarto
+  // es una lavandería (Laundry / Lavandería / Utility) sale como «Laundry» y suma aparte. Lo guardado no cambia: se decide al leer.
+  const MED_ES_LAVANDERIA = /laundry|lavander|utility/i;
+  function medSupDeCorte(c){
+    if(c && c.seccion === 'bathroom' && MED_ES_LAVANDERIA.test(String(c.cuarto || ''))) return { superficie: 'Laundry', tipo: 'laundry' };
+    return { superficie: c ? c.superficie : '', tipo: '' };
+  }
   function medAgruparPorNivel(cortes){
     const niveles = new Map();
     (cortes || []).forEach(c => {
+      const sd = medSupDeCorte(c);
       const claveNivel = c.nivel || '';
       let nv = niveles.get(claveNivel);
       if(!nv){
@@ -36046,7 +36172,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const claveCuarto = todoNivel ? '^@todo-el-nivel' : (c.cuarto || '');
       let ct = nv.cuartos.get(claveCuarto);
       if(!ct){
-        ct = { cuarto: todoNivel ? '' : claveCuarto, titulo: todoNivel ? 'Whole level' : (claveCuarto || 'Room not specified'), todoNivel,
+        ct = { cuarto: todoNivel ? '' : claveCuarto, titulo: todoNivel ? 'Whole level' : (medCuartoVisible(claveCuarto) || 'Room not specified'), todoNivel,
                orden: nv.cuartos.size, sqft:0, linear:0, materiales: new Map() };
         nv.cuartos.set(claveCuarto, ct);
       }
@@ -36057,11 +36183,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // del mismo cuarto son dos renglones que él tiene que terminar, no uno.
       // (18-oct) cámara materiales: el nombre viejo suma en el renglón del nuevo (y sale con el nuevo).
       const claveMat = c.material
-        ? (medNombre(c.material) + '|' + c.seccion)
+        ? (medNombre(c.material) + '|' + c.seccion + (sd.tipo ? '|' + sd.tipo : ''))
         : ('^@sin-material|' + c.seccion + '|' + (ct.materiales.size + 1));
       let mt = ct.materiales.get(claveMat);
       if(!mt){
-        mt = { material: c.material ? medNombre(c.material) : c.material, superficie: c.superficie, seccion: c.seccion,
+        mt = { material: c.material ? medNombre(c.material) : c.material, superficie: sd.superficie, seccion: c.seccion, tipo: sd.tipo,
                sinMaterial: !c.material,
                orden: ct.materiales.size, n:0, sqft:0, linear:0, cortes: [] };
         ct.materiales.set(claveMat, mt);
@@ -36092,7 +36218,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
           cuarto: ct.cuarto, titulo: ct.titulo, todoNivel: !!ct.todoNivel,
           sqft: med2(ct.sqft), linear: med2(ct.linear), piezas: ct.piezas || 0,
           materiales: Array.from(ct.materiales.values()).sort(porOrden).map(mt => ({
-            material: mt.material, superficie: mt.superficie, seccion: mt.seccion,
+            material: mt.material, superficie: mt.superficie, seccion: mt.seccion, tipo: mt.tipo || '',
             sinMaterial: !!mt.sinMaterial,
             // LAS PIEZAS SE PIERDEN AQUI SI NO SE COPIAN (27 sep 2026). Este
             // .map arma objetos NUEVOS escogiendo campo por campo: lo que no
@@ -36136,10 +36262,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         // Una pared sin alto también va al papel (marcada): el total del trabajo no la puede callar.
         if(mt.sinMaterial || !(mt.sqft > 0 || mt.linear > 0 || mt.piezas > 0 || mt.faltaAlto)) return;
         if(!cuenta){ cuenta = true; nCuartos++; }
-        const clave = mt.material + '|' + mt.seccion;
+        const clave = mt.material + '|' + mt.seccion + (mt.tipo ? '|' + mt.tipo : '');   // (29-nov) la lavandería suma aparte
         let pt = partidasMap.get(clave);
         if(!pt){
-          pt = { material: mt.material, superficie: mt.superficie, seccion: mt.seccion,
+          pt = { material: mt.material, superficie: mt.superficie, seccion: mt.seccion, tipo: mt.tipo || '',
                  orden: partidasMap.size, cuartos: 0, n: 0, sqft: 0, linear: 0 };
           partidasMap.set(clave, pt);
         }
@@ -42466,7 +42592,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(ent.esp[planta]) return ent.esp[planta];
     const C = mepCuartos(ent, planta), out = [], cuenta = {};
     const usadas = new Set(C.lista.map(c => mepLlave(c.carta)));
-    const carta = nombre => { const base = medAInglesElCuarto(nombre) || nombre; let n = base, j = 2; while(usadas.has(mepLlave(n))) n = base + ' ' + (j++); usadas.add(mepLlave(n)); return n; };
+    const carta = (nombre, aMano) => { const base = medAInglesElCuarto(nombre) || nombre; let n = base, j = aMano ? 1 : 2; while(usadas.has(mepLlave(n))) n = aMano ? base + '#' + (j++) : base + ' ' + (j++); usadas.add(mepLlave(n)); return n; };   // (29-nov) a mano: «Bathroom#1», como la cámara
     C.lista.forEach(c => {
       const porNombre = {};
       (c.room._subAreas || []).forEach((sa, si) => {
@@ -42481,7 +42607,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const nombre = mepNombreEspacio(e.sp.name);
       cuenta[nombre] = cuenta[nombre] == null ? 0 : cuenta[nombre] + 1;
       out.push({ tipo: 'suelto', sa: { name: e.sp.name, cx: e.x, cy: e.y, w: e.w, d: e.d }, si: e.si, padre: null, nombre, dueno: 'E:' + nombre + '#' + cuenta[nombre],
-        carta: carta(nombre), area: Math.round(e.w * e.d * 10) / 10, rect: e.rect });
+        carta: carta(nombre, !!e.sp._byHand), area: Math.round(e.w * e.d * 10) / 10, rect: e.rect });
     });
     ent.esp[planta] = out;
     return out;
@@ -46070,7 +46196,26 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     (r.cap || []).forEach(c => out.push({ material: c, length: mepR2(r.L), width: mepR2(r.h), rol: 'tras' }));
     return out;
   }
-  function mcxEscReg(M){ const r = M.reg; return mcxPoner(M, 'reg', mcxFilasReg(r), 'bathroom', { t: r.t, ws: r.ws || [], L: mepR2(r.L), h: mepR2(r.h), cap: r.cap || [] }); }
+  // (29-nov, Tamiz R580) LO QUE MIDIÓ LA CÁMARA (o se escribió a mano) NO SE CAMBIA SIN PREGUNTAR. Un toque en una pared de la
+  // regadera reemplazaba el Shower Tile de 60 SF que trajo la cámara por 30 SF (la pared tocada). Si la regadera de este cuarto viene
+  // de la cámara o de Medidas (no del plano) y lo nuevo da otros pies², se pregunta primero; con «no», nada se escribe.
+  function mcxRegMedidaAjena(M){
+    return (M.adop.reg || []).filter(c => c && c.isConnected && !mepOrigen(c));
+  }
+  function mcxEscReg(M){
+    const r = M.reg, filas = mcxFilasReg(r), ajenas = mcxRegMedidaAjena(M);
+    if(ajenas.length){
+      const sf = l => (+l.a || 0) * (+l.b || 0);
+      const antes = mepR2(ajenas.map(mepLeerCorte).filter(l => MCX_REG.indexOf(mcxCanon(l.mat).c) >= 0).reduce((t, l) => t + sf(l), 0));
+      const despues = mepR2(filas.filter(f => f.rol === 'reg').reduce((t, f) => t + (+f.length || 0) * (typeof f.width === 'number' ? f.width : 0), 0));
+      if(antes > 0 && Math.abs(antes - despues) > 0.05){
+        const ok = window.confirm(mepT('La regadera ya tiene ' + mepSF(antes) + ' SF medidos (cámara o Medidas). ¿Cambiarlos por ' + mepSF(despues) + ' SF?',
+          'The shower already has ' + mepSF(antes) + ' SF measured (camera or Measurements). Replace it with ' + mepSF(despues) + ' SF?'));
+        if(!ok) return false;
+      }
+    }
+    return mcxPoner(M, 'reg', filas, 'bathroom', { t: r.t, ws: r.ws || [], L: mepR2(r.L), h: mepR2(r.h), cap: r.cap || [] });
+  }
   function mcxOrden(sec){ return MEASURE_SECTIONS[sec].options.filter(o => !o.oculto).map(o => o.value); }
   function mcxUnidad(name, M){ return medUnidad(name, M.sec); }
   // (3.ª vuelta, Tamiz) EA = 1 EA al tocarla; LF y SF piden su medida y sin medida no se escribe nada
@@ -46231,7 +46376,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   function mcxVista(ent, A){
     const S = mepS(), M = S.mcx, P = M.paso;
-    const nombre = A ? A.nombre : (M.tipo === 'cocina' ? mepT('Cocina', 'Kitchen') : M.cuarto);
+    const nombre = A ? A.nombre : (M.tipo === 'cocina' ? mepT('Cocina', 'Kitchen') : medCuartoVisible(M.cuarto));
     let der = '', q = '', sub = '', cuerpo = '', pie = '';
     const avisos = [];
     if(S.aviso) avisos.push(S.aviso);
@@ -46519,11 +46664,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }
     if(a === 'x-ws' && A){
       const C = mcxCandidatas(A), sl = mcxSel(M, C), i = +el.dataset.i; if(!C[i]) return;
+      const ws0 = r.ws, L0 = r.L;
       sl[i] = !sl[i]; r.ws = C.filter((c, j) => sl[j]).map(c => [c.a.x, c.a.y, c.b.x, c.b.y]); r.L = mcxLargoSel(M, A);
-      if(r.h > 0) mcxEscReg(M);
+      if(r.h > 0 && !mcxEscReg(M)){ sl[i] = !sl[i]; r.ws = ws0; r.L = L0; }   // (29-nov) dijo que no: la selección regresa
       return fin();
     }
-    if(a === 'x-h'){ r.h = mepR2(+v); if(A) r.L = mcxLargoSel(M, A); if(r.L > 0) mcxEscReg(M); return fin(); }
+    if(a === 'x-h'){ const h0 = r.h, L0 = r.L; r.h = mepR2(+v); if(A) r.L = mcxLargoSel(M, A); if(r.L > 0 && !mcxEscReg(M)){ r.h = h0; r.L = L0; } return fin(); }
     if(a === 'x-tras'){ const antes = r.cap.slice(); r.cap = v ? [v].concat(r.cap[0] === v ? r.cap.slice(1) : []) : []; if(!mcxEscReg(M)){ r.cap = antes; return fin(); } return sigue(); }
     if(a === 'x-tras2'){ const antes = r.cap.slice(); r.cap = [r.cap[0]].concat(v === 'dos' ? ['Vapor Barrier', 'Insulation'] : v ? [v] : []); if(!mcxEscReg(M)){ r.cap = antes; return fin(); } return sigue(); }
     if(a === 'x-bj'){
@@ -46579,8 +46725,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const q = el.getAttribute('data-mcx'), v = mepR2(+el.value || 0);
     const ent = M.mano ? null : mepEnt(), A = ent && S.cuarto ? mepAnalizar(ent, S.planta, S.cuarto) : null;
     S.aviso = '';
-    if(q === 'h'){ if(!(v > 0)) return mepPintar(); M.reg.h = v; if(A) M.reg.L = mcxLargoSel(M, A); if(M.reg.L > 0 && M.reg.t) mcxEscReg(M); return mepPintar(); }
-    if(q === 'L'){ if(!(v > 0)) return mepPintar(); M.reg.L = v; if(M.reg.h > 0 && M.reg.t) mcxEscReg(M); return mepPintar(); }
+    if(q === 'h'){ if(!(v > 0)) return mepPintar(); const h0 = M.reg.h, L0 = M.reg.L; M.reg.h = v; if(A) M.reg.L = mcxLargoSel(M, A); if(M.reg.L > 0 && M.reg.t && !mcxEscReg(M)){ M.reg.h = h0; M.reg.L = L0; } return mepPintar(); }
+    if(q === 'L'){ if(!(v > 0)) return mepPintar(); const L0 = M.reg.L; M.reg.L = v; if(M.reg.h > 0 && M.reg.t && !mcxEscReg(M)) M.reg.L = L0; return mepPintar(); }
     if(q === 'pL' || q === 'pW' || q === 'tL' || q === 'tW'){ if(!(v > 0) || M.pisoFijo) return mepPintar(); if(q.charAt(0) === 't') M.pm.tina = true; M.pm[q.charAt(0) === 'p' ? q.charAt(1) : q] = v; if(M.pm.bj !== null) mcxEscPisoMano(M); return mepPintar(); }
     if(q.indexOf('st-') === 0){ const k = q.slice(3); if(!(v > 0)) return mepPintar(); M.st[k] = v; mcxEscIt(M); return mepPintar(); }
     if(q === 'n' || q === 'nW'){
@@ -46802,6 +46948,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const k = (RDM.nivel === '*' ? (c.nivel || '') + '|' : '') + (c.cuarto || '');
       let g = cuartos.find(x => x.k === k);
       if(!g){ g = { k, cuarto: c.cuarto || '', nombre: c.elTarjeta ? ((c.elTarjeta.querySelector('.meas-room') || {}).value === 'Other' ? (c.cuarto || '') : rdmTxt(c.elTarjeta.querySelector('.meas-room'))) : '', filas: [] }; if(!g.nombre) g.nombre = c.cuarto === 'Kitchen' ? (en ? 'Kitchen' : 'Cocina') : (c.cuarto || (en ? 'Room not set' : 'Sin cuarto')); cuartos.push(g); }
+      if(g && g.nombre) g.nombre = medCuartoVisible(g.nombre);   // (29-nov) «Bathroom#1» se ve «Bathroom»
       g.filas.push(c);
     });
     if(sub){ const s = vistos.length + (en ? (vistos.length === 1 ? ' measurement' : ' measurements') : (vistos.length === 1 ? ' medida' : ' medidas')) + ' · ' + cuartos.length + (en ? (cuartos.length === 1 ? ' room' : ' rooms') : (cuartos.length === 1 ? ' cuarto' : ' cuartos'));
