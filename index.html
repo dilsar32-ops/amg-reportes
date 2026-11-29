@@ -15863,11 +15863,12 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
         <p class="clockhint" id="personCode" style="margin-top:8px;"></p>
         <div class="field" style="margin-top:8px;"><label>Nombre en la app <span class="hint">como lo escribe el l&iacute;der en el labor log</span></label>
           <input type="text" id="personNameEdit" placeholder="Nombre"></div>
-        <div class="field"><label>Tarifa por hora $</label>
+        <div class="field"><label>Tarifa por hora $ <span class="hint mgrateRow" hidden>Restoration Doctor</span></label>
           <input type="number" id="personRate" step="0.01" inputmode="decimal" placeholder="0.00"></div>
-        <!-- Aqui va UNA sola tarifa: la de restauracion. La de mudanza vive en
-             AMG Moving -> Horas AMG, que es la pantalla de mudanza. -->
-        <p class="clockhint mgrateRow" hidden>La tarifa de mudanza de esta persona se pone en <b>AMG Moving &rarr; Horas AMG</b>.</p>
+        <!-- (R585, 29-nov) Su pedido: "ahi de una vez deberia tener la opcion de editar las tarifas de AMG". La de mudanza se
+             cambia AQUI MISMO (la misma tabla crew_kind_rates que AMG Moving -> Horas AMG); se ve solo con AMG prendido. -->
+        <div class="field mgrateRow" hidden><label>Tarifa AMG Moving $ <span class="hint">mudanza</span></label>
+          <input type="number" id="personRateMg" step="0.01" inputmode="decimal" placeholder="Sin tarifa AMG"></div>
         <div class="field"><label>Nombre completo <span class="hint">como va en el cheque</span></label>
           <input type="text" id="pcNombre" placeholder="Nombre y apellidos" autocomplete="off"></div>
         <div class="field"><label>Tel&eacute;fono o correo <span class="hint">para Zelle</span></label>
@@ -15978,9 +15979,10 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
              labor logs. Misma barrita que el crew: campos sin boton propio, Aplicar y Guardar abajo. -->
         <div class="field" style="margin-top:8px;"><label>Nombre en la app <span class="hint">con este entra y as&iacute; se busca en el labor log</span></label>
           <input type="text" id="casualPersonNameEdit" placeholder="Nombre" autocomplete="off"></div>
-        <div class="field"><label>Tarifa por hora $</label>
+        <div class="field"><label>Tarifa por hora $ <span class="hint mgrateRow" hidden>Restoration Doctor</span></label>
           <input type="number" id="casualPersonRate" step="0.01" inputmode="decimal" placeholder="0.00"></div>
-        <p class="clockhint mgrateRow" hidden>La tarifa de mudanza de esta persona se pone en <b>AMG Moving &rarr; Horas AMG</b>.</p>
+        <div class="field mgrateRow" hidden><label>Tarifa AMG Moving $ <span class="hint">mudanza</span></label>
+          <input type="number" id="casualPersonRateMg" step="0.01" inputmode="decimal" placeholder="Sin tarifa AMG"></div>
         <div class="field"><label>Nombre completo <span class="hint">como va en el cheque</span></label>
           <input type="text" id="ccNombre" placeholder="Nombre y apellidos" autocomplete="off"></div>
         <div class="field"><label>Tel&eacute;fono o correo <span class="hint">para Zelle</span></label>
@@ -21912,7 +21914,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R584';
+  const APP_BUILD = '2026-11-29-R585';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -70544,12 +70546,28 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const r = parseFloat(t); return (r >= 0) ? { rate: r } : { error: 'La tarifa tiene que ser un número (o déjela vacía).' };
   }
   const SIN_SQL_PAGO = 'esta parte todavía no está instalada en el servidor: falta correr supabase-datos-de-pago.sql';
+  // (R585) La tarifa AMG en la misma barrita. Vacía = no se toca (quitarla sigue en Horas AMG, que pregunta por sus horas).
+  function fichaTarifaMg(sel, actual){
+    const el = $(sel); if(!el || !mgOn()) return { cambia: false };
+    const tf = fichaTarifa(sel); if(tf.error) return { error: 'La tarifa AMG tiene que ser un número (o déjela vacía).' };
+    return { cambia: tf.rate !== null && actual !== tf.rate, rate: tf.rate };
+  }
+  async function fichaGuardarMg(crew, id, val){
+    const res = await authFetch(crew ? '/rest/v1/crew_kind_rates' : '/rest/v1/casual_kind_rates', { method:'POST',
+      headers: Object.assign(cloudHeaders(), {'Prefer':'return=representation,resolution=merge-duplicates'}),
+      body: JSON.stringify(crew ? { user_id:id, company_id:SES.company_id, work_kind:'mudanza', rate:val }
+                                : { casual_worker_id:id, company_id:SES.company_id, work_kind:'mudanza', rate:val }) });
+    if(!res.ok) throw new Error('HTTP ' + res.status + ' al guardar la tarifa AMG');
+    const filas = await res.json(); if(!Array.isArray(filas) || !filas.length) throw new Error('la base no devolvió la tarifa AMG');
+    if(crew) MG_RATE_CREW[id] = +filas[0].rate; else MG_RATE_TEMP[id] = +filas[0].rate;
+  }
   async function guardarFichaCrew(cerrar){
     const key = personKey; if(!key) return;
     const btnId = cerrar ? 'pcGuardar' : 'pcAplicar';
     const nombre = (($('#personNameEdit') || {}).value || '').trim().slice(0, 80);
     if(!nombre) return alert('Escriba el nombre.');
     const tf = fichaTarifa('#personRate'); if(tf.error) return alert(tf.error);
+    const tm = fichaTarifaMg('#personRateMg', mgRateCrew(key)); if(tm.error) return alert(tm.error);
     const nc = (($('#pcNombre') || {}).value || '').trim().slice(0, 120), tel = zelleLimpio(($('#pcTel') || {}).value || '');
     const actual = PERSON_CONTACT[key] || {};
     const cambios = {};
@@ -70559,7 +70577,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(tel !== String(actual.telefono || '')) cambios.telefono = tel || null;
     }
     const rateCambia = tf.rate !== null && (RATES[key] == null || Number(RATES[key]) !== tf.rate);
-    if(!Object.keys(cambios).length && !rateCambia){ fichaBotones('pc', false, btnId, 'Sin cambios'); if(cerrar){ $('#personSettings').hidden = true; if($('#personMasMenu')) $('#personMasMenu').hidden = true; } return; }
+    if(!Object.keys(cambios).length && !rateCambia && !tm.cambia){ fichaBotones('pc', false, btnId, 'Sin cambios'); if(cerrar){ $('#personSettings').hidden = true; if($('#personMasMenu')) $('#personMasMenu').hidden = true; } return; }
     fichaBotones('pc', true, btnId);
     try{
       if(Object.keys(cambios).length){
@@ -70595,6 +70613,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(!res.ok) throw new Error('HTTP ' + res.status + ' al guardar la tarifa (¿falta correr supabase-payroll.sql?)');
         RATES[key] = tf.rate;
       }
+      if(tm.cambia) await fichaGuardarMg(true, key, tm.rate);
       renderPerson();
       fichaBotones('pc', false, btnId, cerrar ? 'Guardado' : 'Aplicado');
       if(cerrar){ $('#personSettings').hidden = true; if($('#personMasMenu')) $('#personMasMenu').hidden = true; }
@@ -70666,6 +70685,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const nombre = (($('#casualPersonNameEdit') || {}).value || '').trim().slice(0, 80);
     if(!nombre) return alert('Escriba el nombre.');
     const tf = fichaTarifa('#casualPersonRate'); if(tf.error) return alert(tf.error);
+    const tm = fichaTarifaMg('#casualPersonRateMg', mgRateTemp(id)); if(tm.error) return alert(tm.error);
     const pin = (($('#casualPersonPin') || {}).value || '').trim();
     if(pin && !/^\d{4}$/.test(pin)) return alert('El PIN debe ser exactamente 4 números.');
     const nc = (($('#ccNombre') || {}).value || '').trim().slice(0, 120), tel = zelleLimpio(($('#ccTel') || {}).value || '');
@@ -70677,10 +70697,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(nc !== String(w.nombre_completo || '')) cambios.nombre_completo = nc || null;
       if(tel !== String(w.telefono || '')) cambios.telefono = tel || null;
     }
-    if(!Object.keys(cambios).length){ fichaBotones('cc', false, btnId, 'Sin cambios'); if(cerrar){ $('#casualPersonSettings').hidden = true; if($('#casualPersonMasMenu')) $('#casualPersonMasMenu').hidden = true; } return; }
+    if(!Object.keys(cambios).length && !tm.cambia){ fichaBotones('cc', false, btnId, 'Sin cambios'); if(cerrar){ $('#casualPersonSettings').hidden = true; if($('#casualPersonMasMenu')) $('#casualPersonMasMenu').hidden = true; } return; }
     const pinNuevo = ('pin' in cambios) && !w.pin;   // ponerle PIN ES pasar de Temporal a Trabajador
     fichaBotones('cc', true, btnId);
     try{
+      if(tm.cambia) await fichaGuardarMg(false, id, tm.rate);
+      if(Object.keys(cambios).length){
       const res = await authFetch('/rest/v1/casual_workers?id=eq.' + encodeURIComponent(id), {
         method:'PATCH', headers: Object.assign(cloudHeaders(), {'Prefer':'return=representation'}), body: JSON.stringify(cambios) });
       if(res.status === 400){
@@ -70699,6 +70721,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       $('#casualPersonRate').value = (w.rate != null) ? w.rate : '';
       $('#casualPersonPin').value = w.pin || '';
       if('name' in cambios) casualLiveKey = '';            // el cruce con el labor log se repite con el nombre nuevo
+      }
       renderCasualContact();
       renderCasualPerson();
       if('name' in cambios) matchCasualLaborLog();
