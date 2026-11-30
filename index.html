@@ -22298,7 +22298,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-30-R595';
+  const APP_BUILD = '2026-11-30-R596';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -101056,6 +101056,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // -> { trabajos:[...], grupos:[{id, nombre, color, mio}], misGrupos:[id] }
   function rdmtCalcular(o){
     const hoy = String(o.hoy || ''), uid = o.uid || '', mgr = !!o.mgr, misma = o.mismaCasa, enSitio = o.enSitio, geo = o.geo || (() => null), casaDe = o.casaDe || (() => null);
+    const mal = d => { try{ return !!d && typeof o.malEscrita === 'function' && !!o.malEscrita(d); }catch(e){ return false; } };   // (R596)
     const yo = (o.nombres || []).map(rdmtNorm).filter(Boolean);
     const dia = f => Date.parse(String(f).slice(0, 10) + 'T12:00:00Z');
     const dias = f => f ? Math.round((dia(hoy) - dia(f)) / 864e5) : Infinity;
@@ -101116,9 +101117,12 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const casas = [], olvidadas = [];
     vs.filter(v => v.kind === 'equipment').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).forEach(v => {
       let c = casas.find(x => misma(x, v));
-      if(!c){ c = { dir_key: v.dir_key, direccion: v.direccion || '', cliente: v.cliente || '', conteos: [] }; casas.push(c); }
+      if(!c){ c = { dir_key: v.dir_key, direccion: v.direccion || '', cliente: v.cliente || '', conteos: [], claves: [v.dir_key] }; casas.push(c); }
       if(v.cliente) c.cliente = v.cliente;
-      if(v.direccion) c.direccion = v.direccion;
+      // (R596) la casa con la clase de calle mal escrita («L1ne»): se queda la dirección bien escrita (y su llave), venga antes o después
+      const malV = mal(v.direccion), malC = mal(c.direccion);
+      if(v.direccion && !(malV && !malC)){ c.direccion = v.direccion; if(malC && !malV) c.dir_key = v.dir_key; }
+      if(!c.claves.includes(v.dir_key)) c.claves.push(v.dir_key);
       c.conteos.push(v);
     });
     const trabajos = [];
@@ -101157,6 +101161,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         lat: pt ? pt.lat : null, lng: pt ? pt.lng : null, dia: dias(racha[0].fecha) + 1, etapa, paso: RDMT_ETAPAS[etapa][1], quedan: q, retiro: q <= 0 ? String(ult.fecha).slice(0, 10) : '',
         fue, vieja: q > 0 && dias(ultCont) >= 7 && !fue, hace: dias(ult.fecha), grupoId: g ? g.id : '', mio: racha.some(esMio),
         deMisGrupos: grupos.some(gr => misGrupos.includes(gr.id) && racha.some(v => deGrupo(v, gr))) });
+      if(c.claves.length > 1) trabajos[trabajos.length - 1].claves = c.claves.slice();   // (R596) las llaves de la casa (una ruta mandada con la otra)
     });
     // (r11, 4c) LAS CASAS CON LABOR LOG Y SIN CONTEO DE EQUIPO (como 2817 Dorr Ave): un turno de labor log en los últimos 7 días basta para
     // salir en el mapa. Solo una dirección con número de casa; ni la bodega ni lo que diga bodega / warehouse / shop / oficina. Una casa que
@@ -101545,7 +101550,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   var RDMT_HECHO_VISTA = 12 * 3600e3;
   // las notas de UNA casa -> { falta: [lo pendiente y lo hecho hace poco, en el orden en que se escribió], pendientes: n, avance: el último | null }
   function rdmtNotasCasa(notas, casa, misma, ahora){
-    const de = (notas || []).filter(n => n && n.id && casa && misma(n, casa));
+    const de = (notas || []).filter(n => n && n.id && casa && (misma(n, casa) || (Array.isArray(casa.claves) && !!n.dir_key && casa.claves.includes(n.dir_key))));   // (R596) o una llave de la casa
     const falta = de.filter(n => n.clase === 'falta' && (!n.hecho_at || (+ahora || 0) - (Date.parse(n.hecho_at) || 0) < RDMT_HECHO_VISTA))
       .sort((a, b) => (rdmtNotaT(a) - rdmtNotaT(b)) || String(a.id).localeCompare(String(b.id)));
     const av = de.filter(n => n.clase === 'avance').sort((a, b) => (rdmtNotaT(b) - rdmtNotaT(a)) || String(b.id).localeCompare(String(a.id)));
@@ -101555,7 +101560,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   function rdmtNotasPend(notas, trabajos, misma){
     const pend = (notas || []).filter(n => n && n.id && n.clase === 'falta' && !n.hecho_at), out = new Set();
     if(!pend.length) return out;
-    (trabajos || []).forEach(w => { if(pend.some(n => misma(n, w))) out.add(w.k); });
+    (trabajos || []).forEach(w => { if(pend.some(n => misma(n, w) || (Array.isArray(w.claves) && !!n.dir_key && w.claves.includes(n.dir_key)))) out.add(w.k); });   // (R596)
     return out;
   }
   // la lista «Notas» de la barra, solo con las casas del mapa: 'falta' = las casas con algo pendiente, la nota más vieja arriba;
@@ -101563,7 +101568,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   function rdmtNotasLista(notas, trabajos, misma, clase){
     const out = [];
     (trabajos || []).forEach(w => {
-      let de = (notas || []).filter(n => n && n.id && n.clase === clase && (clase !== 'falta' || !n.hecho_at) && misma(n, w));
+      let de = (notas || []).filter(n => n && n.id && n.clase === clase && (clase !== 'falta' || !n.hecho_at) && (misma(n, w) || (Array.isArray(w.claves) && !!n.dir_key && w.claves.includes(n.dir_key))));   // (R596)
       if(!de.length) return;
       de = de.sort((a, b) => clase === 'falta' ? (rdmtNotaT(a) - rdmtNotaT(b)) : (rdmtNotaT(b) - rdmtNotaT(a)));
       out.push({ w, notas: clase === 'falta' ? de : de.slice(0, 3) });
@@ -101573,8 +101578,13 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // LA RUTA DE HOY DE LA CUADRILLA: la que mandó el manager hoy a su grupo (mandada = {paradas}), en su orden, sin lo que ellos quitaron
   // y con lo que pusieron al final; si no mandó ninguna, la de siempre (la casa más cerca primero desde la bodega o desde donde está).
   // -> { ws, mandada: true|false }
-  // ¿esta casa del mapa es esa parada de la ruta? (la misma llave, o la misma dirección de la llave)
-  function rdmtEsParada(t, x){ return !!(t && x) && (t.k === x.k || (!!x.k && rdmtNorm(t.dir_key) === rdmtNorm(String(x.k).replace(/^c:/, '')))); }
+  // ¿esta casa del mapa es esa parada de la ruta? (la misma llave, o la misma dirección de la llave). (R596) O una de las llaves de la
+  // casa: la ruta se mandó con «…L1ne» y el mapa ahora junta esa casa con «…Lane».
+  function rdmtEsParada(t, x){
+    if(!t || !x) return false; if(t.k === x.k) return true; if(!x.k) return false;
+    const kx = rdmtNorm(String(x.k).replace(/^c:/, ''));
+    return rdmtNorm(t.dir_key) === kx || (Array.isArray(t.claves) && t.claves.some(c => rdmtNorm(c) === kx));
+  }
   // (MEDIO 2) la firma de una ruta: sus casas con punto, en su orden (dos rutas iguales tienen la misma firma)
   function rdmtRutaFirma(ps){ return (ps || []).filter(p => p && cliPuntoOk(p.lat, p.lng)).map(p => String(p.k || '')).join('|'); }
   function rdmtRutaDeHoy(ts, mandada, gid, hoy, quitar, poner, desde){
@@ -102148,6 +102158,65 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       return { num: c.num, pre, nombre: p.slice(pre ? 1 : 0, fin - 1).join(' '), tipo: p.slice(fin - 1).join(' '), zip: (z => (z && z !== String(c.num)) ? z : '')(visZip(dir)), unidad: visUnidad(dir) };   // (R555) un zip igual al numero de casa no es zip
     }catch(e){ return null; }
   }
+  // (R596) LA CLASE DE CALLE CON UN ERROR DE DEDO: un conteo decía «12 Oak L1ne, Pueblo» y el otro «12 Oak Lane, Pueblo, VA ...»
+  // (datos de ejemplo), y el mismo cliente salía dos veces en la misma casa (Día 5 · Ya fue hoy y Día 2 · Sin visita hoy). Solo en el
+  // mapa (visMismaCasa no cambia, como R555). La palabra mala se lee como clase de calle (lane, drive, court...) solo si queda a 1
+  // letra de UNA sola clase, y solo si es la última antes de la coma (o de la orientación, NW...) o, sin coma, si trae un número:
+  // «15 Fox Lake Chase» no es «Fox Ln». La casa es la misma con el mismo número, la misma calle, el mismo apartamento, el mismo zip y
+  // el mismo pueblo (cuando los dos lo traen); y además: con un número en la palabra (L1ne) basta (el punto de Apple de una dirección
+  // mal escrita puede caer en el centro del pueblo); sin número, los dos puntos a 160 m o menos: «Silver Lake» y «Silver Lane» no
+  // se juntan a ciegas.
+  var RDMT_TIPO_LARGO = ['lane', 'drive', 'court', 'street', 'road', 'place', 'avenue', 'circle', 'terrace', 'trail', 'boulevard', 'parkway',
+    'highway', 'square', 'turnpike', 'crossing', 'grove', 'landing', 'ridge', 'heights', 'hollow', 'meadows'];
+  var rdmtDedoCache = new Map();
+  // -> { num, calle: 'derbyshire ln', numero: la palabra mala traía un número } | null (no hay clase con error de dedo que arreglar)
+  function rdmtCalleDedo(dir){
+    const d = String(dir || '');
+    if(rdmtDedoCache.has(d)) return rdmtDedoCache.get(d);
+    let r = null;
+    try{
+      const t = cliNorm(d.split(',')[0]).split(' ').filter(Boolean);
+      if(t.length >= 3 && /^\d{1,6}[a-z]?$/.test(t[0]) && !/^\d{1,6}$/.test(t[1])){
+        const pal = []; for(let i = 1; i < t.length; i++){ if(CLI_UNIDAD.has(t[i])) break; pal.push(CLI_ABREV[t[i]] || t[i]); }
+        if(!pal.some((w, j) => j > 0 && CLI_TIPO_CALLE.has(w))){
+          let fin = -1, tipo = '';
+          const coma = d.indexOf(',') >= 0, ultima = pal.length - 1 - (pal.length > 2 && CLI_ORIENTA.has(pal[pal.length - 1]) ? 1 : 0);
+          pal.forEach((w, j) => {
+            if(j < 1 || w.length < 3 || /^\d+$/.test(w) || CLI_ESTADOS.has(w.toUpperCase()) || CLI_ORIENTA.has(w)) return;
+            if(coma ? j !== ultima : !/\d/.test(w)) return;
+            const Ls = RDMT_TIPO_LARGO.filter(x => rdmtDistancia(w, x) <= 1); if(Ls.length === 1){ fin = j; tipo = CLI_ABREV[Ls[0]]; }
+          });
+          if(fin > 0) r = { num: t[0], calle: pal.slice(0, fin).concat([tipo], CLI_ORIENTA.has(pal[fin + 1]) ? [pal[fin + 1]] : []).join(' '), numero: /\d/.test(pal[fin]) };
+        }
+      }
+    }catch(e){ r = null; }
+    if(rdmtDedoCache.size > 3000) rdmtDedoCache.clear();
+    rdmtDedoCache.set(d, r);
+    return r;
+  }
+  // a y b: {dir_key, direccion}; geo(dir_key, direccion) -> {lat, lng} | null
+  function rdmtMismaDedo(a, b, geo){
+    if(!a || !b) return false;
+    const x = rdmtCalleDedo(a.direccion), y = rdmtCalleDedo(b.direccion);
+    if(!x && !y) return false;                                     // ninguna trae el error: visMismaCasa ya decidió
+    const cx = x || visCasaDe(a.direccion), cy = y || visCasaDe(b.direccion);
+    if(!cx || !cy || cx.num === null || cy.num === null || String(cx.num) !== String(cy.num) || !cx.calle || cx.calle !== cy.calle) return false;
+    if(visUnidad(a.direccion) !== visUnidad(b.direccion)) return false;
+    const zip = (dir, n) => { const z = visZip(dir); return z && z !== String(n) ? z : ''; }, za = zip(a.direccion, cx.num), zb = zip(b.direccion, cy.num);
+    if(za && zb && za !== zb) return false;
+    // el pueblo: lo que va después de la primera coma, sin el estado ni el zip
+    const pueblo = dir => { const p = String(dir || '').split(','); if(p.length < 2) return '';
+      return cliNorm(p[1]).split(' ').filter(w => w && !/^\d{5}(\d{4})?$/.test(w) && !CLI_ESTADOS.has(w.toUpperCase())).join(' '); };
+    const ta = pueblo(a.direccion), tb = pueblo(b.direccion);
+    if(ta && tb && ta !== tb) return false;
+    if((x && x.numero) || (y && y.numero)) return true;
+    let pa = null, pb = null;
+    try{ if(typeof geo === 'function'){ pa = rdmtPunto(geo(a.dir_key, a.direccion)); pb = rdmtPunto(geo(b.dir_key, b.direccion)); } }catch(e){ pa = pb = null; }
+    if(pa && pb){ const mi = rdmtMillas(pa, pb); return mi !== null && mi <= 0.1; }
+    return false;
+  }
+  // la misma casa del mapa: la de siempre (visMismaCasa) o la misma con la clase de calle mal escrita
+  function rdmtMismaCasa(a, b){ return visMismaCasa(a, b) || rdmtMismaDedo(a, b, rdmtGeo); }
   // (R555) los trabajos activos sin punto: el teléfono lo busca con Apple (visGeocodificar: solo en la app, 20 a la vez, con su pausa),
   // lo guarda y lo sube a la nube por el camino de siempre (cliGeoPoner); cuando termina, el mapa se vuelve a pintar.
   // (r8) también los trabajos nuevos (la dirección de la tarjeta), y su punto sube para todos (rdmtNuevosPuntos)
@@ -102232,7 +102301,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const lug = Object.assign({}, RDMT.lugares || {});
       (RDMT.nuevos || []).forEach(n => { if(n && n.id && !(lug[n.id] && lug[n.id].direccion)) lug[n.id] = { card_id: n.id, cliente: n.cliente, direccion: n.direccion, lat: n.lat, lng: n.lng }; });
       return rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: RDMT.grupos || [],
-        turnos: RDMT.turnos || [], lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(), geo: rdmtGeo, mismaCasa: visMismaCasa, enSitio: visEnSitio, casaDe: rdmtCasaDe,
+        turnos: RDMT.turnos || [], lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(), geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
         idos: RDMT.idos || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtMandadasOk(todayStr()), rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
         ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe });   // (r11)
     }catch(e){ console.warn('rdmtDatos', e); return { trabajos: [], grupos: [], misGrupos: [], personas: [], seguir: [], olvidadas: [] }; }
