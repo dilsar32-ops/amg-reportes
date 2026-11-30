@@ -1960,6 +1960,8 @@
   .msg-meta-pin svg{width:11px; height:11px;}
   .msg-tk{display:inline-flex; color:rgba(255,255,255,.62); margin-left:1px;}
   .msg-tk.leido{color:var(--wa-leido);}
+  .msg-b .msg-pago-visto{display:flex; justify-content:flex-end; align-items:center; gap:3px; clear:both; padding-top:4px; margin-top:2px; font-size:11.5px; line-height:14px; color:rgba(255,255,255,.62);}
+  .msg-b .msg-pago-visto.visto{color:#fff; font-weight:600;}
   .msg-tk.pend{color:rgba(255,255,255,.62);}
   .msg-b.borrado .msg-txt{color:rgba(255,255,255,.55); display:inline-flex; align-items:center; gap:6px;}
   .msg-b.resalta{animation:msgResalta 1.2s ease;}
@@ -22143,7 +22145,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-30-R592';
+  const APP_BUILD = '2026-11-30-R593';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -90823,7 +90825,8 @@ async function lumiPayPrepare(snapshot,order,owner){
  // Keep the original audit evidence in the private review; do not feed it back as a new instruction.
  const flow={notice:lumiPayNoticePlan(order),hourWarning:snapshot.hourWarning||'',owner,user:SES.user_id,company:SES.company_id,person:snapshot.person,order,date,fingerprint:P.fingerprint(snapshot),request:snapshot.request,review,at:Date.now()};
  const dicha=lumiPayNota(order.text);
- const note=['Lumi',order.method==='otro'?order.methodLabel:'',dicha,snapshot.hourWarning?'Revisión de horas pendiente':'',order.reference?'Cheque #'+order.reference:'',snapshot.request?'Petición #'+snapshot.request.id:''].filter(Boolean).join(' · ');
+ const sinAviso=/\b(?:no (?:le |les )?(?:avises|avise|mandes|envies|notifiques)|sin (?:aviso|mensaje)|do not (?:notify|send)|don't (?:notify|send))\b/.test(lumiPayCore().norm(order.text||''));   // (fr-39) la base lee 'Sin aviso' en la nota y no le manda el mensaje
+ const note=['Lumi',order.method==='otro'?order.methodLabel:'',dicha,sinAviso?'Sin aviso':'',snapshot.hourWarning?'Revisión de horas pendiente':'',order.reference?'Cheque #'+order.reference:'',snapshot.request?'Petición #'+snapshot.request.id:''].filter(Boolean).join(' · ');
  // (21-nov) dos que se llaman igual: al servidor va el nombre completo (el token igual se comprueba por persona_id)
  const quien=order.homonym&&snapshot.person.fullName?snapshot.person.fullName:snapshot.person.name;
  const prompt='Registra un '+order.kind+' de $'+order.amount.toFixed(2)+' a '+quien+' por '+(order.method==='otro'?'otro medio ('+order.methodLabel+')':order.method)+' con fecha '+flow.date+'. Nota: '+note+'. Solo esa persona; no hagas una lista.';
@@ -109955,6 +109958,15 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const dir = !m.para_todos && !m.para_grupo_id, t = dir && m.leido_at ? 'Leído ' + msgHora(m.leido_at) : dir && m.entregado_at ? 'Le llegó ' + msgHora(m.entregado_at) : 'Mandado ' + msgHora(m.created_at);
     if(idiEn()){ const r = idiSuelto(t, 'en'); if(r !== null) return r; } return t;
   }
+  // (fr-39, 30-nov) EL AVISO DE UN PAGO: la base lo manda sola al anotar un pago/adelanto (adjuntos tipo 'pago'). Quien lo
+  // mandó ve abajo «Visto 5:12 pm» (leido_at: lo pone el teléfono del trabajador al abrir la plática) o «Todavía no lo ve».
+  const msgEsAvisoPago = m => !!m && !m.para_todos && !m.para_grupo_id && Array.isArray(m.adjuntos) && m.adjuntos.some(a => a && a.tipo === 'pago');
+  function msgPagoVistoHtml(m){
+    if(!msgEsAvisoPago(m) || m.borrado_at) return '';
+    const t = m.leido_at ? 'Visto ' + msgHora(m.leido_at) : 'Todavía no lo ve';
+    let tt = t; if(idiEn()){ const r = idiSuelto(t, 'en'); tt = r !== null ? r : (m.leido_at ? 'Seen ' + msgHora(m.leido_at) : 'Not seen yet'); }
+    return '<span class="msg-pago-visto' + (m.leido_at ? ' visto' : '') + '" data-no-idioma>' + esc(tt) + '</span>';
+  }
   function msgInfoAbrir(id){
     const root = MSG.root, m = MSG.lista.find(x => x.id === id); if(!root || !m || !msgMio(m)) return; const h = root.querySelector('.msg-info'); if(!h) return;
     const dir = !m.para_todos && !m.para_grupo_id, llego = dir ? (m.entregado_at || m.leido_at) : null;
@@ -110250,6 +110262,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       + (m.texto ? '<span class="msg-txt" data-no-idioma>' + (m.tipo === 'peticion' ? esc(msgPetSinTipo(m)) : msgLinkify(esc(m.texto))) + '</span>' : '')
       + (m.tipo === 'peticion' && m.estado_nota ? '<span class="msg-pet-nota">' + esc(m.estado_nota) + '</span>' : '')
       + meta
+      + (mio ? msgPagoVistoHtml(m) : '')
       + (m.tipo === 'peticion' && !mio && msgSoyOficina() && (msgPetCiclo() && msgPetDinero(m) ? msgPetEsperaOficina(m) : (m.estado || 'pendiente') === 'pendiente') ? msgPetBotones(m) : '')
       + (m.tipo === 'peticion' && mio && msgPetDinero(m) && msgPetEstadoVisto(m) === 'enviada' ? msgPetRecibisteHtml(m) : '')
       + msgReaccionesHtml(m) + '</div>';
