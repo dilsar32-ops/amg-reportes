@@ -21442,11 +21442,28 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     // event - so the draft has to be told by hand or the names are lost.
     if(typeof saveDraft === 'function') saveDraft();
   }
-  function addName(card, raw){
-    (raw||'').split(/[,;\n]/).forEach(part=>{
+  // (30-nov) Personas conocidas de UN solo nombre (sugerencias guardadas + gente de la empresa), para saber
+  // cuándo "Samuel Cristian Rodrigo" son tres personas pegadas y no una.
+  function nombresConocidos(){
+    let a = [];
+    try{ a = a.concat(sugStore.get('person') || []); }catch(e){}
+    try{ if(typeof FIN_PEOPLE !== 'undefined' && Array.isArray(FIN_PEOPLE)) FIN_PEOPLE.forEach(p => { if(p && p.name) a.push(p.name); if(p && p.labor_alias) a.push(p.labor_alias); }); }catch(e){}
+    return a.map(x => String(x || '').trim()).filter(Boolean);
+  }
+  function nombresCompletos(){
+    try{ if(typeof FIN_PEOPLE !== 'undefined' && Array.isArray(FIN_PEOPLE)) return FIN_PEOPLE.map(p => p && p.name).filter(Boolean); }catch(e){}
+    return [];
+  }
+  // talCual: al ABRIR un reporte guardado los nombres se ponen tal como vinieron (nada se parte ni se quita
+  // en silencio); si trae nombres pegados, la revisión de antes de mandar lo dice.
+  function addName(card, raw, talCual){
+    let LC = null; try{ LC = LaborContinuity; }catch(e){}
+    const key = n => (LC && !talCual) ? LC.norm(n) : String(n).toLowerCase();
+    const conocidos = (LC && !talCual) ? nombresConocidos() : [], completos = (LC && !talCual) ? nombresCompletos() : [];
+    (raw||'').split(/[,;\n]/).flatMap(part=>(LC && !talCual) ? LC.splitTyped(part, nameTags(card), conocidos, completos).add : [part]).forEach(part=>{
       const name = part.trim();
       if(!name) return;
-      if(nameTags(card).some(n=>n.toLowerCase()===name.toLowerCase())) return;
+      if(nameTags(card).some(n=>key(n)===key(name))) return;
       const box = $('.namebox', card), input = $('.nameadd', card);
       const tag = document.createElement('span');
       tag.className = 'nametag';
@@ -21485,7 +21502,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
   }
   function setNames(card, str){
     card.querySelectorAll('.nametag').forEach(t=>t.remove());
-    addName(card, str || '');
+    addName(card, str || '', true);
   }
 
   function countPeople(str){
@@ -21753,7 +21770,50 @@ const LaborContinuity = (() => {
     const minutes=union(spans).reduce((n,s)=>n+s.end-s.start,0);
     return {status:minutes>=gap.minutes?'matched':'pending',minutes,ids:[...ids]};
   }
-  return {norm,names,clock,timeline,union,fingerprint,analyze,validDecision,ready,evidence};
+  // (30-nov) EL PRIMERO QUE MANDA GANA. Una persona no puede estar en dos turnos a la misma hora.
+  // Aquí solo se revisa ESTE reporte (sin red); los otros reportes los revisa labor_overlap_check en el servidor.
+  const rawNames = s => String(s || '').split(/[,;\n/&]|\s+y\s+|\s+and\s+/i).map(n => n.trim()).filter(n => norm(n));
+  const words = s => norm(s).split(' ').filter(Boolean);
+  function hora(m){ m=((m%1440)+1440)%1440; const h=Math.floor(m/60),mm=String(m%60).padStart(2,'0'); return (h%12||12)+':'+mm+(h<12?' am':' pm'); }
+  // "Samuel Cristian Rodrigo" en un turno donde ya están Samuel, Cristian y Rodrigo: no es una persona más.
+  function glued(name, others){ const w=words(name), set=new Set((others||[]).map(norm)); return w.length>1 && !set.has(norm(name)) && w.every(x=>set.has(x)); }
+  // Lo que se escribió en la cajita de Nombres. Solo se parte si CADA palabra ya es una persona conocida
+  // de un solo nombre; "Juan Cruz" o "Rodrigo Padilla" (un apellido no es una persona) se quedan enteros.
+  function splitTyped(text, present, known, fullNames){
+    const t=String(text||'').trim(), w=words(t);
+    if(w.length<2 || (fullNames||[]).some(n=>norm(n)===norm(t))) return {split:false,add:[t].filter(Boolean)};
+    const here=new Map((present||[]).map(n=>[norm(n),n])), all=new Map([...(known||[]).filter(n=>words(n).length===1).map(n=>[norm(n),String(n).trim()]),...here]);
+    if(!w.every(x=>all.has(x))) return {split:false,add:[t]};
+    return {split:true,add:[...new Set(w)].filter(x=>!here.has(x)).map(x=>all.get(x))};
+  }
+  function inside(payload){
+    const out=[], shifts=Array.isArray(payload?.s)?payload.s:[];
+    shifts.forEach((s,i)=>{
+      const list=rawNames(s.n), seen=new Map();
+      for(const n of list){
+        const k=norm(n);
+        if(seen.has(k)){ if(!out.some(x=>x.type==='dup'&&x.index===i&&x.key===k)) out.push({type:'dup',index:i,key:k,name:seen.get(k)}); continue; }
+        seen.set(k,n);
+        if(glued(n,list.filter(x=>norm(x)!==k))) out.push({type:'glued',index:i,key:k,name:n});
+      }
+    });
+    const tl=timeline(payload);
+    for(let x=0;x<tl.length;x++)for(let y=x+1;y<tl.length;y++){
+      const A=tl[x],B=tl[y]; if(!(A.start<B.end && B.start<A.end)) continue;
+      for(const [k,name] of A.names) if(B.names.some(([n])=>n===k)) out.push({type:'self',key:k,name,a:{index:A.index,start:A.start,end:A.end},b:{index:B.index,start:B.start,end:B.end}});
+    }
+    return out;
+  }
+  // Lo que viaja al servidor: solo índice del turno, minutos y nombres de ESTE reporte.
+  function overlapSpans(payload){ return timeline(payload).map(s=>({i:s.index,a:s.start,b:s.end,n:s.names.map(([,n])=>n)})); }
+  function overlapText(c){
+    if(c.type==='dup') return 'En el turno '+(c.index+1)+' '+c.name+' aparece dos veces. Quite uno.';
+    if(c.type==='glued') return 'En el turno '+(c.index+1)+' aparece "'+c.name+'" como una sola persona. Quítelo: esos nombres ya están.';
+    if(c.type==='self') return c.name+' está en el turno '+(c.a.index+1)+' ('+hora(c.a.start)+' a '+hora(c.a.end)+') y en el turno '+(c.b.index+1)+' ('+hora(c.b.start)+' a '+hora(c.b.end)+') a la misma hora. Cambie las horas o quítelo de un turno.';
+    const f=clock(c.f),o=clock(c.o);
+    return 'Turno '+(c.i+1)+': '+c.worker+' ya está en el labor log de '+(c.leader||'otro líder')+' de '+(f===null?String(c.f||''):hora(f))+' a '+(o===null?String(c.o||''):hora(o))+'. ¿Es otro '+c.worker+'? Escriba el otro nombre (nombre completo) o cambie las horas.';
+  }
+  return {norm,names,clock,timeline,union,fingerprint,analyze,validDecision,ready,evidence,rawNames,words,hora,glued,splitTyped,inside,overlapSpans,overlapText};
 })();
 
 var laborContinuityReview = null;
@@ -21844,6 +21904,55 @@ function laborContinuityAsk(gap,p,scope){
     document.body.appendChild(modal);modal.showModal();
   });
 }
+// (30-nov) El primero que manda gana: ¿alguno de estos nombres ya está en OTRO labor log enviado, a la misma hora?
+// El servidor solo contesta nombre, líder y horas de ese turno. Sin señal o sin respuesta NO se frena el envío
+// (la cola lo manda después); el que bloquea es el servidor solo cuando contesta que sí hay choque.
+var laborOverlapOk = null;
+async function laborOverlapRemote(p,scope){
+  const spans=LaborContinuity.overlapSpans(p),stamp=LaborContinuity.fingerprint(p,scope);
+  if(!spans.length || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.d||'')))return {status:'skip',conflicts:[]};
+  if(laborOverlapOk && laborOverlapOk.stamp===stamp && Date.now()-laborOverlapOk.at<120000)return {status:'ok',conflicts:[]};
+  // Ya está en la cola de este teléfono (se revisó al ponerlo ahí): no chocar contra su propia copia.
+  try{ if(typeof outbox!=='undefined' && outbox.all().some(it=>it.log_date===p.d && JSON.stringify(it.payload&&it.payload.s)===JSON.stringify(p.s)))return {status:'skip',conflicts:[]}; }catch(e){}
+  if(typeof navigator!=='undefined' && navigator.onLine===false)return {status:'skip',conflicts:[]};
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const res=await authFetch('/rest/v1/rpc/labor_overlap_check',{method:'POST',headers:cloudHeaders(),signal:ctl.signal,
+      body:JSON.stringify({p_date:p.d,p_kind:scope.kind,p_shifts:spans,p_exclude:scope.report||null})});
+    if(!res.ok)return {status:'skip',conflicts:[]};
+    const data=await res.json();
+    if(!data || !Array.isArray(data.conflicts))return {status:'skip',conflicts:[]};
+    const conflicts=data.conflicts.filter(c=>c && Number.isInteger(c.i) && typeof c.worker==='string');
+    if(!conflicts.length){laborOverlapOk={stamp,at:Date.now()};return {status:'ok',conflicts:[]};}
+    return {status:'conflicts',conflicts};
+  }catch(e){return {status:'skip',conflicts:[]};}
+  finally{clearTimeout(timer);}
+}
+function laborOverlapAsk(lines){
+  return new Promise(resolve=>{
+    const modal=document.createElement('dialog');modal.setAttribute('aria-label','No se puede mandar todavía');modal.className='labor-overlap';
+    modal.style.cssText='position:fixed;inset:0;margin:auto;width:min(520px,calc(100% - 24px));max-height:88dvh;overflow:auto;box-sizing:border-box;border:1px solid #d9a441;border-radius:18px;background:#fff;color:#20242a;padding:22px;z-index:2147483647;font:16px/1.45 system-ui;box-shadow:0 16px 70px #0008';
+    modal.innerHTML='<h2 style="margin:0 0 10px;font-size:22px">No se puede mandar todavía</h2>'
+      +lines.map(t=>'<p style="margin:10px 0;padding:12px;border-radius:10px;background:#fff9ec;border:1px solid #f0d9a8">&#9888; '+esc(t)+'</p>').join('')
+      +'<p style="font-size:14px;margin:12px 0">Corrija lo que dice arriba y vuelva a mandar el labor log.</p>'
+      +'<div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" data-edit style="padding:12px 14px;border:1px solid #777;border-radius:9px;background:#f4f5f7;color:#20242a;font:600 15px system-ui;cursor:pointer">Volver a editar</button></div>';
+    let done=false;const finish=()=>{if(done)return;done=true;modal.close();modal.remove();resolve({action:'edit'});};
+    modal.querySelector('[data-edit]').onclick=finish;
+    modal.addEventListener('cancel',e=>{e.preventDefault();finish();});
+    document.body.appendChild(modal);modal.showModal();
+  });
+}
+async function laborOverlapGate(p,scope){
+  let lines=LaborContinuity.inside(p).map(LaborContinuity.overlapText);
+  if(!lines.length){
+    const remote=await laborOverlapRemote(p,scope);
+    if(remote.status!=='conflicts')return true;
+    lines=remote.conflicts.map(LaborContinuity.overlapText);
+  }
+  await laborOverlapAsk([...new Set(lines)]);
+  laborContinuityEdit();
+  return false;
+}
 function laborContinuityEdit(){
   const edit = openLogId && !fixingLogId && $('#convEdit');
   if(edit) edit.click(); else laborIrATurnos();
@@ -21853,6 +21962,10 @@ async function laborConfirmContinuity(force=false){
   laborContinuityBusy=true;
   try{
     commitPending();const p=buildPayload(),scope=laborContinuityScope(),stamp=LaborContinuity.fingerprint(p,scope),gaps=LaborContinuity.analyze(p);
+    if(!force){
+      if(!(await laborOverlapGate(p,scope)))return false;
+      if(laborContinuityStamp(buildPayload())!==stamp)return false;
+    }
     if(!gaps.length)return true;
     if(!force && LaborContinuity.ready(p,scope,laborContinuityReview))return true;
     const review={version:1,scope,fingerprint:stamp,checked_by:scope.user,checked_at:new Date().toISOString(),decisions:force?{}:{...(laborContinuityReview?.fingerprint===stamp?laborContinuityReview.decisions:{})}};
@@ -21999,7 +22112,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-30-R588';
+  const APP_BUILD = '2026-11-30-R589';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
