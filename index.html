@@ -12836,6 +12836,10 @@ html body.rd-medidas .rdm-fila > span:nth-child(2){white-space:normal;}
 @media (min-width:700px){ html body.rd-planos .mep-hoja{margin-left:0; margin-right:0;} }
 /* en la compu con la ventana bajita (1280×800) la pestaña va con la densidad del teléfono: lo de abajo a la vista sin bajar */
 @media (min-width:700px){ html body.rd-planos .rdp-mep{--rdu:clamp(1px, calc((100vh - 260px) / 540), 1.4359px);} }
+/* (30-nov, R585) EL TELÉFONO DE LADO: el título de arriba («MEDIR EN PLANO») medía como en la compu y casi no quedaba nada de la
+   pantalla (en Safari solo se veía el título). De lado y bajito: el título a la mitad y el dibujo más bajito (mepAjustar), la hoja
+   a la vista; lo demás se baja con el dedo como siempre. No se traba el giro. */
+@media (orientation:landscape) and (max-height:500px){ html body.rdp-en-mep header.top{--rdu:.62px; --rdp:calc(.62px * .88636);} }
 /* (28-nov-2026) PAREDES: las preguntas antes de medir, las tarjetas de las paredes y la hoja compactas; el dibujo toma lo
    que sobre (nada de hueco blanco arriba de los botones de abajo). Sin fixed ni sticky. */
 html body.rd-planos .mep-q{display:flex; flex-direction:column; flex:1 0 auto; min-height:0;}
@@ -21914,7 +21918,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-29-R585';
+  const APP_BUILD = '2026-11-29-R586';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -42432,6 +42436,21 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function mepPi(ft){ const t = Math.round((+ft || 0) * 12), f = Math.floor(t / 12), i = t % 12; return i ? f + "' " + i + '"' : f + "'"; }
   function mepSF(n){ return String(Math.round((+n || 0) * 10) / 10); }
   function mepR2(n){ return Math.round((+n || 0) * 100) / 100; }
+  // (30-nov, R585) DÓNDE VA CADA CORTE SE GUARDA CON 4 DECIMALES. Con 2 el corte pegado a la pared quedaba unos milésimos adentro
+  // y al volver a abrir los pies² cambiaban (528 → 527.58, 6 × 4 − 0.01). Al leer, la orilla del corte que queda a 0.02 ft o
+  // menos de una orilla del cuarto (o de la pared) se pega a ella: lo guardado antes se lee como se veía cuando se guardó.
+  // Lo que ya está escrito en Medidas no se toca: solo cambia cómo se lee el corte.
+  function mepR4(n){ return Math.round((+n || 0) * 10000) / 10000; }
+  function mepPegarPz(pz, xs, ys){
+    const pega = (v, l) => { if(l.some(x => x === v)) return v; let m = v, d = 0.02 + 1e-9; l.forEach(x => { const e = Math.abs(x - v); if(e <= d){ d = e; m = x; } }); return m; };
+    return pz.map(p => {
+      let x0 = +p[0], y0 = +p[1], L = +p[2], W = +p[3];
+      const a0 = pega(x0, xs), a1 = pega(x0 + L, xs), b0 = pega(y0, ys), b1 = pega(y0 + W, ys);
+      if(a0 !== x0 && a1 !== x0 + L){ x0 = a0; L = a1 - a0; } else if(a0 !== x0) x0 = a0; else if(a1 !== x0 + L) x0 = a1 - L;
+      if(b0 !== y0 && b1 !== y0 + W){ y0 = b0; W = b1 - b0; } else if(b0 !== y0) y0 = b0; else if(b1 !== y0 + W) y0 = b1 - W;
+      return L > 0 && W > 0 ? [x0, y0, L, W] : p;
+    });
+  }
   function mepLlave(x){ return String(x || '').trim().toLowerCase(); }
 
   // ---------- geometría ----------
@@ -42795,25 +42814,36 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // ¿Esta cara (a→b, el cuarto a su derecha) da de verdad a la calle? Desde tres puntos, medio pie afuera: ni un cuarto ni
   // un espacio con nombre del otro lado, una línea recta hacia afuera no cruza ninguna pared del nivel, y caminando derecho
   // hacia afuera se llega al afuera de la casa (mepAfuera) en 1.5 ft (lo que mide una pared) sin pisar otro cuarto. En duda, no.
-  function mepDaAfuera(ent, planta, a, b){
-    const g = mepGeo(ent, planta), s = mepSeg(a, b), n = { x: s.uy, y: -s.ux };
+  // (30-nov, R585) Antes se tiraba una línea de 400 ft hacia afuera y CUALQUIER pared que tocara (la del otro lado del patio de una casa
+  // en L, la de un cuarto lejos detrás de una pared en ángulo) volvía interior a la pared: paredes de afuera salían sin insulación y esos
+  // pies² van al seguro. Ahora es interior solo si del otro lado, a 1.5 ft o menos, hay un cuarto, un espacio o una pared; lo demás
+  // sigue igual (la huella de la casa cerrada con MEP_CIERRE: el hueco chico entre dos cuartos es casa). `poly` (el cuarto dueño):
+  // el lado de afuera es el que NO cae en su cuarto.
+  const MEP_DETRAS = 1.5;
+  function mepDaAfuera(ent, planta, a, b, poly){
+    const g = mepGeo(ent, planta), s = mepSeg(a, b);
+    let n = { x: s.uy, y: -s.ux };
     if(s.L < 0.3) return false;
+    if(poly && poly.length >= 3){ const m = mepPunto(s, s.L / 2); if(fpPointInPolygon({ x: m.x + n.x * 0.3, y: m.y + n.y * 0.3 }, poly) && !fpPointInPolygon({ x: m.x - n.x * 0.3, y: m.y - n.y * 0.3 }, poly)) n = { x: -n.x, y: -n.y }; }
     const R = mepAfuera(g); if(!R) return false;
     const enAlgo = q => g.polys.some(x => fpPointInPolygon(q, x.pg)) || g.sueltos.some(e => fpPointInPolygon(q, e.rect));
+    let fuera = 0;
     for(const t of [0.2, 0.5, 0.8]){
-      const p = mepPunto(s, s.L * t), q0 = { x: p.x + n.x * 0.5, y: p.y + n.y * 0.5 }, q1 = { x: p.x + n.x * 400, y: p.y + n.y * 400 };
+      const p = mepPunto(s, s.L * t), q0 = { x: p.x + n.x * 0.5, y: p.y + n.y * 0.5 }, q1 = { x: p.x + n.x * MEP_DETRAS, y: p.y + n.y * MEP_DETRAS };
+      // un cuarto, un espacio o una pared a 1.5 ft o menos del otro lado: interior, en cualquier punto
       if(enAlgo(q0)) return false;
       if(g.muros.some(m => mepCruza(q0, q1, m[0], m[1]))) return false;
       if(g.sueltos.some(e => e.rect.some((r, i) => mepCruza(q0, q1, r, e.rect[(i + 1) % 4])))) return false;
       let llega = false;
-      for(let d = 0.5; d <= 1.5 + 1e-6 && !llega; d += R.c){
+      for(let d = 0.5; d <= MEP_DETRAS + 1e-6 && !llega; d += R.c){
         const q = { x: p.x + n.x * d, y: p.y + n.y * d };
-        if(d > 0.5 && enAlgo(q)) break;
+        if(d > 0.5 && enAlgo(q)) return false;
         if(mepEsAfuera(R, q)) llega = true;
       }
-      if(!llega) return false;
+      if(llega) fuera++;
     }
-    return true;
+    // (R585) la calle desde 2 de los 3 puntos: la pared en ángulo que se acerca a otro cuarto por una punta sigue siendo de afuera
+    return fuera >= 2;
   }
 
   // ---------- un cuarto: sus paredes, sus espacios ----------
@@ -42924,7 +42954,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     o.sinMedida = r.sin || 0;
     if(o.ext === undefined){
       let e = true; try{ e = !A.room || floorplanIsExteriorWall({ start: o.a, end: o.b }, A.room, A.todos); }catch(x){}
-      o.ext = !!e && mepDaAfuera(A.ent, A.planta, o.a, o.b);
+      o.ext = !!e && mepDaAfuera(A.ent, A.planta, o.a, o.b, A.poly);
     }
     o.k = [A.ent.id, A.planta, o.dueno, o.parte, o.cara].join('|');
     o.A = A;
@@ -43000,7 +43030,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       else {
         const dentroCl = p => fpPointInPolygon(p, cl.rect);
         const [ia, ib] = mepHaciaDentro(a, b, dentroCl);
-        if(mepDaAfuera(A.ent, A.planta, ia, ib)) fuera = 'exterior';
+        if(mepDaAfuera(A.ent, A.planta, ia, ib, cl.rect)) fuera = 'exterior';
       }
     }
     // El frente de un clóset aparte (con su puerta) es pared aunque el escaneo no la haya dibujado entera: cuenta entero.
@@ -43698,7 +43728,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const filas = H ? mepFilasPared(it, H, !!b.ins, mepMatPared(it), pz) : [];
     if(filas.length){ mepQuitarHuerfanosDe(it, 'pared'); if(!it.base) mepQuitarTramosDe(it); }
     const ex = { h: H, x: b.ins ? 1 : 0, ext: (it.base || it).ext ? 1 : 0, c: it.carta.dueno, s: mepTramo(it) };
-    if(pz) ex.pz = pz.map(p => p.map(mepR2));
+    if(pz) ex.pz = pz.map(p => p.map(mepR4));   // (30-nov, R585) 4 decimales
     if(man && Object.keys(man).length) ex.man = man;
     if(nv) ex.q = mepQDe(nv);
     if(cu) ex.mo = { mo: cu.mo, cr: +cu.cr ? 1 : 0 };
@@ -43743,7 +43773,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(cual === 'piso' && !cl && st.mat === 'Tile' && mcxPisoTile(A.nombre)) st.mat = 'Floor Tile';
     const ex = { m: st.m === 'contorno' || st.m === 'pedazos' ? st.m : 'todo', c: sup.dueno };
     if(ex.m === 'contorno') ex.w = mepR2(st.w);
-    if(ex.m === 'pedazos') ex.pz = (st.pz || []).map(p => p.map(mepR2));
+    if(ex.m === 'pedazos') ex.pz = (st.pz || []).map(p => p.map(mepR4));   // (30-nov, R585) 4 decimales
     if(st.mat){ ex.mat = st.mat; ex.cp = st.cp ? 1 : 0; ex.tk = st.tk && cual !== 'techo' ? 1 : 0; if(st.bj && cual !== 'techo') ex.bj = st.bj; }
     if(nv) ex.q = mepQDe(nv);
     if(st.parteVieja && ex.m === 'pedazos') ex.pv = 1;
@@ -43770,7 +43800,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       ban = { ins: o.ins != null ? !!o.ins : mepInsDefecto(it), bb: o.bb != null ? !!o.bb : (hay.bb || d.bb), sh: o.sh != null ? !!o.sh : (hay.sh || d.sh), cr: o.cr != null ? !!o.cr : (hay.cr || d.cr) };
     }
     const mano = !!(p && p.cortes.some(mepAMano)) || !!(e.bb && e.bb.cortes.some(mepAMano)) || !!(e.cr && e.cr.cortes.some(mepAMano));
-    const pz = p && String(p.o.h) === 'p' && Array.isArray(p.o.pz) ? p.o.pz.filter(x => Array.isArray(x) && x.length === 4).map(x => x.map(Number)) : null;
+    let pz = p && String(p.o.h) === 'p' && Array.isArray(p.o.pz) ? p.o.pz.filter(x => Array.isArray(x) && x.length === 4).map(x => x.map(Number)) : null;
+    if(pz && pz.length){ const L = +it.largo || 0, H = +it.alto || 0; pz = mepPegarPz(pz, L > 0 ? [0, L] : [0], H > 0 ? [0, H] : [0]); }   // (30-nov, R585)
     return { h: p ? String(p.o.h || '') : '', pz, ext: ban.ins, ins: ban.ins, bb: ban.bb, sh: ban.sh, cr: ban.cr, hayBB: !!e.bb, hayCR: !!e.cr,
       man: (p && p.o.man) || {}, pared: p || null, base: e.bb || null, crown: e.cr || null, mano };
   }
@@ -43785,7 +43816,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const m = o.m === 'contorno' || o.m === 'pedazos' ? o.m : o.m === 'parte' ? 'pedazos' : 'todo';
     let pz = [];
     if(o.m === 'parte'){ const L = +o.L || 0, W = +o.W || 0; if(L > 0 && W > 0){ const r = mepParteRect(A, cl, L, W); pz = [[mepR2(r.x0), mepR2(r.y0), L, W]]; } }
-    else if(Array.isArray(o.pz)) pz = o.pz.filter(p => Array.isArray(p) && p.length === 4 && +p[2] > 0 && +p[3] > 0).map(p => p.map(Number));
+    else if(Array.isArray(o.pz)){ pz = o.pz.filter(p => Array.isArray(p) && p.length === 4 && +p[2] > 0 && +p[3] > 0).map(p => p.map(Number));
+      const pg = mepPolyDe(A, cl) || []; if(pz.length && pg.length >= 3) pz = mepPegarPz(pz, pg.map(q => q.x), pg.map(q => q.y)); }   // (30-nov, R585) pegado a la orilla
     let mat = o.mat || '', cp = !!o.cp, tk = !!o.tk, guarda = Array.isArray(o.keep) ? o.keep.filter(x => mats.indexOf(x) >= 0) : [];
     if(!mat){
       // (28-nov, ronda 3) lo de antes que cabe en la forma nueva (UN material, su compañero, el tackless) se lee así; lo que no
@@ -44067,10 +44099,20 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(A && A.c) return R.cuartos[String(A.c.idx)] || null;
     return null;
   }
+  // (30-nov, R585) ¿el contorno es un rectángulo? (sin los puntos de en medio de una misma pared)
+  function mepEsRect(poly){
+    let q = poly.slice();
+    for(let k = 0; k < 3; k++) q = q.filter((p, i) => { const a = q[(i + q.length - 1) % q.length], b = q[(i + 1) % q.length], ux = p.x - a.x, uy = p.y - a.y, vx = b.x - p.x, vy = b.y - p.y, lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      return lu > 0.05 && lv > 0.05 && Math.abs(ux * vy - uy * vx) / (lu * lv) > 0.03; });
+    if(q.length !== 4) return false;
+    return q.every((p, i) => { const a = q[(i + 3) % 4], b = q[(i + 1) % 4], ux = p.x - a.x, uy = p.y - a.y, vx = b.x - p.x, vy = b.y - p.y; return Math.abs(ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy)) < 0.06; });
+  }
   function mepMedidaTxt(ent, planta, A, cl){
     // un espacio aparte (Laundry Room) no tiene cuarto: sus medidas son las de su espacio, aunque se llegue por su cara de fuera
     if(!cl && A && !A.room && A.closets && A.closets[0]) cl = A.closets[0];
     const r = mepRotDe(ent, planta, A, cl);
+    // (30-nov, R585) en L o con pared en ángulo, largo × ancho no es el cuarto (16' × 30' = 480, el cuarto da 528): solo los pies²
+    if(r && r.area && !cl && A && A.poly && A.poly.length >= 3 && !mepEsRect(A.poly)) return r.area;
     if(r && (r.dims || r.area)) return [r.dims, r.area].filter(Boolean).join(' · ');
     if(cl) return mepPiCompleto(Math.max(cl.sa.w, cl.sa.d)) + ' x ' + mepPiCompleto(Math.min(cl.sa.w, cl.sa.d)) + ' · ' + mepSF(cl.area) + ' ' + mepT('pies²', 'sq ft');
     let a = 0; try{ a = fpRoomDisplayAreaSqFt(A.room) || 0; }catch(e){}
@@ -44174,34 +44216,56 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return mepT('tramo ', 'part ') + mepPiCompleto(tr.reduce((t, x) => t + x.largo, 0)) + ' · ' + mepAltoTxt(mepEstadoPared(marcas, tr[0]).h);
   }
   function mepDentroDe(it, d, t){ const s = mepSeg(it.a, it.b), m = mepPunto(s, t == null ? s.L / 2 : t); return { x: m.x - s.uy * d, y: m.y + s.ux * d }; }
+  // (30-nov, R585) EL NÚMERO DE CADA PARED, DE SU PARED. En el cuarto en L (Safari: las letras del plano miden distinto y el acomodo
+  // escogía otros lugares) el «1» de la pared de arriba quedaba junto a la pared de adentro de la L y el «4» del lado de enfrente: el
+  // número salía «hacia adentro» por el lado izquierdo de la pared (no siempre es adentro) y el acomodo lo podía llevar a donde otra
+  // pared queda más cerca. Ahora: el lado de adentro se mira en el contorno del cuarto, el número tiene que quedar dentro del cuarto y
+  // más cerca de SU pared que de cualquier otra; si no hay lugar así, va encima de su pared, a la mitad. Nunca se cambian de pared.
+  function mepLadoAdentro(it, poly){
+    if(!poly || poly.length < 3) return 1;
+    const s = mepSeg(it.a, it.b), m = mepPunto(s, s.L / 2), q = { x: m.x - s.uy * 0.3, y: m.y + s.ux * 0.3 }, r = { x: m.x + s.uy * 0.3, y: m.y - s.ux * 0.3 };
+    const a = fpPointInPolygon(q, poly), b = fpPointInPolygon(r, poly);
+    return a || !b ? 1 : -1;
+  }
+  function mepDistPared(p, it){ const s = mepSeg(it.a, it.b), t = Math.max(0, Math.min(s.L, (p.x - it.a.x) * s.ux + (p.y - it.a.y) * s.uy)), q = mepPunto(s, t); return Math.hypot(p.x - q.x, p.y - q.y); }
+  function mepEsDeSuPared(p, it, todas, poly){
+    if(poly && poly.length >= 3 && !fpPointInPolygon(p, poly)) return false;
+    const mio = mepDistPared(p, it);
+    return (todas || []).every(o => o === it || o.k === it.k || mepDistPared(p, o) > mio + 0.05);
+  }
   // El número de la pared, cerca de su pared y sin tapar los rótulos de Plano ni otro número.
   // Primero con sus 44 px de toque sin pisar el de otro número; si no cabe así, solo sin que se toquen los círculos.
-  function mepLugarBadge(it, f, cajas, puestos){
-    const s = mepSeg(it.a, it.b), r = 11.5 * f, d = (it.ext ? 0.33 : 0.22) + r + 5 * f;
+  function mepLugarBadge(it, f, cajas, puestos, todas, poly){
+    const s = mepSeg(it.a, it.b), r = 11.5 * f, d = (it.ext ? 0.33 : 0.22) + r + 5 * f, sg = mepLadoAdentro(it, poly);
     const choca = (p, sep) => cajas.some(c => p.x > c.x0 - r && p.x < c.x1 + r && p.y > c.y0 - r && p.y < c.y1 + r) || puestos.some(q => Math.hypot(q.x - p.x, q.y - p.y) < sep);
+    const suyo = p => !todas || mepEsDeSuPared(p, it, todas, poly);   // (30-nov, R585)
     let mejor = null;
     const ancho = 44 * f, junto = 2 * r + 3 * f, d2 = d + 2 * r + 3 * f, d3 = d + 4 * r + 6 * f;
     for(const [sep, dd] of [[ancho, d], [ancho, d2], [junto, d], [junto, d2], [ancho, d3], [junto, d3]]){
       for(const fr of [0.5, 0.36, 0.64, 0.22, 0.78, 0.1, 0.9]){
         const t = Math.max(Math.min(s.L / 2, r * 1.2), Math.min(s.L - Math.min(s.L / 2, r * 1.2), s.L * fr));
-        const p = mepDentroDe(it, dd, t);
+        const p = mepDentroDe(it, dd * sg, t);
+        if(!suyo(p)) continue;
         if(!mejor) mejor = p;
         if(!choca(p, sep)){ puestos.push(p); return p; }
       }
     }
+    if(!mejor) mejor = mepDentroDe(it, 0);   // (30-nov, R585) sin lugar que sea suyo: encima de su pared, a la mitad
     puestos.push(mejor);
     return mejor;
   }
   // Los números de un cuarto se acomodan juntos (como en el clóset): cada uno cerca de su pared, fuera de los rótulos de
   // Plano y con sus 44 px de toque sin pisar los de otro número; los de las paredes cortas primero. Si así no hay acomodo,
   // solo sin tocarse los círculos; si tampoco, null (uno por uno, mepLugarBadge).
-  function mepLugaresCuarto(items, f, cajas){
+  function mepLugaresCuarto(items, f, cajas, poly, todas){
     const r = 11.5 * f, libreDe = p => !cajas.some(c => p.x > c.x0 - r && p.x < c.x1 + r && p.y > c.y0 - r && p.y < c.y1 + r);
+    todas = todas || items;
     const cands = items.map(it => {
-      const s = mepSeg(it.a, it.b), d = (it.ext ? 0.33 : 0.22) + r + 5 * f, lo = Math.min(s.L / 2, r * 1.2), out = [];
+      const s = mepSeg(it.a, it.b), d = (it.ext ? 0.33 : 0.22) + r + 5 * f, lo = Math.min(s.L / 2, r * 1.2), out = [], sg = mepLadoAdentro(it, poly);
       [d, d + 2 * r + 3 * f, d + 4 * r + 6 * f].forEach(dd => [0.5, 0.36, 0.64, 0.22, 0.78, 0.1, 0.9].forEach(fr => {
-        const p = mepDentroDe(it, dd, Math.max(lo, Math.min(s.L - lo, s.L * fr))); if(libreDe(p)) out.push(p);
+        const p = mepDentroDe(it, dd * sg, Math.max(lo, Math.min(s.L - lo, s.L * fr))); if(libreDe(p) && mepEsDeSuPared(p, it, todas, poly)) out.push(p);   // (30-nov, R585) solo lugares de SU pared
       }));
+      out.push(mepDentroDe(it, 0));   // (30-nov, R585) el último: encima de su pared, a la mitad
       return out;
     });
     const orden = items.map((x, i) => i).sort((a, b) => (+items[a].largo || 0) - (+items[b].largo || 0));
@@ -44474,12 +44538,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(est.ins) capa += mepInsBanda(it, o);
       capa += mepBandas(marcas, it, o.f);
     });
-    const cajas = mepRot(A.ent, A.planta).cajas, puestos = [], juntos = mepLugaresCuarto(A.items, o.f, cajas);
+    const cajas = mepRot(A.ent, A.planta).cajas, puestos = [], juntos = mepLugaresCuarto(A.items, o.f, cajas, A.poly);
     A.items.forEach(it => {
       capa += '<line class="mep-toque-l" x1="' + mepF(it.a.x) + '" y1="' + mepF(it.a.y) + '" x2="' + mepF(it.b.x) + '" y2="' + mepF(it.b.y) + '" stroke-width="' + mepF(44 * o.f) + '" data-mep-a="pared" data-k="' + mepE(it.k) + '"/>';
     });
     A.items.forEach((it, i) => {
-      const est = mepEstadoPared(marcas, it), p = juntos ? juntos[i] : mepLugarBadge(it, o.f, cajas, puestos);
+      const est = mepEstadoPared(marcas, it), p = juntos ? juntos[i] : mepLugarBadge(it, o.f, cajas, puestos, A.items, A.poly);
       capa += mepBadge(p, it.n, sel && sel.k === it.k ? 'sel' : (est.h ? 'on' : ''), o.f, it.k);
     });
     return capa;
@@ -44951,8 +45015,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(est.ins) s += fila(mepE(mepMatVisto('Insulation')), mepE(mepSF(tot)) + ' SF');
     const bb = mepBasePz(it, lista);
     if(bb.length && (est.bb || est.sh)){
-      const piezas = lista.filter(p => +p[1] < 0.02).map(p => mepBasePz(it, [p])[0]).filter(Boolean).map(x => mepPi(x.length));
-      const v = (piezas.length > 1 ? piezas.join(' + ') + ' = ' : '') + mepPiCompleto(bb[0].length) + ' LF';
+      const pzs = lista.filter(p => +p[1] < 0.02).map(p => mepBasePz(it, [p])[0]).filter(Boolean), piezas = pzs.map(x => mepPi(x.length));
+      // (30-nov, R585) la suma se enseña solo si da el total; si los cortes se enciman, nada más el largo junto
+      const suma = Math.abs(pzs.reduce((t, x) => t + x.length, 0) - bb[0].length) < 0.02;
+      const v = (piezas.length > 1 && suma ? piezas.join(' + ') + ' = ' : '') + mepPiCompleto(bb[0].length) + ' LF';
       s += fila(mepE(est.bb && est.sh ? 'Baseboard + Shoe Molding' : est.bb ? 'Baseboard' : 'Shoe Molding'), mepE(v));
     }
     const cr = mepFilasCrown(it, { cr: est.cr }, lista); if(cr.length) s += fila('Crown Molding', mepE(mepPiCompleto(cr[0].length)) + ' LF');
@@ -45183,8 +45249,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(sel && sel.it){ const it = sel.it, b = it.base || it, its = mepHermanas(b);
         capa += mepBanda(it, o.f, 'rgba(227,36,43,.25)', 14);
         if(its.length){
-          const juntos = cl ? mepLugaresCloset(cl.lados, o.f) : mepLugaresCuarto(its, o.f, mepRot(A.ent, A.planta).cajas), puestos = [];
-          its.forEach((x, i) => { const p = juntos ? juntos[i] : mepLugarBadge(x, o.f, [], puestos); capa += mepBadge(p, x.n, x.k === b.k ? 'sel' : (mepEstadoPared(marcas, x).h ? 'on' : ''), o.f, x.k === b.k ? '' : x.k); });
+          const juntos = cl ? mepLugaresCloset(cl.lados, o.f) : mepLugaresCuarto(its, o.f, mepRot(A.ent, A.planta).cajas, A.poly, A.items), puestos = [];
+          its.forEach((x, i) => { const p = juntos ? juntos[i] : mepLugarBadge(x, o.f, [], puestos, cl ? null : A.items, cl ? null : A.poly); capa += mepBadge(p, x.n, x.k === b.k ? 'sel' : (mepEstadoPared(marcas, x).h ? 'on' : ''), o.f, x.k === b.k ? '' : x.k); });
         } else capa += mepBadge(mepDentroDe(it, (it.ext ? 0.33 : 0.22) + 34 * o.f), it.n, 'sel', o.f); }
       return capa;
     }, { alto, rotDe: cl ? [] : A.poly }).svg + '</div></div>';
@@ -45413,7 +45479,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const bb = mepCaja(poly.length ? poly : [{ x: 0, y: 0 }, { x: 8, y: 8 }], 0), dmax = sup.zona ? mepCampo(sup.zona).max : Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0) / 2;
       const tope = Math.max(0.25, Math.floor((dmax - 1 / 24) * 12) / 12);
       const w = H.m === 'contorno' ? H.w : 0, otro = w > 0 && [1, 2, 4].indexOf(w) < 0;
-      const ops = [1, 2, 4].map(v => mepOp('s-w', v, v + ' ft', w === v));
+      // (30-nov, R585) más ancho que el tope ya no deja nada adentro (eso es «Todo»): el botón sale apagado, como en «Otro»
+      const ops = [1, 2, 4].map(v => v > tope + 1e-9 && w !== v ? mepOp('s-w', v, v + ' ft', false, ' mep-apag').replace('<button ', '<button disabled ') : mepOp('s-w', v, v + ' ft', w === v));
       ops.push('<label class="mep-t mep-op mep-otroalto' + (otro ? ' on' : '') + '"><span class="mep-n1">' + (otro ? mepE(mepPi(w)) : mepT('Otro', 'Other')) + '</span><select data-mep-wo aria-label="' + mepT('Otro ancho', 'Other width') + '">' + mepSelPies('', '', otro ? w : 0, 0.25, tope, 1) + '</select>' + (otro ? mepCk() : '') + '</label>');
       cuerpo = mepGrid('mep-ops', ops, 4) + (w > 0 ? mepCuentaSup(sup, H) : '');
       pie = atras + (w > 0 ? '<button type="button" class="mep-btn-p" data-mep-a="s-listo"><span>' + mepT('Listo', 'Done') + '</span>' + mepChev() + '</button>' : '<span></span>');
@@ -45841,7 +45908,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!otra && fit && sc && sc !== document.scrollingElement){
       const key = fit.getAttribute('data-mep-fit'), svg = fit.querySelector('svg.mep-svg'), h = svg ? svg.getBoundingClientRect().height : 0;
       // (28-nov) el dibujo toma lo que sobre (nada de hueco blanco arriba de la barra), hasta casi toda la ventana
-      const base = mepLibreAlto() * (key === 'fondo' ? 0.42 : 0.66), min = (key === 'fondo' ? 120 : 150) * mepRdu();
+      // (30-nov, R585) de lado y bajito (Safari girado): el dibujo puede bajar hasta 80 px para que la hoja se vea
+      const deLado = window.innerWidth > window.innerHeight && window.innerHeight <= 500;
+      const base = mepLibreAlto() * (key === 'fondo' ? (deLado ? 0.3 : 0.42) : 0.66), min = deLado ? 80 : (key === 'fondo' ? 120 : 150) * mepRdu();
       const sobra = sc.scrollHeight - sc.clientHeight;
       // lo que queda sin usar abajo: en una hoja, entre lo último y su Regresar; si no, debajo de lo último
       let libre = 0;
@@ -46380,6 +46449,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function mcxAbrirPlano(A){
     const S = mepS();
     S.mcx = mcxNuevo({ tipo: mcxTipo(A.nombre), mano: false, planta: A.planta, cuarto: A.cuarto, key: A.key, cli: S.cli });
+    // (30-nov, R585) el medio baño y la lavandería empiezan en el piso: si ya está marcado con otra cosa (Vinyl…), ese paso no va
+    // (salía «¿Qué hay debajo del Floor Tile?» con todo apagado), como cuando se llega a él desde la regadera
+    if(S.mcx.paso === 'piso'){ const e = mepEstadoSup(mepMarcas(A.ent.id), A, null, 'piso'); if(e.marcado && !(e.mat && mcxTileDe(e.mat))) S.mcx.paso = 'quito'; }
     S.vista = 'mcx'; S.hoja = null; S.aviso = '';
     return mepPintar();
   }
@@ -46940,6 +47012,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return mepPintar();
   }
   (function mepCablear(){
+    // (30-nov, R585) al girar el teléfono el dibujo se vuelve a medir (antes se quedaba con el alto de parado y tapaba la hoja).
+    // Solo cuando cambia el ancho (girar): el teclado cambia el alto y no debe repintar.
+    let anchoAntes = window.innerWidth, girarT = 0;
+    window.addEventListener('resize', () => { if(Math.abs(window.innerWidth - anchoAntes) < 2) return; anchoAntes = window.innerWidth; clearTimeout(girarT);
+      girarT = setTimeout(() => { try{ if(!document.body.classList.contains('rdp-en-mep')) return; mepS().libre = {}; mepPintar(); }catch(e){} }, 250); });
     document.addEventListener('pointerdown', mepArrEmpieza, { passive: false });
     document.addEventListener('pointermove', mepArrMueve, { passive: false });
     document.addEventListener('pointerup', mepArrSuelta);
