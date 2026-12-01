@@ -22300,7 +22300,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-30-R598';
+  const APP_BUILD = '2026-11-30-R599';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -101030,6 +101030,24 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     if(corta < 4) return false;
     return rdmtDistancia(na, nb) <= (corta < 6 ? 1 : 2);
   }
+  // (R599) EL MISMO CLIENTE CON EL NÚMERO DE CASA MAL ESCRITO (Benjamin Balser: visitas y turnos de Samuel en 6211 9th St NW, el labor log
+  // de Anibal en «6221 9th St NW» con un cliente aparte «Benjamin Balser pack-out»; salían dos Benjamin en el mapa). La casa de solo
+  // labor log es la del trabajo activo si tiene el mismo cliente (nombre y apellido: con un solo nombre no, dos clientes pueden llamarse
+  // igual), la misma calle, zip y unidad, el número de casa con UN dígito de diferencia y, si las dos tienen punto, a 0.15 millas o menos.
+  function rdmtNombreTrozos(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim().split(' ').filter(w => w.length >= 2); }
+  function rdmtMismoCliente(a, b){
+    const x = rdmtNombreTrozos(a), y = rdmtNombreTrozos(b), c = x.length <= y.length ? x : y, l = c === x ? y : x;
+    return c.length >= 2 && c.every(w => l.includes(w));
+  }
+  function rdmtNumeroDedo(w, s, casaDe){
+    if(!w || !s || typeof casaDe !== 'function' || !rdmtMismoCliente(w.cliente, s.cliente)) return false;
+    const a = casaDe(w.direccion), b = casaDe(s.direccion);
+    if(!a || !b || !a.zip || a.zip !== b.zip || !a.nombre || a.nombre !== b.nombre || (a.tipo || '') !== (b.tipo || '') || (a.pre || '') !== (b.pre || '') || (a.unidad || '') !== (b.unidad || '')) return false;
+    const na = String(a.num), nb = String(b.num);
+    if(na === nb || na.length !== nb.length || rdmtDistancia(na, nb) !== 1) return false;
+    const pa = rdmtPunto(w), pb = rdmtPunto(s);
+    return !(pa && pb) || (rdmtMillas(pa, pb) || 0) <= 0.15;
+  }
   function rdmtMillas(a, b){
     if(!a || !b || !cliPuntoOk(a.lat, a.lng) || !cliPuntoOk(b.lat, b.lng)) return null;
     const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
@@ -101181,6 +101199,16 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const ini = fs[i] || hoy, cv = vs.filter(v => misma(v, s)), rs = regsDe(cv, cl), cli = (cv.find(v => v.cliente) || {}).cliente || (typeof o.nombreDe === 'function' ? o.nombreDe(s.dir_key, s.direccion) : '') || '';
       regsPorK.set('c:' + s.dir_key, rs);
       const fue = fs.includes(hoy) || cv.some(v => String(v.fecha) === hoy) || ruta.some(r => misma({ dir_key: r.k, direccion: r.d }, s));
+      // (R599) el número de casa mal escrito: es la casa del trabajo activo del mismo cliente (rdmtNumeroDedo); su llave se suma a la de esa
+      // casa (la ruta mandada y las notas la encuentran) y su turno de hoy cuenta como «ya fue hoy»
+      const dueno = trabajos.find(w => w.tipo === 'activo' && !w.soloLL && rdmtNumeroDedo(w, { cliente: cli, direccion: s.direccion, lat: pt ? pt.lat : null, lng: pt ? pt.lng : null }, casaDe));
+      if(dueno){
+        const ks = Array.isArray(dueno.claves) ? dueno.claves : [dueno.dir_key];
+        if(!ks.includes(s.dir_key)) ks.push(s.dir_key);
+        dueno.claves = ks; if(fue) dueno.fue = true;
+        regsPorK.set(dueno.k, (regsPorK.get(dueno.k) || []).concat(rs)); regsPorK.delete('c:' + s.dir_key);   // sus turnos, a esa casa
+        return;
+      }
       trabajos.push({ k: 'c:' + s.dir_key, tipo: 'activo', soloLL: true, gente: rdmtGente(idosDe(desdeDia(rs, ini)), hoy), cliente: cli, direccion: s.direccion, dir_key: s.dir_key, ciudad: rdmtCiudad(s.direccion),
         lat: pt ? pt.lat : null, lng: pt ? pt.lng : null, dia: dias(ini) + 1, etapa: 'labor', paso: RDMT_ETAPAS.labor[1], quedan: 0, retiro: '',
         fue, vieja: false, hace: dias(fs[fs.length - 1]), grupoId: '', mio: false, deMisGrupos: false });
