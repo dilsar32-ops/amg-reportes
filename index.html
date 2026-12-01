@@ -22641,7 +22641,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R625';
+  const APP_BUILD = '2026-12-01-R626';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -102863,6 +102863,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const nuevosVa = rdmtNuevosCargar();   // (r8) a la vez: los trabajos nuevos que ve todo el equipo (fr-36)
       const ubisVa = rdmtSoyJefe() ? rdmtUbisCargar() : null;   // (r11) y dónde anda cada quien hoy (fr-38)
       const ghVa = rdmtSoyJefe() ? rdmtGhCargar() : null;   // (r14, fr-42) y lo movido hoy en «Grupos de hoy» (igual en todas sus pantallas)
+      const planVa = (rdmtSoyJefe() && typeof rdmtPlanLeer === 'function') ? rdmtPlanLeer() : null;   // (fr-48) y el plan del día (las rutas sin mandar, su orden y sus colores)
       const colVa = rdmtColCargar();   // (r16, fr-47) los colores de ruta que escogió el manager (para todos)
       const desde = new Date(Date.now() - 2 * 864e5).toISOString();
       const [rg, rt] = await Promise.all([
@@ -102908,6 +102909,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       await nuevosVa;
       if(ubisVa) await ubisVa;
       if(ghVa) await ghVa;
+      if(planVa) await planVa;
       await colVa;
       return true;
     }catch(e){ return false; }
@@ -103775,14 +103777,29 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const nMax = Math.max(1, (RE || []).length + libres.length), N = rdmtNRutas(d, nMax), nP = Math.max(1, N - (RE || []).length);
     const b = rdmtPunto(RDMT.bodega), bf = b ? (+b.lat).toFixed(5) + ',' + (+b.lng).toFixed(5) : '';
     let P = RDMT.plan;
-    if(!(P && P.hoy === hoy && P.n === N && P.b === bf && libres.every(w => P.rutas.some(r => r.ks.includes(w.k)))))
+    // (fr-48) EL PLAN DE LA NUBE MANDA: el que se vio en otro teléfono (dueño, manager, asistente) se queda igual aquí, aunque este
+    // teléfono cuente otro número de rutas o no tenga todavía la bodega. Una casa que no estaba entra a la ruta sin mandar más cercana
+    // (no se vuelve a sugerir todo). Se vuelve a sugerir solo si aquí él cambia el número (− N +: RDMT.nRutas deja de ser el de la nube) o cambia la bodega.
+    const nube = !!(RDMT.planNube && P && P.hoy === hoy && (Math.round(+RDMT.nRutas) || 0) === (RDMT.planNr || 0) && Array.isArray(P.rutas) && (!bf || !P.b || P.b === bf));
+    if(nube){
+      const faltan = libres.filter(w => !P.rutas.some(r => r.ks.includes(w.k)));
+      faltan.forEach(w => {
+        let mejor = -1, md = Infinity;
+        P.rutas.forEach((r, j) => { if(r.enviada) return; r.ks.forEach(k => { const x = porK.get(k), m = x ? rdmtMillas(x, w) : null; if(m != null && m < md){ md = m; mejor = j; } }); });
+        if(mejor < 0) mejor = P.rutas.findIndex(r => !r.enviada);
+        if(mejor < 0){ P.rutas.push({ ks: [w.k], mas: [], enviada: '', n: 0 }); } else P.rutas[mejor].ks.push(w.k);
+      });
+    } else if(!(P && P.hoy === hoy && P.n === N && P.b === bf && libres.every(w => P.rutas.some(r => r.ks.includes(w.k))))){
       P = RDMT.plan = { hoy, n: N, b: bf, rutas: b ? rdmtSugerir(libres, b, nP).map(ws => ({ ks: ws.map(w => w.k), mas: [], enviada: '', n: 0 })) : [] };
+      RDMT.planNr = Math.round(+RDMT.nRutas) || 0;
+    }
+    try{ if(typeof rdmtPlanTick === 'function') queueMicrotask(rdmtPlanTick); }catch(e){}   // (fr-48) al terminar esta pintada, si cambió aquí, a la nube
     const lk = new Set(libres.map(w => w.k));
     const R = P.rutas.map((r, j) => {
       const ws = r.ks.map(k => porK.get(k)).filter(w => w && cliPuntoOk(w.lat, w.lng) && (r.enviada || ((lk.has(w.k) || r.mas.includes(w.k)) && !en.has(w.k))));
       return { key: '#' + j, i: j, ws, rem: ws, gid: '', enviada: r.enviada || '', mi: rdmtLargo(b, ws), n: r.n || (j + 1), desde: b };
     });
-    return { R, N, nMax };
+    return { R, N: nube ? Math.max(1, +P.n || N) : N, nMax };
   }
   // a quién se le sugiere cada ruta: la persona (una cuenta de Mensajes que no está en pausa) que más ha ido a esas casas (w.gente: las
   // visitas y los labor logs), sin repetir a nadie y sin quien ya tiene una ruta hoy (ya). -> [persona | null] por ruta
@@ -105017,6 +105034,56 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   }
   // leer lo movido HOY (solo el manager; con rdmtCargar y al abrir «Grupos de hoy»). Contesta: manda la nube. Sin fr-42: lo de este
   // teléfono, y se vuelve a preguntar en 10 minutos. Si mientras tanto se movió a alguien, esta respuesta ya es vieja y no se usa.
+  // ===== (fr-48, 1-dic-2026) EL PLAN DEL DÍA EN LA NUBE. Pedido del dueño: "como lo mira el dueño, lo tiene que ver el asistente, y los
+  // managers... se tiene que ver de la misma manera". Las rutas sugeridas que no se han mandado (RDMT.plan: qué casas, en qué orden),
+  // cuántas rutas (RDMT.nRutas) y sus colores (RDMT.colPlan / colVisto) vivían solo en este teléfono. Ahora: se leen de la nube con lo
+  // demás del mapa (rdmtCargar) y, si aquí cambian, se guardan 1.5 s después (el último gana). Antes de la primera lectura no se guarda
+  // nada (un teléfono recién abierto no le borra el plan a nadie). Sin fr-48 (404/400): como antes, cada teléfono con lo suyo.
+  const rdmtPlanEstado = () => ({ v: 1, hoy: String(todayStr()), nr: Math.round(+RDMT.nRutas) || 0, plan: RDMT.plan || null, cp: RDMT.colPlan || {}, cv: RDMT.colVisto || {} });
+  const rdmtPlanFirma = x => { try{ return JSON.stringify([x.hoy, x.nr, x.plan, x.cp, x.cv]); }catch(e){ return ''; } };
+  async function rdmtPlanLeer(){
+    if(RDMT.planOk === false && Date.now() - (RDMT.planLeidoAt || 0) < 600000) return false;
+    const co = rdmtCo(), hoy = String(todayStr()); if(!co) return false;
+    if(RDMT.planCo !== co || RDMT.planHoy !== hoy){ RDMT.planCo = co; RDMT.planHoy = hoy; RDMT.planVer = 0; RDMT.planNube = false; RDMT.planOk = null; RDMT.planSucio = false; }
+    RDMT.planLeidoAt = Date.now();
+    try{
+      const r = await authFetch('/rest/v1/rpc/mapa_plan_leer', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_fecha: hoy }) });
+      if(r.status === 404 || r.status === 400){ RDMT.planOk = false; return false; }
+      if(!r.ok) return false;
+      const x = await r.json();
+      if(rdmtCo() !== co || String(todayStr()) !== hoy) return false;
+      const primera = RDMT.planOk !== true; RDMT.planOk = true;
+      if(!x || !x.plan || +x.version <= (RDMT.planVer || 0)){ if(primera) RDMT.planSig = ''; return false; }   // nada nuevo (la primera vez: lo de aquí se guarda)
+      if(RDMT.planGuardando || RDMT.planSucio) return false;   // hay un cambio de aquí por guardar: al guardarse, ese gana
+      const p = x.plan; if(!p || p.hoy !== hoy) return false;
+      RDMT.nRutas = Math.round(+p.nr) || 0; RDMT.plan = p.plan && p.plan.hoy === hoy ? p.plan : null; RDMT.colPlan = p.cp || {}; RDMT.colVisto = p.cv || {};
+      RDMT.planVer = +x.version; RDMT.planNube = true; RDMT.planNr = RDMT.nRutas; RDMT.planSig = rdmtPlanFirma(rdmtPlanEstado()); RDMT.firma = '';
+      return true;
+    }catch(e){ return false; }
+  }
+  // al final de cada pintada: si el plan cambió AQUÍ (no lo que llegó de la nube), se guarda
+  function rdmtPlanTick(){
+    try{
+      if(RDMT.planOk !== true || !rdmtSoyJefe()) return;
+      const s = rdmtPlanFirma(rdmtPlanEstado()); if(!s || s === RDMT.planSig) return;
+      RDMT.planSig = s; RDMT.planSucio = true; clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 1500);
+    }catch(e){}
+  }
+  async function rdmtPlanGuardar(){
+    if(RDMT.planGuardando){ clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 1500); return; }
+    RDMT.planGuardando = true;
+    const st = rdmtPlanEstado(), firma = rdmtPlanFirma(st), co = rdmtCo();
+    try{
+      const r = await authFetch('/rest/v1/rpc/mapa_plan_guardar', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_fecha: st.hoy, p_plan: st }) });
+      if(r.status === 404 || r.status === 400){ RDMT.planOk = false; RDMT.planSucio = false; return; }
+      if(!r.ok){ clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 15000); return; }
+      const x = await r.json();
+      if(rdmtCo() === co && x && x.version) RDMT.planVer = +x.version;
+      RDMT.planNube = true;
+      if(RDMT.planSig === firma) RDMT.planSucio = false; else { clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 1500); }
+    }catch(e){ clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 15000); }
+    finally{ RDMT.planGuardando = false; }
+  }
   async function rdmtGhCargar(){
     if(RDMT.ghNube === false && Date.now() - (RDMT.ghAt || 0) < 600000) return false;
     const co = rdmtCo(), hoy = String(todayStr()); if(!co) return false;
