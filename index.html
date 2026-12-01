@@ -22406,7 +22406,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R603';
+  const APP_BUILD = '2026-12-01-R604';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -67039,7 +67039,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(saved) return saved.id;
         throw new Error('No se pudo confirmar el reporte existente.');
       }
-      if([400,401,403,422].includes(res.status)){
+      if([400,422].includes(res.status)){
         const err = new Error('HTTP ' + res.status); err.permanent = true; throw err;
       }
       if(!res.ok) throw new Error('HTTP ' + res.status);
@@ -67057,6 +67057,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   async function flushOutbox(){
     if(!cloudOn() || flushing) return;
     flushing = true;
+    // (R604) los rechazados se vuelven a intentar una vez cada que se abre la app (un 401 de sesión vencida no es para siempre)
+    try{ if(!window.__oxReintento && SES){ window.__oxReintento = 1; const a = outbox.all(); if(a.some(x => x._rejected)){ a.forEach(x => { if(x._rejected){ x._rejAntes = x._rejected; delete x._rejected; } }); outbox.set(a); } } }catch(e){}
     try{
       for(const item of outbox.all()){
         if(item._rejected || !SES || item.created_by !== SES.user_id || item.company_id !== SES.company_id) continue;
@@ -67071,7 +67073,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
             if(it){ it._rejected = e.message; outbox.set(a); }
             continue;
           }
-          break;                       // still offline - try again later
+          if(typeof navigator !== 'undefined' && navigator.onLine === false) break;   // sin señal: después
+          continue;                    // (R604) otro error: este espera, los demás siguen
         }
       }
       updateOutboxBadge();
@@ -78986,15 +78989,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       ccEnviar(tab, ccFuenteReporte(tab)).then(p => {
         if(!p) return;                      // cancelo, o hubo error: NO se limpia nada
         if(typeof visMarcarLimpio === 'function' && VIS_KIND_DE_TAB[tab]) visMarcarLimpio(VIS_KIND_DE_TAB[tab]);   // (R119) ya se mandó: salir no pregunta
-        if(typeof visRegistrar === 'function' && VIS_KIND_DE_TAB[tab]) setTimeout(() => visRegistrar(VIS_KIND_DE_TAB[tab], { tras: 'companycam' }), 2500);
+        // (1-dic-2026, R604) Antes se guardaba a los 2.5 s y se limpiaba a los 3 s SIN ver si se guardó: si no se guardó, se perdía.
+        let visOk = true;
+        if(typeof visRegistrar === 'function' && VIS_KIND_DE_TAB[tab]) setTimeout(() => { let r = null; try{ r = visRegistrar(VIS_KIND_DE_TAB[tab], { tras: 'companycam' }); }catch(e){}
+          if(!r){ visOk = false; ccAviso('&#9888;&#65039; Se mandó a CompanyCam, pero <b>no se guardó como visita</b>. La pantalla se queda: arregle lo que dice el aviso y toque Guardar visita.', 12000); } }, 2500);
         // 17 sep 2026: "cuando ellos presionen enviar a Company Cam deberia
         // decir enviado a Company Cam y deberia otra vez eliminar todo y volver
         // a la primera ventanilla". La visita se registra 2.5 s despues y LEE
         // la pantalla, asi que la limpieza espera a que eso pase.
-        setTimeout(() => avisoEnviado(
+        setTimeout(() => { if(!visOk) return; avisoEnviado(
           'Ya quedó. La pantalla se limpió sola para el siguiente.',
           { tab: tab, titulo: 'Enviado a CompanyCam<span class="en"> / Sent to CompanyCam</span>' }
-        ), 3000);
+        ); }, 3000);
       }).catch(() => {});
     }
   });
@@ -84307,12 +84313,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
           let res = await pedir(vivas);
           if(res.status === 404){ VIS_NUBE = false; return false; }
           if(res.ok){ (await res.json() || []).forEach(r => vuelta.set(visLlave(r.dir_key, r.kind, String(r.fecha).slice(0, 10)), r)); }
-          else if(res.status === 400 || res.status === 409 || res.status === 422){
+          else if(res.status === 400 || res.status === 403 || res.status === 409 || res.status === 422){
             // Una sola fila mala no tranca las demas: de una en una, y la que falla se aparta con aviso.
             for(const v of vivas){
               const r1 = await pedir([v]);
               if(r1.ok){ (await r1.json() || []).forEach(r => vuelta.set(visLlave(r.dir_key, r.kind, String(r.fecha).slice(0, 10)), r)); }
-              else if(r1.status >= 400 && r1.status < 500 && r1.status !== 401 && r1.status !== 403){ let t = ''; try{ t = (await r1.text()).replace(/\s+/g, ' ').slice(0, 140); }catch(x){} fallidas.set(v.k, r1.status + (t ? ' ' + t : '')); }
+              else if(r1.status >= 400 && r1.status < 500 && r1.status !== 401){ let t = ''; try{ t = (await r1.text()).replace(/\s+/g, ' ').slice(0, 140); }catch(x){} fallidas.set(v.k, r1.status + (t ? ' ' + t : '')); }
               else return false;
             }
           }
@@ -84418,6 +84424,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (1-dic-2026, R603) Una visita que la nube rechazó una vez se quedaba en el teléfono PARA SIEMPRE (Tomlinson). Ahora, cada vez
   // que se abre la app (y cada 30 min), las rechazadas se vuelven a intentar; si vuelve a fallar se queda con el motivo.
   function visReintentarRechazadas(){
+    // (R604) lo guardado cuando la sesión no estaba (llave 'sin-empresa') nunca subía: pasa a la empresa de la sesión
+    try{ if(SES && SES.company_id){ const kv = 'visitas1:sin-empresa', vie = JSON.parse(localStorage.getItem(kv) || '[]');
+      if(Array.isArray(vie) && vie.length){ const l = visLeer(), ya = new Set(l.map(v => v.k)); const mas = vie.filter(v => v && v.k && v.kind && v.fecha && !ya.has(v.k)).map(v => Object.assign(v, { pend: true, err: null }));
+        if(visEscribir(l.concat(mas))) localStorage.removeItem(kv); } } }catch(e){}
     try{ const l = visLeer(); if(!l.some(v => v.pend && v.err)) return; l.forEach(v => { if(v.pend && v.err){ v.errAntes = v.err; v.err = null; } }); if(visEscribir(l)) setTimeout(() => { try{ visSubir(); }catch(e){} }, 4000); }catch(e){}
   }
   setTimeout(visReintentarRechazadas, 8000); setInterval(visReintentarRechazadas, 1800000);
