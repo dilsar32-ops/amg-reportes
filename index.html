@@ -22406,7 +22406,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R604';
+  const APP_BUILD = '2026-12-01-R605';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -37917,7 +37917,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       body: JSON.stringify(fila)
     });
     if(res.status === 404){ NUBE[t] = false; return 'no'; }   // falta correr supabase-planos-nube.sql
-    if(!res.ok) return 'no';
+    if(!res.ok){
+      // (1-dic-2026, R605) Un plano demasiado grande (413) o que la nube rechaza (400/422) se quedaba solo en el teléfono sin que nadie supiera.
+      if([400, 413, 422].includes(res.status)){
+        const ya = (window.__nubeAvisado = window.__nubeAvisado || {}), kk = t + ':' + id;
+        if(!ya[kk]){ ya[kk] = 1; const que = t === 'planos' ? 'El plano' : 'Las medidas', nom = (entrada.data && (entrada.data.cliente || entrada.data.client || entrada.data.nombre)) || entrada.nombre || entrada.name || '';
+          const porque = res.status === 413 ? 'es demasiado grande para la nube' : 'la nube no lo aceptó (' + res.status + ')';
+          try{ if(typeof ccAviso === 'function') ccAviso('&#9888;&#65039; ' + que + (nom ? ' de <b>' + esc(String(nom)) + '</b>' : '') + ' no se subió: ' + porque + '. Sigue guardado en este teléfono; avísele a la oficina.', 12000); }catch(e){}
+          try{ console.warn('nubeSubir', t, id, res.status); }catch(e){} }
+      }
+      return 'no';
+    }
     const filas = await res.json().catch(() => null);
     if(Array.isArray(filas) && filas.length){
       nubeMarcar(t, id, fila.at_ms);
@@ -77237,7 +77247,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Los gastos que no se pudieron anotar (sin señal, servidor ocupado) quedan en una cola y se reintentan con el outbox.
   // (declaraciones de funcion, no const: flushOutbox corre al arrancar, antes de que esta parte del script se ejecute)
   function exqAll(){ try{ return JSON.parse(localStorage.getItem('exq:v1') || '[]') || []; }catch(e){ return []; } }
-  function exqSet(a){ try{ localStorage.setItem('exq:v1', JSON.stringify(a)); }catch(e){} }
+  function exqSet(a){ try{ localStorage.setItem('exq:v1', JSON.stringify(a)); return true; }catch(e){ try{ if(typeof ccAviso === 'function') ccAviso('&#9888;&#65039; El teléfono está lleno: unos gastos del labor log no se pudieron guardar para subirlos. Libere espacio.', 12000); }catch(x){} return false; } }
   async function postExpenseRows(rows){
     const res = await authFetch('/rest/v1/expenses?on_conflict=company_id,source_key', { method:'POST', headers: Object.assign(cloudHeaders(), {'Prefer':'resolution=merge-duplicates,return=minimal'}), body: JSON.stringify(rows) });
     if(!res.ok){ let t = ''; try{ t = await res.text(); }catch(e){} throw new Error('expenses HTTP ' + res.status + ' ' + t.slice(0, 120)); }
@@ -77261,8 +77271,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   async function flushExpenseQueue(){
     const q = exqAll(); if(!q.length || !signedIn() || !navigator.onLine) return;
     const left = [];
-    for(const it of q){ try{ await postExpenseRows(it.rows); }catch(e){ left.push(it); } }
-    exqSet(left);
+    const hechos = new Set();
+    for(const it of q){ try{ await postExpenseRows(it.rows); hechos.add(it.clientId + '|' + it.at); }catch(e){ left.push(it); } }
+    // (R605) lo que entró a la cola MIENTRAS se subía no se borra: se vuelve a leer y solo se quita lo que sí subió
+    exqSet(exqAll().filter(it => !hechos.has(it.clientId + '|' + it.at)));
   }
 
   // En la web (no en el iPhone), una pestaña abierta hace días sigue con la versión vieja hasta que alguien
