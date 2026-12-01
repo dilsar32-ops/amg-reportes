@@ -22406,7 +22406,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R605';
+  const APP_BUILD = '2026-12-01-R606';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -84364,7 +84364,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       lista = lista.filter(v => !(quitar.has(v.k) && v.pend && v.borrado && !v.subida));
       if(rechazadas.length){
         // La nube no la acepto: alguien la cambio (o la borro) primero. Se trae la de la nube, y se avisa.
+        // (R606) lo de arriba se escribe YA, y después de traer se vuelve a leer: una visita guardada mientras se esperaba ya no se pierde
+        visEscribir(lista);
         const filas = await visTraerLlaves(rechazadas);
+        lista = visLeer();
         const porLlave = new Map(filas.map(r => [visLlave(r.dir_key, r.kind, String(r.fecha).slice(0, 10)), r]));
         rechazadas.forEach(v => {
           const i = lista.findIndex(x => x.k === v.k); if(i < 0) return;
@@ -84377,7 +84380,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         ccAviso('&#9888;&#65039; ' + (rechazadas.length === 1 ? 'Una visita no se guardó' : rechazadas.length + ' visitas no se guardaron') + ' en la nube: '
           + (quienes.length ? esc(quienes.join(', ')) + ' la cambió primero' : 'alguien la cambió o la borró primero') + '. Su formulario sigue con lo suyo: toque Guardar visita otra vez y se le pregunta si cambia lo de ' + (quienes.length ? esc(quienes.join(', ')) : 'la nube') + '.', 9000);
       }
-      if(fallidas.size) ccAviso('&#9888;&#65039; ' + (fallidas.size === 1 ? 'Una visita' : fallidas.size + ' visitas') + ' no se pudo subir (datos muy largos). Las demás sí.', 8000);
+      if(fallidas.size){ const cods = [...fallidas.values()].map(x => parseInt(x, 10));
+        const porque = cods.includes(403) ? 'su cuenta no tiene permiso; hable con la oficina' : cods.includes(413) ? 'datos muy largos' : 'la nube la rechazó (' + cods.join(', ') + '); avísele a la oficina';
+        ccAviso('&#9888;&#65039; ' + (fallidas.size === 1 ? 'Una visita' : fallidas.size + ' visitas') + ' no se pudo subir: ' + porque + '. Las demás sí. Se vuelve a intentar sola.', 9000); }
       visEscribir(lista);
       if(visPantallaActiva()) visPintar();
       return true;
@@ -84436,6 +84441,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (1-dic-2026, R603) Una visita que la nube rechazó una vez se quedaba en el teléfono PARA SIEMPRE (Tomlinson). Ahora, cada vez
   // que se abre la app (y cada 30 min), las rechazadas se vuelven a intentar; si vuelve a fallar se queda con el motivo.
   function visReintentarRechazadas(){
+    VIS_NUBE = true;   // (R606) un 404 pasajero apagaba la subida de visitas hasta cerrar la app
     // (R604) lo guardado cuando la sesión no estaba (llave 'sin-empresa') nunca subía: pasa a la empresa de la sesión
     try{ if(SES && SES.company_id){ const kv = 'visitas1:sin-empresa', vie = JSON.parse(localStorage.getItem(kv) || '[]');
       if(Array.isArray(vie) && vie.length){ const l = visLeer(), ya = new Set(l.map(v => v.k)); const mas = vie.filter(v => v && v.k && v.kind && v.fecha && !ya.has(v.k)).map(v => Object.assign(v, { pend: true, err: null }));
@@ -98738,6 +98744,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     if(!f || !f.direccion){ RDE.casa = ''; RDE.antes = []; rdeTodo(); return; }
     const casa = Object.assign(visCasaDeForm(f), { nombre: f.nombre }), clave = casa.dir_key || f.direccion;
     if(clave !== RDE.casa){
+      // (1-dic-2026, R606) Antes: al cambiar de cliente (p. ej. el GPS escogió la casa de al lado) el «Antes» escondido de la OTRA casa
+      // se quedaba y frenaba el envío con un bote que nunca estuvo (Vero, Tomlinson). Cambio de casa = sin Antes; la última visita de
+      // ESTA casa lo vuelve a poner abajo.
+      if(RDE.casa){ try{ $$('tr', equipmentBody).forEach(tr => { const b = $('.eq-base', tr); if(b) b.value = ''; }); visPintarBases(); }catch(e){} }
       RDE.casa = clave;
       rdePlegar(false);   // (R121) cliente nuevo: Datos del trabajo abierto para verlo
       const hoy = todayStr();
@@ -100095,7 +100105,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const b = el.closest('button');
     if(t.turno){
       const panel = rdqPanel(k); if(!panel) return null;
-      if(b && t.bar.indexOf(b.id) >= 0){ const sin = [...panel.querySelectorAll(t.turno)].find(c => !rdqTiene(t, c)); return sin ? { t, card: sin } : null; }
+      if(b && t.bar.indexOf(b.id) >= 0){
+        // (R606) solo los turnos usados (con dirección, horas o nombres): uno vacío que se agregó de más no frena Continuar
+        const usado = c => !c.classList.contains('shift-card') || !!(String((c.querySelector('.s-address') || {}).value || '').trim() || (c.querySelector('.s-from') || {}).value || (c.querySelector('.s-to') || {}).value || String((c.querySelector('.s-names') || {}).value || '').trim());
+        const sin = [...panel.querySelectorAll(t.turno)].find(c => usado(c) && !rdqTiene(t, c)); return sin ? { t, card: sin } : null; }
       const card = el.closest(t.turno); if(!card || !panel.contains(card) || rdqTiene(t, card)) return null;
       if(el.closest(t.zona) || el.closest('.sc') || el.closest('.rpt-v') || (t.libre && el.closest(t.libre))) return null;
       return { t, card };
@@ -106515,7 +106528,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     h.querySelector('.rdec-b1').textContent = falta ? (en ? 'We removed it' : 'Lo retiramos') : (en ? 'We installed it' : 'Lo instalamos');
     h.querySelector('.rdec-b2').textContent = falta ? (en ? 'Still at the house' : 'Sigue en la casa') : (en ? 'It was a mistake' : 'Fue un error');
     h.querySelector('.rdec-b3').textContent = en ? 'Check the count' : 'Revisar el conteo';
-    const b4 = h.querySelector('.rdec-b4'); if(b4){ b4.textContent = en ? 'It was never here' : 'Nunca estuvo aquí'; b4.hidden = !falta; }
+    const b4 = h.querySelector('.rdec-b4'); if(b4){ b4.textContent = falta ? (en ? 'It was never here' : 'Nunca estuvo aquí') : (en ? 'Last visit was wrong' : 'La visita pasada estaba mal'); b4.hidden = false; }
     const nuevo = v.hidden; v.hidden = false;
     if(nuevo){ try{ rdqSonar(); }catch(x){} try{ rdzvVibra(3); }catch(x){} }
     try{ h.querySelector('.rdec-b1').focus({ preventScroll: true }); }catch(x){}
