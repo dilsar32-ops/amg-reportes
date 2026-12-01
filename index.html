@@ -22504,7 +22504,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R609';
+  const APP_BUILD = '2026-12-01-R610';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -66579,6 +66579,43 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(e.target.tagName === 'BUTTON' && e.target.dataset.id){ dPhotos = dPhotos.filter(p => p.id !== e.target.dataset.id); renderDPhotos(); }
   });
 
+  // (1-dic-2026, R609) Las fotos de Secado, Comunicación y Materiales vivían SOLO en la memoria: si el iPhone cerraba la app en el
+  // fondo (la cámara, una llamada larga) volvía el texto del borrador pero las fotos no. Ahora se guardan en el teléfono (IndexedDB,
+  // por persona) cada vez que cambian, y vuelven con el borrador. Al mandar/limpiar el formulario la lista queda vacía y se guarda vacía.
+  const FB_DB = 'borradorFotos1';
+  function fbAbrir(){ return new Promise((ok, no) => { try{ const r = indexedDB.open(FB_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }catch(e){ no(e); } }); }
+  async function fbPoner(k, v){ const db = await fbAbrir(); return new Promise((ok, no) => { const tx = db.transaction('f', 'readwrite'); tx.objectStore('f').put(v, k); tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); }); }
+  async function fbLeer(k){ const db = await fbAbrir(); return new Promise((ok, no) => { const r = db.transaction('f', 'readonly').objectStore('f').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+  const fbLlave = () => 'u:' + ((SES && SES.company_id) || 'guest') + ':' + ((SES && SES.user_id) || 'guest');
+  let fbListo = false, fbFirma = '', fbAvisado = false;
+  const fbFirmaDe = () => [dPhotos, cPhotos, epPhotos].map(a => a.map(x => x.id).join(',')).join('|');
+  async function fbCargar(){
+    fbListo = false;
+    try{
+      const v = await fbLeer(fbLlave());
+      if(v && Date.now() - (+v.at || 0) < 7 * 86400000){
+        const num = (arr, pre) => arr.reduce((m, x) => Math.max(m, parseInt(String(x.id).slice(pre.length), 10) || 0), 0);
+        let n = 0;
+        if(!dPhotos.length && Array.isArray(v.d) && v.d.length){ dPhotos = v.d; dPhotoCounter = Math.max(dPhotoCounter, num(v.d, 'dp')); renderDPhotos(); n += v.d.length; }
+        if(!cPhotos.length && Array.isArray(v.c) && v.c.length){ cPhotos = v.c; cPhotoCounter = Math.max(cPhotoCounter, num(v.c, 'cp')); renderCPhotos(); n += v.c.length; }
+        if(!epPhotos.length && Array.isArray(v.ep) && v.ep.length){ epPhotos = v.ep; epPhotoCounter = Math.max(epPhotoCounter, num(v.ep, 'epp')); renderEpPhotos(); n += v.ep.length; }
+        if(n) try{ ccAviso('&#10003; Volvieron ' + n + (n === 1 ? ' foto' : ' fotos') + ' que no se habían mandado.', 4500); }catch(e){}
+      }
+    }catch(e){ console.warn('fotos del borrador', e); }
+    fbFirma = fbFirmaDe(); fbListo = true;
+  }
+  setInterval(() => {
+    if(!fbListo) return;
+    let f; try{ f = fbFirmaDe(); }catch(e){ return; }
+    if(f === fbFirma) return;
+    fbFirma = f;
+    fbPoner(fbLlave(), { at: Date.now(), d: dPhotos, c: cPhotos, ep: epPhotos }).catch(e => {
+      if(!fbAvisado){ fbAvisado = true; try{ ccAviso('&#9888;&#65039; El teléfono no pudo guardar las fotos del formulario (¿está lleno?). Mándelo pronto.', 9000); }catch(x){} }
+    });
+  }, 2000);
+  window.__fbCargar = fbCargar;
+  window.__fbProbar = () => ({ d: dPhotos.length, c: cPhotos.length, ep: epPhotos.length, listo: fbListo });   // para las pruebas
+
   const PRIORITY_LABELS = { Urgent: 'URGENT', Priority: 'PRIORITY', Low: 'LOW / NOT URGENT' };
   const PRIORITY_COLORS = { Urgent: '#B23A2E', Priority: '#D2601A', Low: '#3A4552' };
   const SURFACE_LABELS = { Floor: 'Floor', Wall: 'Wall', Ceiling: 'Ceiling' };
@@ -74773,6 +74810,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // leftover draft to a different person than whoever wrote it, on a
     // device that just changed hands.
     if(typeof restoreDraft === 'function') restoreDraft();
+    try{ if(window.__fbCargar) window.__fbCargar(); }catch(e){}   // (R609) y las fotos del borrador
     // Despues de restaurar, nunca antes: si el borrador ya trae un lider, ese manda.
     ponerLiderSesion();
     // Y las fechas del dia quedan puestas y MARCADAS, para que a la medianoche
@@ -85291,9 +85329,15 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
     // A draft older than 3 days is almost certainly stale - a finished job the
     // crew forgot about. Better to start clean than to send last week's work.
-    if(d.at && (Date.now() - d.at) > 3*24*3600*1000){
+    // (1-dic-2026, R609) Antes se BORRABA a los 3 días sin decir nada (un secado de varios días perdía lo escrito). Ahora vuelve hasta
+    // 7 días con un aviso; más viejo se aparta (no se borra) en 'borradorViejo:' por si hay que recuperarlo.
+    if(d.at && (Date.now() - d.at) > 7*24*3600*1000){
+      try{ localStorage.setItem('borradorViejo:' + draftKey(), JSON.stringify(d)); }catch(e){}
       try{ localStorage.removeItem(draftKey()); }catch(e){}
       return;
+    }
+    if(d.at && (Date.now() - d.at) > 3*24*3600*1000){
+      setTimeout(() => { try{ ccAviso('Volvió lo que dejó sin mandar del ' + new Date(d.at).toLocaleDateString('es-US', { day: 'numeric', month: 'long' }) + '. Revíselo antes de mandar.', 8000); }catch(e){} }, 1500);
     }
 
     // A phone can end up signed in as someone else - a lapsed session handed
@@ -85301,6 +85345,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // person's history. A leftover draft has no business appearing under
     // whoever is signed in now; it could get submitted under the wrong name.
     if(d.uid && SES && SES.user_id && d.uid !== SES.user_id){
+      try{ localStorage.setItem('borradorViejo:' + d.uid, JSON.stringify(d)); }catch(e){}   // (R609) se aparta, no se borra
       try{ localStorage.removeItem(draftKey()); }catch(e){}
       return;
     }
