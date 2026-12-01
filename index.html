@@ -22406,7 +22406,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R607';
+  const APP_BUILD = '2026-12-01-R608';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -78451,12 +78451,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
 
   async function ccLlamar(cuerpo){
-    if(!signedIn()){ const e = new Error('Inicie sesión en la app.'); e.permanente = true; throw e; }
+    if(!signedIn()){ const e = new Error('Inicie sesión en la app.'); e.sesion = true; throw e; }   // (R608) no es para siempre: se espera la sesión
     const res = await authFetch('/functions/v1/companycam-clientes', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify(cuerpo) });
     let o = null; try{ o = await res.json(); }catch(e){}
     if(!res.ok || !o || !o.ok){
       const e = new Error((o && o.error) || ('CompanyCam: error ' + res.status));
-      e.status = res.status; e.permanente = [400, 401, 403, 409, 413].includes(res.status);
+      e.status = res.status; e.permanente = [400, 403, 409, 413].includes(res.status); if(res.status === 401) e.sesion = true;   // (R608) 401 = sesión vencida, no foto mala
       throw e;
     }
     return o;
@@ -78885,9 +78885,21 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     ccGuardar(CC_HECHAS_KEY, hechas.slice(-800));
     return 'hecha';
   }
+  // (1-dic-2026, R608) Una foto en 'error' se quedaba así hasta que alguien tocara Reintentar (y Descartar la borra del teléfono).
+  // Como Contenidos (R479): a los 10 min vuelve sola a la fila, hasta 3 veces. Nunca la que ya no está en el teléfono.
+  function ccRevivirErrores(){
+    const cola = ccLeer(CC_COLA_KEY, []), ahora = Date.now(); let n = 0;
+    cola.forEach(t => t.items.forEach(i => {
+      if(i.estado !== 'error' || /ya no estaba/.test(String(i.error || '')) || (i.revivida || 0) >= 3 || ahora - (+i.errAt || 0) < 10 * 60 * 1000) return;
+      i.estado = 'pendiente'; i.intentos = 0; i.revivida = (i.revivida || 0) + 1; n++;
+    }));
+    if(n) ccGuardar(CC_COLA_KEY, cola);
+    return n;
+  }
   async function ccProcesarCola(){
     if(ccTrabajando || !ccDisponible() || !signedIn()) return;
     if(!ccLeer(CC_COLA_KEY, []).length) return;
+    try{ ccRevivirErrores(); }catch(e){}
     if(navigator.onLine === false){ ccPintarEstado(); return; }
     ccTrabajando = true;
     const F = fpDisco();
@@ -78901,8 +78913,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         let r;
         try{ r = await ccSubirUna(t, it); }
         catch(e){
+          if(e && e.sesion) break;                                       // (R608) sin sesión: TODA la cola espera (antes marcaba error a cada foto)
           const intentos = (it.intentos || 0) + 1;
-          if(e.permanente || intentos >= 6){ if(!ccCambiarItem(t.id, it.archivo, { estado: 'error', intentos, error: String(e.message || e).slice(0, 80) })) break; continue; }
+          if(e.permanente || intentos >= 6){ if(!ccCambiarItem(t.id, it.archivo, { estado: 'error', intentos, errAt: Date.now(), error: String(e.message || e).slice(0, 80) })) break; continue; }
           ccCambiarItem(t.id, it.archivo, { intentos });
           break;                                                        // sin señal o CompanyCam ocupado: se reintenta despues
         }
@@ -81894,22 +81907,23 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!signedIn() || navigator.onLine === false) return;
     const lista = ctTrabajosPendientes(); if(!lista.length) return;
     ctSubiendo = true; ctOtraVuelta = false;
-    let paro = true;
+    let paro = true, salto = false;   // (R608) salto: un trabajo falló (con señal); los demás siguen y se vuelve a probar en 2 min
     try{
       for(const t of lista){
         if(t.estado === 'abierto' && (!t.fila || t.cambios)){
           try{ await ctSubirFilaTrabajo(t); t.fila = true; t.cambios = false; t.error = ''; ctEscribir(); }
-          catch(e){ t.error = String(e.message || e); ctEscribir(); if(e.permanente || ctFaltaSql) continue; return; }
+          catch(e){ t.error = String(e.message || e); ctEscribir(); if(e.permanente || ctFaltaSql) continue; if(navigator.onLine === false) return; salto = true; continue; }
         }
         // (26-oct) Antes de subir nada de un trabajo abierto, lo que la nube ya tiene (una vez por sesión).
         if(t.estado === 'abierto' && !ctRecuperados.has(t.id)){
           try{ await ctRecuperarDeNube(t); ctRecuperados.add(t.id); }
-          catch(e){ console.warn('contenidos: leer la nube antes de subir', (e && e.message) || e); if(e && e.permanente) ctRecuperados.add(t.id); else return; }
+          catch(e){ console.warn('contenidos: leer la nube antes de subir', (e && e.message) || e); if(e && e.permanente) ctRecuperados.add(t.id); else { if(navigator.onLine === false) return; salto = true; continue; } }
         }
         for(const b of (t.borradas || []).slice()){
           try{ await ctBorrarEnNube(t, b); t.borradas = t.borradas.filter(x => x !== b); ctEscribir(); }
-          catch(e){ if(e.permanente){ t.borradas = t.borradas.filter(x => x !== b); ctEscribir(); } else return; }
+          catch(e){ if(e.permanente){ t.borradas = t.borradas.filter(x => x !== b); ctEscribir(); } else { if(navigator.onLine === false) return; salto = true; t.__salta = 1; break; } }
         }
+        if(t.__salta){ delete t.__salta; continue; }   // (R608) sin borrar lo borrado no se suben fotos de este trabajo; los demás siguen
         // (27-oct-2026) las fotos: varias a la vez (ctSubirFotosDe); sin señal o con el servidor pidiendo esperar, se para aquí
         if(t.estado === 'abierto'){
           if(t.fotos.filter(f => ctTareaFoto(f) === 'foto').length >= 10) ctMantenerDespierto(true);
@@ -81931,6 +81945,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       ctPdfNubeVigilar();                                                // (31 oct, fr-08) si la nube está armando un PDF, se vuelve a preguntar en un minuto
       try{ ctH4Pronto(); }catch(e){}                                   // (R126) ya con el PDF listo y el proyecto anotado: las hojas 4x4
       if(ctOtraVuelta && !paro) setTimeout(ctProcesarCola, 1500);
+      else if(salto) setTimeout(ctProcesarCola, 120000);
       ctOtraVuelta = false;
       if(typeof ccPintarEstado === 'function') ccPintarEstado();
       const panel = document.querySelector('.tab-panel[data-tab="contenidos"]');
