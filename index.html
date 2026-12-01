@@ -22594,7 +22594,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R617';
+  const APP_BUILD = '2026-12-01-R618';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -84797,6 +84797,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       }
       if(antes > 0) visPonerBase(tr, antes);
     });
+    // (1-dic-2026, R618) Samuel en Choate puso 1 bote «en sitio» con 0 instalados y 5 ventiladores con 1 instalado: como esos no
+    // estaban en la visita pasada no tenían «Antes» y nadie preguntó; la visita siguiente ya los traía como si siempre hubieran
+    // estado (el bote fantasma de Vero). Si la casa YA tiene visita anterior, lo que no estaba cuenta con Antes 0 y se cuadra igual.
+    // En la primera visita de una casa no hay Antes: se sigue poniendo solo «en sitio», como siempre.
+    if(mismoDia ? anterior : rec){
+      $$('tr', equipmentBody).forEach(tr => {
+        let b = $('.eq-base', tr);
+        if(!b){ const os = $('.eq-onsite', tr); if(!os) return; b = document.createElement('input'); b.type = 'hidden'; b.className = 'eq-base'; os.parentElement.appendChild(b); }
+        if(b.value === '') b.value = '0';
+      });
+    }
   }
   // Equipo: con la visita anterior puesta, Install y Removed mueven On Site solos.
   if(typeof equipmentBody !== 'undefined' && equipmentBody) equipmentBody.addEventListener('input', e => {
@@ -108246,7 +108257,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // Solo los renglones con visita anterior (casilla .eq-base): antes + Inst. − Ret. tiene que dar En sitio. Si no: el renglón en
   // amarillo ("Antes 1 · falta 1"), el aviso arriba de la tabla, y CompanyCam no manda hasta contestar (Lo retiramos / Sigue en la casa).
   function rdeCuadre(tr){
-    const b = $('.eq-base', tr); if(!b || !(+b.value > 0)) return null;
+    const b = $('.eq-base', tr); if(!b || String(b.value).trim() === '') return null;   // (R618) '0' = la casa tiene visita anterior y esto no estaba
     const num = q => { const v = String((($(q, tr) || {}).value) || '').trim(); return v === '' ? 0 : Math.max(0, parseInt(v, 10) || 0); };
     const antes = +b.value, inst = num('.eq-install'), rem = num('.eq-removed'), sitio = num('.eq-onsite');
     const esperado = Math.max(0, antes + inst - rem), dif = sitio - esperado;
@@ -108270,7 +108281,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const c = l[0], nom = rdeCuadreNombre(c.tr), n = Math.abs(c.dif);
       tb = c.dif < 0 ? (en ? 'Missing ' : (n === 1 ? 'Falta ' : 'Faltan ')) + n + ' ' + nom : (en ? 'Extra ' : (n === 1 ? 'Sobra ' : 'Sobran ')) + n + ' ' + nom;
       const uno = n === 1;
-      ts = c.dif < 0 ? (en ? 'Last visit had ' + c.antes + '. Mark ' + (uno ? 'it' : 'them') + ' as removed or on site.' : 'La visita pasada había ' + c.antes + '. ' + (uno ? 'Márcalo como retirado' : 'Márcalos como retirados') + ' o en sitio.')
+      ts = !c.antes ? (c.dif < 0 ? (en ? 'In says ' + c.inst + ' but On site says ' + c.sitio + '.' : 'Inst. dice ' + c.inst + ' pero En sitio dice ' + c.sitio + '.')
+                     : (en ? 'It was not here last visit. If you installed ' + (uno ? 'it' : 'them') + ', put ' + (uno ? 'it' : 'them') + ' in In.' : 'La visita pasada no estaba. ' + (uno ? 'Si lo instalaron, ponlo' : 'Si los instalaron, ponlos') + ' en Inst.'))
+       : c.dif < 0 ? (en ? 'Last visit had ' + c.antes + '. Mark ' + (uno ? 'it' : 'them') + ' as removed or on site.' : 'La visita pasada había ' + c.antes + '. ' + (uno ? 'Márcalo como retirado' : 'Márcalos como retirados') + ' o en sitio.')
                      : (en ? 'Last visit had ' + c.antes + '. If you installed ' + (uno ? 'it' : 'them') + ', put ' + (uno ? 'it' : 'them') + ' in In.' : 'La visita pasada había ' + c.antes + '. ' + (uno ? 'Si lo instalaron, ponlo' : 'Si los instalaron, ponlos') + ' en Inst.');
     } else {
       tb = en ? l.length + ' items don\u2019t add up' : 'Hay ' + l.length + ' equipos que no cuadran';
@@ -108310,7 +108323,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     v.__c = c;
     const falta = c.dif < 0;
     const tit = nom + ': ' + (falta ? (en ? (n === 1 ? 'where is it?' : 'where are they?') : (n === 1 ? '¿dónde quedó?' : '¿dónde quedaron?')) : (en ? 'there are extra' : 'hay de más'));
-    const txt = falta
+    const txt = !c.antes
+      ? (falta ? (en ? 'It says <b>' + c.inst + ' installed</b> but only ' + c.sitio + ' on site and none removed.' : 'Dice <b>' + c.inst + ' instalados</b> pero en sitio solo ' + c.sitio + ' y ninguno retirado.')
+               : (en ? 'Last visit there was <b>no ' + e(nom) + '</b> at the house. Today it says ' + c.sitio + ' on site but only ' + c.inst + ' installed.' : 'La visita pasada <b>no había ' + e(nom) + '</b> en la casa. Hoy dice ' + c.sitio + ' en sitio pero solo ' + c.inst + ' instalados.'))
+      : falta
       ? (en ? 'Last visit there ' + (c.antes === 1 ? 'was' : 'were') + ' <b>' + c.antes + ' ' + e(nom) + '</b> at the house. Today ' + (n === 1 ? '1 is' : n + ' are') + ' not on site and not marked as removed.'
             : 'La visita pasada había <b>' + c.antes + ' ' + e(nom) + '</b> en la casa. Hoy ' + (n === 1 ? 'falta 1: no está en sitio y tampoco lo marcaron como retirado.' : 'faltan ' + n + ': no están en sitio y tampoco los marcaron como retirados.'))
       : (en ? 'Last visit there ' + (c.antes === 1 ? 'was' : 'were') + ' <b>' + c.antes + ' ' + e(nom) + '</b>. There should be ' + c.esperado + ' on site, but it says ' + c.sitio + '.'
@@ -108324,7 +108340,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     h.querySelector('.rdec-b1').textContent = falta ? (en ? 'We removed it' : 'Lo retiramos') : (en ? 'We installed it' : 'Lo instalamos');
     h.querySelector('.rdec-b2').textContent = falta ? (en ? 'Still at the house' : 'Sigue en la casa') : (en ? 'It was a mistake' : 'Fue un error');
     h.querySelector('.rdec-b3').textContent = en ? 'Check the count' : 'Revisar el conteo';
-    const b4 = h.querySelector('.rdec-b4'); if(b4){ b4.textContent = falta ? (en ? 'It was never here' : 'Nunca estuvo aquí') : (en ? 'Last visit was wrong' : 'La visita pasada estaba mal'); b4.hidden = false; }
+    const b4 = h.querySelector('.rdec-b4'); if(b4){ b4.textContent = falta ? (en ? 'It was never here' : 'Nunca estuvo aquí') : (en ? 'Last visit was wrong' : 'La visita pasada estaba mal'); b4.hidden = falta && !c.antes; }   // (R618) sin Antes no hay visita pasada que corregir
     const nuevo = v.hidden; v.hidden = false;
     if(nuevo){ try{ rdqSonar(); }catch(x){} try{ rdzvVibra(3); }catch(x){} }
     try{ h.querySelector('.rdec-b1').focus({ preventScroll: true }); }catch(x){}
