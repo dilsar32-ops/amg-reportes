@@ -22504,7 +22504,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R613';
+  const APP_BUILD = '2026-12-01-R614';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -101378,7 +101378,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     // (R613, Laurie Carey 1-dic) el pick up confirmado sale del mapa UNA HORA después de que lo mandaron (antes: hasta el día siguiente).
     // Sin o.ahora (las pruebas viejas) o sin la hora en que se mandó, sigue la regla del día.
     const ahora = +o.ahora > 0 ? +o.ahora : 0, HORA_PK = 3600e3;
-    const esPickLL = x => /\bpick ?up\b|\brecog/i.test(String((x && x.k) || ''));
+    // (R614) los pick up escritos en los labor logs los dice la nube a TODOS (fr-43, mapa_pickups_ll: solo la casa, el día y la hora en
+    // que se mandó; la nube escoge los turnos «Pick up»). Así el mapa de la cuadrilla y el del manager quitan la casa igual.
+    const pickLL = (o.pickLL || []).filter(x => x && x.fecha && (x.dir_key || x.direccion));
     const mal = d => { try{ return !!d && typeof o.malEscrita === 'function' && !!o.malEscrita(d); }catch(e){ return false; } };   // (R596)
     const yo = (o.nombres || []).map(rdmtNorm).filter(Boolean);
     const dia = f => Date.parse(String(f).slice(0, 10) + 'T12:00:00Z');
@@ -101453,15 +101455,15 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     });
     const trabajos = [];
     casas.forEach(c => {
-      const n = c.conteos.length, ult = c.conteos[n - 1], llCasa = idosLL.filter(x => misma(x, c));
+      const n = c.conteos.length, ult = c.conteos[n - 1], llCasa = idosLL.filter(x => misma(x, c)), pkCasa = pickLL.filter(x => misma(x, c));
       let q = quedan(ult);
       let i = n - 1;
       // (R613) el pick up escrito en el labor log («Pick up» en la tarea del turno, de ese día o después del último conteo) también cuenta.
-      // Un conteo guardado DESPUÉS de ese labor log, el mismo día, manda (un retiro parcial). Solo el manager lee los labor logs.
+      // Un conteo guardado DESPUÉS de ese labor log, el mismo día, manda (un retiro parcial). (R614) Viene de la nube para todos (pickLL).
       let pkLL = null;
       if(q > 0){
         const uf = String(ult.fecha).slice(0, 10), uat = +ult.at || 0;
-        llCasa.forEach(x => { const f = String(x.fecha).slice(0, 10); if(!esPickLL(x) || f > hoy || f < uf) return;
+        pkCasa.forEach(x => { const f = String(x.fecha).slice(0, 10); if(f > hoy || f < uf) return;
           if(f === uf && uat && x.cr && uat > x.cr) return;
           if(!pkLL || f > pkLL.f || (f === pkLL.f && (x.cr || 0) > (pkLL.at || 0))) pkLL = { f, at: x.cr || 0 }; });
       }
@@ -101484,7 +101486,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       // (r11) la última vez que alguien fue: una visita o (el manager) un turno de labor log en esa casa
       const ultVis = deCasa.reduce((m, v) => String(v.fecha) > m ? String(v.fecha) : m, ''), ultLL = ultDe(llCasa), ultCont = ultLL > ultVis ? ultLL : ultVis;
       // ya fue hoy; el pick up que la cuadrilla escribió para más adelante todavía no cuenta como ido. (r11) También un turno de labor log de hoy.
-      const fue = (q > 0 || pk.f <= hoy) && (deCasa.some(v => String(v.fecha) === hoy) || ultLL === hoy || ruta.some(r => misma({ dir_key: r.k, direccion: r.d }, c)));
+      // (R614) el pick up de hoy escrito en un labor log (de la nube, pkLL) también: fueron hoy, aunque este teléfono no lea ese labor log.
+      const fue = (q > 0 || pk.f <= hoy) && (deCasa.some(v => String(v.fecha) === hoy) || ultLL === hoy || (!!pkLL && pkLL.f === hoy) || ruta.some(r => misma({ dir_key: r.k, direccion: r.d }, c)));
       // (r11, 4e) 30 días o más sin que nadie vaya (ni visita ni labor log): sale del mapa y va a la lista «¿Ya se recogió?»
       if(q > 0 && !fue && dias(ultCont) >= 30){
         olvidadas.push({ k: 'c:' + c.dir_key, cliente: c.cliente, direccion: c.direccion, dir_key: c.dir_key, ciudad: rdmtCiudad(c.direccion), ult: ultCont.slice(0, 10), hace: dias(ultCont), quedan: q,
@@ -101895,9 +101898,16 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const n = String((f && f.crew_leader) || '').trim(), fe = String((f && f.log_date) || '').slice(0, 10); if(!n || !fe) return;
       (Array.isArray(f.s) ? f.s : []).forEach(t => { const a = String((t && t.a) || '').trim(); if(!a) return;
         const x = { dir_key: rdmtNorm(a), direccion: a, fecha: fe, n };
-        if(conGente){ x.g = String((t && t.n) || '').slice(0, 300); x.h = String((t && t.f) || '').slice(0, 5); x.k = String((t && t.k) || '').slice(0, 40); x.cr = Date.parse((f && f.created_at) || '') || 0; }   // (R613) la tarea del turno («Pick up») y cuándo se mandó el labor log
+        if(conGente){ x.g = String((t && t.n) || '').slice(0, 300); x.h = String((t && t.f) || '').slice(0, 5); }
         out.push(x); });
     });
+    return out;
+  }
+  // (R614) lo que contesta fr-43 (mapa_pickups_ll: {direccion, fecha, at}) -> [{dir_key, direccion, fecha, cr}]. Solo en la memoria.
+  function rdmtPickLLDe(filas){
+    const out = [];
+    (Array.isArray(filas) ? filas : []).forEach(f => { const a = String((f && f.direccion) || '').trim(), fe = String((f && f.fecha) || '').slice(0, 10); if(!a || !fe) return;
+      out.push({ dir_key: rdmtNorm(a), direccion: a, fecha: fe, cr: Date.parse((f && f.at) || '') || 0 }); });
     return out;
   }
   // ---- (28-nov-2026, r6 ronda 3) NOTAS DE LA CASA (las aprobó el dueño). Dos clases: 'falta' (lo que hace falta en esa casa) y
@@ -102461,7 +102471,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
                  modo: '', bodega: null, bodegaNueva: null, bodegaSolo: false, bodMarca: null, bodNueva: null, yoMarca: null,
                  nRutas: 0, rutaGrupo: {}, rutaSel: -1, armar: [], armarHist: [], pie: null, lineas: [], firmaK: '',
                  // (r6 ronda 2) el color de los puntos (por ruta o grupo / por persona), la leyenda y quién fue según los labor logs (solo en la memoria)
-                 colorPor: 'ruta', leyenda: true, idos: [], idosAt: 0,
+                 colorPor: 'ruta', leyenda: true, idos: [], idosAt: 0, pickLL: [], pickAt: 0, pickOk: null,   // (R614) los pick up de los labor logs (fr-43; para todos)
                  // (r7) los nombres de cada cuenta del equipo (rdmtPerfilesDe: la cuenta y su alias; solo el manager; solo en la memoria)
                  perfiles: null, perfilesAt: 0, perfilesCo: '', pausa: [],   // (r13b) pausa: los ids de las cuentas en pausa
                  // (r6 ronda 3) la barra A: la hoja chica abierta (filtros / color / notas / mandar / grupo / nota) y lo de mandar;
@@ -102521,15 +102531,25 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       }
       // (r7) los nombres de cada cuenta, a la vez que los labor logs (no espera a nadie y nunca truena)
       const perfilesVa = (rdmtSoyJefe() && (Date.now() - RDMT.perfilesAt > 5 * 60000 || RDMT.perfilesCo !== rdmtCo())) ? rdmtPerfilesCargar() : null;
+      // (R614) los pick up de los labor logs, para todos (fr-43: solo la casa, el día y la hora; nada se enseña). Sin fr-43: 404 y no se vuelve a pedir.
+      const pickVa = (RDMT.pickOk !== false && Date.now() - RDMT.pickAt > 5 * 60000) ? (async () => {
+        try{
+          const d0 = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
+          const rp = await authFetch('/rest/v1/rpc/mapa_pickups_ll', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_desde: d0 }) });
+          if(rp.ok){ RDMT.pickLL = rdmtPickLLDe(await rp.json()); RDMT.pickAt = Date.now(); RDMT.pickOk = true; }
+          else if(rp.status === 404 || rp.status === 400){ RDMT.pickOk = false; RDMT.pickLL = []; }
+        }catch(e){}
+      })() : null;
       // (r6 ronda 2) quién fue según los labor logs (solo el manager; solo los turnos: payload->s, sin tarifa ni dinero; solo en la memoria)
       if(rdmtSoyJefe() && Date.now() - RDMT.idosAt > 5 * 60000){
         try{
           const d0 = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
-          const rl = await authFetch('/rest/v1/labor_logs?select=log_date,crew_leader,created_at,s:payload->s&work_kind=eq.restauracion&log_date=gte.' + d0 + '&order=log_date.desc&limit=1000', { headers: cloudHeaders() });
+          const rl = await authFetch('/rest/v1/labor_logs?select=log_date,crew_leader,s:payload->s&work_kind=eq.restauracion&log_date=gte.' + d0 + '&order=log_date.desc&limit=1000', { headers: cloudHeaders() });
           if(rl.ok){ RDMT.idos = rdmtIdosDe(await rl.json(), true); RDMT.idosAt = Date.now(); }   // (r11) con los nombres del turno
         }catch(e){}
       }
       if(perfilesVa) await perfilesVa;
+      if(pickVa) await pickVa;
       await nuevosVa;
       if(ubisVa) await ubisVa;
       if(ghVa) await ghVa;
@@ -102734,7 +102754,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       (RDMT.nuevos || []).forEach(n => { if(n && n.id && !(lug[n.id] && lug[n.id].direccion)) lug[n.id] = { card_id: n.id, cliente: n.cliente, direccion: n.direccion, lat: n.lat, lng: n.lng }; });
       return rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: RDMT.grupos || [],
         turnos: RDMT.turnos || [], lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(), geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
-        idos: RDMT.idos || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtMandadasOk(todayStr()), rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
+        idos: RDMT.idos || [], pickLL: RDMT.pickLL || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtMandadasOk(todayStr()), rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
         ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe, mover: rdmtSoyJefe() ? rdmtMoverHoy() : null });   // (r11) (r14: lo movido hoy en Grupos de hoy)
     }catch(e){ console.warn('rdmtDatos', e); return { trabajos: [], grupos: [], misGrupos: [], personas: [], seguir: [], olvidadas: [] }; }
   }
