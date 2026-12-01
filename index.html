@@ -22504,7 +22504,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R614';
+  const APP_BUILD = '2026-12-01-R615';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -31602,6 +31602,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   ];
   let epCounter = 0;
   const epBody = $('#epBody');
+  // (1-dic-2026, R615) La cuerda se mide en PIE LINEAL, no en pies cuadrados (salía "Rope 40 × 60 ft" en la hoja de Choate).
+  // Una fila lineal usa solo .ep-len (el largo); .ep-wid no cuenta.
+  const EP_LINEAL = /\b(rope|cord|string)\b|cuerda|soga|mecate|lazo/i;
+  const epEsLineal = tr => !!tr && EP_LINEAL.test(((tr.dataset && tr.dataset.en) || '') + ' ' + String((($('.ep-name', tr) || {}).value) || ''));
+  window.__epEsLineal = epEsLineal;
 
   function addEpRow(nameEs='', nameEn=''){
     epCounter++;
@@ -31609,6 +31614,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     tr.dataset.en = nameEn;
     // Same locked-default rule as Materials and Equipment.
     const isFixed = !!nameEs;
+    const lineal = EP_LINEAL.test(nameEn + ' ' + nameEs);
     tr.innerHTML = `
       <td class="eq-name-cell">${isFixed
         ? `<span class="eq-name-fixed">${nombreBilingueHtml(nameEs)}</span><input type="hidden" class="ep-name" value="${esc(nameEs)}">`
@@ -31616,9 +31622,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       <td><input type="number" inputmode="decimal" class="ep-qty" placeholder="0"></td>
       <td class="dims-cell">
         <div class="dims-row">
-          <input type="number" class="ep-len" placeholder="L" inputmode="decimal" step="0.1" min="0">
-          <span class="dims-x">&times;</span>
-          <input type="number" class="ep-wid" placeholder="W" inputmode="decimal" step="0.1" min="0">
+          <input type="number" class="ep-len" placeholder="${lineal ? 'LF' : 'L'}" inputmode="decimal" step="0.1" min="0">
+          <span class="dims-x"${lineal ? ' hidden' : ''}>&times;</span>
+          <input type="${lineal ? 'hidden' : 'number'}" class="ep-wid" placeholder="W" inputmode="decimal" step="0.1" min="0">
         </div>
         <div class="ep-sqft"></div>
       </td>
@@ -31635,7 +31641,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const len = parseFloat($('.ep-len', tr).value);
     const wid = parseFloat($('.ep-wid', tr).value);
     const out = $('.ep-sqft', tr);
-    out.textContent = (len > 0 && wid > 0) ? '= ' + (Math.round(len*wid*100)/100) + ' sq ft' : '';
+    out.textContent = epEsLineal(tr) ? (len > 0 ? '= ' + len + ' LF' : '') : (len > 0 && wid > 0) ? '= ' + (Math.round(len*wid*100)/100) + ' sq ft' : '';
   });
   $('#addEpBtn').addEventListener('click', () => addEpRow());
   DEFAULT_EP.forEach(it => addEpRow(it.es, it.en));
@@ -31705,8 +31711,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(!qty && !len && !wid) return;
       const lenN = parseFloat(len), widN = parseFloat(wid);
       const lenOk = lenN > 0, widOk = widN > 0;
-      const sqft = (lenOk && widOk) ? Math.round(lenN*widN*100)/100 : null;
-      const sizeText = (len || wid)
+      const lin = epEsLineal(tr);
+      const sqft = (!lin && lenOk && widOk) ? Math.round(lenN*widN*100)/100 : null;
+      const sizeText = lin ? (lenOk ? esc(len) + ' LF' : '') : (len || wid)
         ? esc(lenOk ? len : '—') + ' x ' + esc(widOk ? wid : '—') + ' ft' + (sqft !== null ? ' (' + sqft + ' sq ft)' : '')
         : '';
       epRows += `<tr>
@@ -67246,13 +67253,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   // (1-dic-2026, R607) Samuel mandó un labor log con fecha 30 DIC (era 30 nov). Un labor log son horas ya trabajadas: nunca de un día
   // que no ha llegado. Se pregunta con la fecha que seguramente quiso (el mismo día del mes pasado, o hoy).
-  async function laborFechaFutura(){
-    const el = $('#l-date'), v = el && el.value, hoy = todayStr(); if(!v || v <= hoy) return true;
+  // (1-dic-2026, R615) Samuel otra vez: Materials de Gabrielle Choate salió con 27 DIC (era 27 nov). En el iPhone se gira el día y el
+  // mes se queda en el de hoy. La misma pregunta sirve ahora para todas las hojas que van a CompanyCam (window.__fechaFutura).
+  async function laborFechaFutura(){ return fechaFuturaPreguntar($('#l-date'), 'Este labor log'); }
+  window.__fechaFutura = (el, que) => fechaFuturaPreguntar(el, que);
+  async function fechaFuturaPreguntar(el, que){
+    const v = el && el.value, hoy = todayStr(); if(!v || v <= hoy) return true;
     const [y, m, d] = v.split('-').map(Number), atras = new Date(y, m - 2, d, 12);
     const p2 = x => String(x).padStart(2, '0'), cand = atras.getFullYear() + '-' + p2(atras.getMonth() + 1) + '-' + p2(atras.getDate());
     const sug = (cand <= hoy && cand.slice(5, 7) === p2(((m + 10) % 12) + 1)) ? cand : hoy;
     const bonita = f => { try{ return new Date(f + 'T12:00:00').toLocaleDateString('es-US', { day: 'numeric', month: 'long', year: 'numeric' }); }catch(e){ return f; } };
-    const texto = 'Este labor log dice ' + bonita(v) + ', un día que todavía no llega. ¿Es del ' + bonita(sug) + '?';
+    const texto = (que || 'Esta hoja') + ' dice ' + bonita(v) + ', un día que todavía no llega. ¿Es del ' + bonita(sug) + '?';
     let si = false;
     try{ si = (typeof rdPreguntar === 'function') ? await rdPreguntar({ titulo: 'La fecha está en el futuro', quien: '', texto, si: 'Cambiar a ' + bonita(sug), no: 'Revisar la fecha' }) : confirm(texto); }catch(e){ si = confirm(texto); }
     if(!si) return false;
@@ -78860,6 +78871,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(ccMandando) return null;
     if(!ccDisponible()){ alert('Mandar a CompanyCam funciona en la app del teléfono.'); return null; }
     if(!signedIn()){ alert('Inicie sesión en la app para mandar a CompanyCam.'); return null; }
+    { const FF = { equipment: ['#e-date', 'El conteo de equipo'], comms: ['#c-date', 'Comunicación'], drying: ['#d-reportdate', 'El reporte de secado'], materials: ['#m-date', 'La hoja de materiales'] }[tab];   // (R615)
+      if(FF && window.__fechaFutura && !(await window.__fechaFutura($(FF[0]), FF[1]))) return null; }
     const cliente = fuente.cliente || ccClienteDe(tab);
     if(!cliente.nombre && !cliente.direccion){ alert('Falta el nombre del cliente y la dirección.\n\nLlénelos en Información del Trabajo y vuelva a tocar Enviar.'); return null; }
     if(navigator.onLine === false){ alert('Sin internet. Conéctese para buscar al cliente en CompanyCam (las fotos se siguen subiendo aunque después se vaya la señal).'); return null; }
@@ -99535,7 +99548,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     'Paper Pad': ['pad', 'Almohadilla de papel', 'Paper pad', '#a8723b'], 'Blankets': ['cobija', 'Cobijas', 'Blankets', '#2f5fae'],
     'Packing Paper': ['papel', 'Papel de embalaje', 'Packing paper', '#6f777f'], 'Tape': ['cinta', 'Cinta', 'Tape', '#b47a35'],
     'Mattress Bags': ['colchon', 'Bolsas de colchón', 'Mattress bags', '#4f97c9'], 'Stretch Wrap': ['film', 'Envoltura elástica', 'Stretch wrap', '#4f97c9'],
-    'Tarps': ['lona', 'Lonas', 'Tarps', '#2a64c4', 1], 'Rope': ['cuerda', 'Cuerda', 'Rope', '#a57b42'], 'Plywood': ['triplay', 'Plywood', 'Plywood', '#b0814a', 1],
+    'Tarps': ['lona', 'Lonas', 'Tarps', '#2a64c4', 1], 'Rope': ['cuerda', 'Cuerda', 'Rope', '#a57b42', 1], 'Plywood': ['triplay', 'Plywood', 'Plywood', '#b0814a', 1],
     '2x4 Lumber': ['madera', 'Madera 2x4', '2x4 lumber', '#a8743a'], 'Nails': ['clavos', 'Clavos', 'Nails', '#6b7680']
   };
   const rdxNum = inp => { const n = parseFloat(String((inp && inp.value) || '').replace(',', '.')); return n > 0 ? Math.round(n * 100) / 100 : 0; };
@@ -99554,7 +99567,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const nombre = String((nom && nom.value) || '').trim();
       return { tr, i, k, it, qty, n: rdxNum(qty), fijo: !!(nom && nom.type === 'hidden'), nombre,
         ver: it ? rdxEs(it[1], it[2]) : nombre, ic: it ? it[0] : 'cosa', c: it ? it[3] : '#6b7680', tam: it ? !!it[4] : k === 'ep' && RDX_HOJA.test(nombre),
-        len: tr.querySelector('.ep-len'), wid: tr.querySelector('.ep-wid') };
+        len: tr.querySelector('.ep-len'), wid: tr.querySelector('.ep-wid'), lf: k === 'ep' && epEsLineal(tr) };
     }).filter(f => f.fijo || f.nombre || f.n);
   }
   const rdxFila = (k, i) => rdxFilas(k).find(f => f.i === i) || null;
@@ -99596,13 +99609,14 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   function rdxTamanos(){
     const caja = document.getElementById('rdxTam'); if(!caja) return;
     const filas = rdxFilas('ep').filter(f => f.n > 0 && (f.tam || rdxNum(f.len) || rdxNum(f.wid)));
-    const llave = filas.map(f => f.i + ':' + f.ver).join('|') + '|' + idiEn();
-    const area = f => { const a = rdxNum(f.len), b = rdxNum(f.wid); return a && b ? (Math.round(a * b * 100) / 100) + ' ' + rdxEs('pies²', 'sq ft') : ''; };
+    const llave = filas.map(f => f.i + ':' + f.ver + (f.lf ? ':lf' : '')).join('|') + '|' + idiEn();
+    const area = f => { const a = rdxNum(f.len), b = rdxNum(f.wid); if(f.lf) return a ? a + ' ' + rdxEs('pies lin.', 'LF') : ''; return a && b ? (Math.round(a * b * 100) / 100) + ' ' + rdxEs('pies²', 'sq ft') : ''; };
     if(caja._k !== llave){
       caja._k = llave;
-      caja.innerHTML = filas.map(f => '<div class="rdx-tam" data-rdx-i="' + f.i + '"><span data-no-idioma>' + esc(f.ver) + '<small>' + rdxEs('Tamaño en pies', 'Size in feet') + '</small></span>'
-        + '<input type="text" inputmode="decimal" enterkeyhint="next" data-rdx-l placeholder="' + rdxEs('Largo', 'Length') + '" aria-label="' + esc(rdxEs('Largo', 'Length')) + '" value="' + esc((f.len && f.len.value) || '') + '">'
-        + '<i>×</i><input type="text" inputmode="decimal" enterkeyhint="done" data-rdx-w placeholder="' + rdxEs('Ancho', 'Width') + '" aria-label="' + esc(rdxEs('Ancho', 'Width')) + '" value="' + esc((f.wid && f.wid.value) || '') + '">'
+      // (R615) la cuerda: una sola casilla, el largo en pies lineales
+      caja.innerHTML = filas.map(f => '<div class="rdx-tam" data-rdx-i="' + f.i + '"><span data-no-idioma>' + esc(f.ver) + '<small>' + (f.lf ? rdxEs('Largo en pies lineales', 'Length in linear feet') : rdxEs('Tamaño en pies', 'Size in feet')) + '</small></span>'
+        + '<input type="text" inputmode="decimal" enterkeyhint="' + (f.lf ? 'done' : 'next') + '" data-rdx-l placeholder="' + rdxEs('Largo', 'Length') + '" aria-label="' + esc(rdxEs('Largo', 'Length')) + '" value="' + esc((f.len && f.len.value) || '') + '">'
+        + (f.lf ? '' : '<i>×</i><input type="text" inputmode="decimal" enterkeyhint="done" data-rdx-w placeholder="' + rdxEs('Ancho', 'Width') + '" aria-label="' + esc(rdxEs('Ancho', 'Width')) + '" value="' + esc((f.wid && f.wid.value) || '') + '">')
         + '<em data-no-idioma>' + area(f) + '</em></div>').join('');
       return;
     }
@@ -99835,8 +99849,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const nomEn = (tr, cls) => { const es = String((($('.' + cls + '-name', tr) || {}).value) || '').trim(); return (tr.dataset.en && tr.dataset.en.length) ? tr.dataset.en : es; };
     const mats = $$('tr', materialsBody).map(tr => ({ nombre: nomEn(tr, 'mat'), qty: String((($('.mat-qty', tr) || {}).value) || '').trim() })).filter(x => x.nombre && x.qty && +x.qty !== 0);
     const eps = $$('tr', epBody).map(tr => { const q = c => String((($(c, tr) || {}).value) || '').trim();
-      const a = parseFloat(q('.ep-len')), b = parseFloat(q('.ep-wid'));
-      return { nombre: nomEn(tr, 'ep'), qty: q('.ep-qty'), len: q('.ep-len'), wid: q('.ep-wid'), area: (a > 0 && b > 0) ? Math.round(a * b * 100) / 100 : null }; })
+      const a = parseFloat(q('.ep-len')), b = parseFloat(q('.ep-wid')), lf = epEsLineal(tr);
+      return { nombre: nomEn(tr, 'ep'), qty: q('.ep-qty'), len: q('.ep-len'), wid: lf ? '' : q('.ep-wid'), lf, area: (!lf && a > 0 && b > 0) ? Math.round(a * b * 100) / 100 : null }; })
       .filter(x => x.nombre && ((x.qty && +x.qty !== 0) || x.len || x.wid));
     const n = typeof visNumeroDeForm === 'function' ? visNumeroDeForm('materials') : null;
     return { cliente: v('#m-client'), tel: v('#m-phone'), dir: v('#m-address'), fecha: rdFechaEnTxt(v('#m-date')) || v('#m-date'), lider: v('#m-leader'), visita: String(n || 1),
@@ -99861,7 +99875,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       ? '<table class="rdxh-t"><thead><tr><th>Material</th><th class="q">Qty</th></tr></thead><tbody>' + d.mats.map(m => '<tr data-nocorte><td>' + e(m.nombre) + '</td><td class="q">' + e(m.qty) + '</td></tr>').join('') + '</tbody></table>'
       : '<div class="rdsh-vacio">No materials logged</div>');
     if((d.eps || []).length) x += caja('Emergency Protection', d.eps.length, '<table class="rdxh-t"><thead><tr><th>Item</th><th class="q">Qty</th><th class="s">Size</th><th class="a">Area</th></tr></thead><tbody>'
-      + d.eps.map(p => '<tr data-nocorte><td>' + e(p.nombre) + '</td><td class="q">' + e(p.qty || '—') + '</td><td class="s">' + ((p.len || p.wid) ? e((p.len || '—') + ' × ' + (p.wid || '—') + ' ft') : '—') + '</td><td class="a">' + (p.area !== null ? e(p.area + ' SF') : '—') + '</td></tr>').join('') + '</tbody></table>');
+      + d.eps.map(p => '<tr data-nocorte><td>' + e(p.nombre) + '</td><td class="q">' + e(p.qty || '—') + '</td><td class="s">' + (p.lf ? (p.len ? e(p.len + ' LF') : '—') : (p.len || p.wid) ? e((p.len || '—') + ' × ' + (p.wid || '—') + ' ft') : '—') + '</td><td class="a">' + (p.area !== null ? e(p.area + ' SF') : '—') + '</td></tr>').join('') + '</tbody></table>');
     if((d.fotos || []).length) x += caja('Photos', d.fotos.length, '<div class="rdsh-fotos">' + d.fotos.map(src => '<img data-nocorte src="' + src + '" alt="">').join('') + '</div>');
     x += caja('Authorization', 0, '<div class="rdxh-firma">' + (d.firma ? '<img src="' + d.firma + '" alt="">' : '<span>No signature captured.</span>')
       + (d.firma ? '<span>Client signature' + (d.cliente ? ' · ' + e(d.cliente) : '') + (d.fecha ? ' · ' + e(d.fecha) : '') + '</span>' : '') + '</div>', true);
