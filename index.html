@@ -11544,6 +11544,7 @@ html body .rdec-aviso .rdec-sub{font:600 12.5px/1.3 "Avenir Next", var(--sf), sa
 .rdec-hoja .rdec-b2{border:1.5px solid #b4b6b5; background:#fff; color:#121212;}
 .rdec-hoja .rdec-b3{height:44px; margin:0; border:0; background:none; color:#1f5fd6; font-size:16px;}
 .rdec-hoja button:focus-visible{outline:3px solid #1f5fd6; outline-offset:2px;}
+.rdec-hoja button[hidden]{display:none;}   /* (R603) «Nunca estuvo aquí» solo cuando falta */
 @media (prefers-reduced-motion: reduce){ html body.rd-equipo #equipmentBody > tr.rdec-parpa{animation:none;} }
 html body.rd-equipo #equipmentBody .remove-eq{color:#f00006; font:700 calc(10.92*var(--rdu))/1 "Avenir Next", var(--sf);}
 html body.rd-equipo.rd-pant #rdAcc{border-color:rgba(0,0,0,0.27);}
@@ -22405,7 +22406,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-01-R602';
+  const APP_BUILD = '2026-12-01-R603';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -84185,7 +84186,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const tras = opts.tras === 'companycam';
     const avisar = t => { if(tras) ccAviso(esc(t), 6000); else alert(t); };
     let f = visDeForm(kind); if(!f) return null;
-    if(!f.direccion){ if(!tras) alert('Ponga la dirección del cliente para guardarla como visita.'); return null; }
+    if(!f.direccion){ avisar('No se guardó como visita: falta la dirección del cliente.'); return null; }
     const data = visFotoDe(kind);
     if(!visTieneDatos(kind, data)){
       if(!tras) alert(kind === 'equipment' ? 'Todavía no hay equipo puesto para guardar.' : kind === 'materials' ? 'Todavía no hay materiales puestos para guardar.' : 'Todavía no hay lecturas puestas para guardar.');
@@ -84311,7 +84312,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
             for(const v of vivas){
               const r1 = await pedir([v]);
               if(r1.ok){ (await r1.json() || []).forEach(r => vuelta.set(visLlave(r.dir_key, r.kind, String(r.fecha).slice(0, 10)), r)); }
-              else if(r1.status >= 400 && r1.status < 500 && r1.status !== 401 && r1.status !== 403) fallidas.set(v.k, r1.status);
+              else if(r1.status >= 400 && r1.status < 500 && r1.status !== 401 && r1.status !== 403){ let t = ''; try{ t = (await r1.text()).replace(/\s+/g, ' ').slice(0, 140); }catch(x){} fallidas.set(v.k, r1.status + (t ? ' ' + t : '')); }
               else return false;
             }
           }
@@ -84414,6 +84415,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   window.addEventListener('online', () => { if(typeof visSubir === 'function') visSubir(); });
   document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && typeof visSincronizar === 'function') visSincronizar(false); });
   setInterval(() => { try{ if(nubeYo() && visLeer().some(v => v.pend && !v.err)) visSubir(); }catch(e){} }, 60000);
+  // (1-dic-2026, R603) Una visita que la nube rechazó una vez se quedaba en el teléfono PARA SIEMPRE (Tomlinson). Ahora, cada vez
+  // que se abre la app (y cada 30 min), las rechazadas se vuelven a intentar; si vuelve a fallar se queda con el motivo.
+  function visReintentarRechazadas(){
+    try{ const l = visLeer(); if(!l.some(v => v.pend && v.err)) return; l.forEach(v => { if(v.pend && v.err){ v.errAntes = v.err; v.err = null; } }); if(visEscribir(l)) setTimeout(() => { try{ visSubir(); }catch(e){} }, 4000); }catch(e){}
+  }
+  setTimeout(visReintentarRechazadas, 8000); setInterval(visReintentarRechazadas, 1800000);
 
   // ---- llenar el formulario con la visita anterior ----
   // mismoDia: la visita de HOY ya estaba guardada (otro telefono, o se salio y
@@ -106451,7 +106458,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       v = document.createElement('div'); v.id = 'rdecVelo'; v.className = 'rdec-velo'; v.hidden = true; v.setAttribute('data-no-idioma', '');
       v.innerHTML = '<div class="rdec-hoja" role="dialog" aria-modal="true" aria-labelledby="rdecTit"><div class="rdec-tit" id="rdecTit"></div><p class="rdec-txt"></p>'
         + '<div class="rdec-eq"><b class="rdec-nom"></b><span class="rdec-cifras"><b></b><small></small></span></div>'
-        + '<button type="button" class="rdec-b1" data-rdec="1"></button><button type="button" class="rdec-b2" data-rdec="2"></button><button type="button" class="rdec-b3" data-rdec="3"></button></div>';
+        + '<button type="button" class="rdec-b1" data-rdec="1"></button><button type="button" class="rdec-b2" data-rdec="2"></button><button type="button" class="rdec-b4 rdec-b2" data-rdec="4"></button><button type="button" class="rdec-b3" data-rdec="3"></button></div>';
       document.body.appendChild(v);
       v.addEventListener('click', ev => {
         const b = ev.target.closest('[data-rdec]');
@@ -106459,7 +106466,11 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         const k = b.getAttribute('data-rdec'), cu = v.__c && rdeCuadre(v.__c.tr);
         if(k === '3' || !cu){ rdeHojaCerrar(); if(cu) try{ cu.tr.scrollIntoView({ block: 'center', behavior: 'smooth' }); cu.tr.classList.remove('rdec-parpa'); void cu.tr.offsetWidth; cu.tr.classList.add('rdec-parpa'); }catch(x){} return; }
         const poner = (q, val) => { const i = $(q, cu.tr); if(!i) return; i.value = String(val); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); };
-        if(cu.dif < 0){ if(k === '1') poner('.eq-removed', cu.antes + cu.inst - cu.sitio); else poner('.eq-onsite', cu.esperado); }
+        // (1-dic-2026, R603) Vero en Tomlinson: el «Antes» decía 1 bote que nunca estuvo. «Nunca estuvo aquí» corrige el Antes
+        // (lo que había la vez pasada) en vez de inventar un retirado o un en sitio que no pasó.
+        if(k === '4'){ const b = $('.eq-base', cu.tr); if(b){ const nb = Math.max(0, cu.sitio + cu.rem - cu.inst); b.value = nb > 0 ? String(nb) : ''; }
+          try{ visPintarBases(); }catch(x){} try{ if(typeof saveDraft === 'function') saveDraft(); }catch(x){} }
+        else if(cu.dif < 0){ if(k === '1') poner('.eq-removed', cu.antes + cu.inst - cu.sitio); else poner('.eq-onsite', cu.esperado); }
         else { if(k === '1') poner('.eq-install', cu.sitio - cu.antes + cu.rem); else poner('.eq-onsite', cu.esperado); }
         try{ rdeTodo(); }catch(x){}
         const sig = rdeDescuadres(); if(sig.length) rdeHojaAbrir(sig[0]); else rdeHojaCerrar();
@@ -106482,6 +106493,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     h.querySelector('.rdec-b1').textContent = falta ? (en ? 'We removed it' : 'Lo retiramos') : (en ? 'We installed it' : 'Lo instalamos');
     h.querySelector('.rdec-b2').textContent = falta ? (en ? 'Still at the house' : 'Sigue en la casa') : (en ? 'It was a mistake' : 'Fue un error');
     h.querySelector('.rdec-b3').textContent = en ? 'Check the count' : 'Revisar el conteo';
+    const b4 = h.querySelector('.rdec-b4'); if(b4){ b4.textContent = en ? 'It was never here' : 'Nunca estuvo aquí'; b4.hidden = !falta; }
     const nuevo = v.hidden; v.hidden = false;
     if(nuevo){ try{ rdqSonar(); }catch(x){} try{ rdzvVibra(3); }catch(x){} }
     try{ h.querySelector('.rdec-b1').focus({ preventScroll: true }); }catch(x){}
