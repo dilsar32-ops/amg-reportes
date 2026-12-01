@@ -22300,7 +22300,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-11-30-R599';
+  const APP_BUILD = '2026-12-01-R600';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -81776,15 +81776,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
           if(!(await ctSubirFotosDe(t))) return;
         }
         if(t.estado === 'firmado' && t.pdfPendiente){
-          // (31 oct 2026, fr-08) PRIMERO LA NUBE: ella arma el PDF firmado; el teléfono solo pregunta cómo va y nunca vuelve a
-          // bajar fotos (eso tumbó la app con 5,210 fotos). Solo si la nube no tiene esa cola todavía, o falló con uno chico, se arma aquí.
-          let donde = 'telefono';
-          try{ donde = await ctPdfEnNube(t); }catch(e){ donde = 'espera'; t.error = String(e.message || e); console.warn('contenidos: pdf en la nube', e); }
-          if(donde === 'telefono'){
-            t.pdfIntentos = (t.pdfIntentos || 0) + 1; ctEscribir();                      // (31 oct) se anota ANTES: si la app se cae armándolo, cuenta
-            if(t.pdfIntentos > 3){ t.pdfACompu = true; t.error = ''; ctEscribir(); console.warn('contenidos: el PDF de ' + t.id + ' falló 3 veces en el teléfono; lo arma la computadora de la oficina'); }
-            else { try{ await ctSubirPdf(t); t.pdfIntentos = 0; t.envioSoloPendiente = true; await ctEnvioSolo(t); }catch(e){ t.error = String(e.message || e); console.error('contenidos: pdf', e); } }
-          }
+          // (1-dic-2026, R600) EL DUEÑO, tras Balser (6 fotos, la hoja del teléfono salió con el texto roto y sin la firma): TODOS los
+          // PDF firmados los arma la computadora de la oficina. El teléfono ya no arma ninguno: solo pregunta si ya está guardado.
+          try{ await ctPdfEnNube(t); }catch(e){ t.error = String(e.message || e); console.warn('contenidos: pdf de la computadora', e); }
         }
         if(t.estado === 'firmado' && t.ccCompletoPendiente) await ctAnotarCompleto(t);
         if(t.estado === 'firmado' && t.envioSoloPendiente) await ctEnvioSolo(t);
@@ -82168,14 +82162,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // existe todavía (404: el SQL no se ha corrido), se arma aquí como antes (R67).
   let ctPdfNubeNoHay = false, ctPdfNubeTm = null;
   // (17-nov-2026, R490) EL DUEÑO: "si son pocas fotos, que lo arme el teléfono; si ya son muchas, que lo mande a la computadora y
-  // que la computadora lo arme y lo suba". Con más de CT_FOTOS_COMPU fotos el PDF firmado lo arma la computadora de la oficina
+  // que la computadora lo arme y lo suba". El PDF firmado lo arma la computadora de la oficina
   // (tools/contenidos_mac/armar-en-la-compu.mjs, cada 2 min): guarda documento.pdf + las hojas en JPG, anota pdf_path/pdf_hojas y
-  // pide el envío a CompanyCam. El teléfono solo pregunta si ya está. Con pocas fotos lo arma el teléfono (ctSubirPdf) como antes.
+  // pide el envío a CompanyCam. El teléfono solo pregunta si ya está.
   // La nube (fr-08) ya no lo arma.
-  const CT_FOTOS_COMPU = 60;
-  // (también pasa a la computadora el que el teléfono no pudo armar 3 veces; y la computadora, a los 30 min, arma cualquier firmado
-  // que siga sin PDF: así un trabajo nunca se queda sin nadie aunque el teléfono y la nube cuenten distinto las fotos)
-  const ctParaCompu = t => !!(t && (t.pdfACompu || (Array.isArray(t.fotos) && t.fotos.length > CT_FOTOS_COMPU)));
+  // (1-dic-2026, R600) Desde Balser ya no hay regla de 60: la computadora arma TODOS (también los de pocas fotos).
   async function ctPdfEnNube(t){
     const r3 = await authFetch('/rest/v1/contenidos_trabajos?id=eq.' + encodeURIComponent(t.id) + '&select=pdf_path,pdf_hojas,updated_at', { headers: ctCabeceras() });
     if(!r3.ok) throw new Error('el PDF de la computadora: HTTP ' + r3.status);
@@ -82187,7 +82178,6 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(!t.ccEnviado && t.cc && t.cc.id){ t.envioSoloPendiente = true; ctEscribir(); }   // la computadora no lo pidió (o falló): lo pide el teléfono
       return 'listo';
     }
-    if(!ctParaCompu(t)) return 'telefono';
     t.pdfNube = { estado: 'compu', pagina: 0, total: 0, error: '', at: new Date().toISOString() };
     return 'armando';
   }
@@ -82221,27 +82211,6 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function ctPdfNubeVigilar(){
     clearTimeout(ctPdfNubeTm); ctPdfNubeTm = null;
     if(Object.values(CT.trabajos).some(t => t.estado === 'firmado' && t.pdfPendiente && t.pdfNube)) ctPdfNubeTm = setTimeout(() => { ctPdfNubeTm = null; ctProcesarCola(); }, 60000);
-  }
-  async function ctSubirPdf(t){
-    if(!signedIn() || navigator.onLine === false) return;
-    const imagenes = await ctHojasImagenes(t);
-    const base = SES.company_id + '/' + t.id + '/pdf/';
-    const rutas = [];
-    for(let i = 0; i < imagenes.length; i++){
-      const blob = await (await fetch(imagenes[i])).blob();
-      await ctSubirArchivo(base + String(i + 1).padStart(3, '0') + '.jpg', blob, 'image/jpeg');
-      rutas.push(base + String(i + 1).padStart(3, '0') + '.jpg');
-    }
-    const pdf = ctPdfDeImagenes(imagenes);
-    await ctSubirArchivo(base + 'documento.pdf', pdf.output('blob'), 'application/pdf');
-    const res = await authFetch('/rest/v1/contenidos_trabajos?id=eq.' + encodeURIComponent(t.id) + '&estado=eq.firmado', { method: 'PATCH', headers: ctCabeceras({ Prefer: 'return=representation' }), body: JSON.stringify({ pdf_path: base + 'documento.pdf', pdf_hojas: rutas }) });
-    const j = await res.json().catch(() => null);
-    const fila = Array.isArray(j) ? j[0] : null;
-    if(!res.ok && !(j && /no se cambia/i.test(j.message || ''))) throw new Error((j && j.message) || ('HTTP ' + res.status));
-    t.pdf = { path: base + 'documento.pdf', hojas: rutas, at: (fila && fila.updated_at) || new Date().toISOString() };
-    t.pdfPendiente = false; ctEscribir();
-    const panel = document.querySelector('.tab-panel[data-tab="contenidos"]');
-    if(panel && panel.classList.contains('active')) ctPintarFirma();
   }
 
   // ---- CompanyCam: solo con la firma puesta; al perfil escogido en el paso 1 ----
