@@ -22959,7 +22959,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R637';
+  const APP_BUILD = '2026-12-02-R638';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -104203,7 +104203,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     if(!forzar && Date.now() - RDMT.at < 30000) return false;
     RDMT.cargando = true; RDMT.at = Date.now();
     try{
-      const nuevosVa = rdmtNuevosCargar();   // (r8) a la vez: los trabajos nuevos que ve todo el equipo (fr-36)
+      const nuevosVa = rdmtNuevosCargar(); const tomVa = typeof rdmtTomadosCargar === 'function' ? rdmtTomadosCargar() : null;   // (2-dic) y quién tomó cada uno   // (r8) a la vez: los trabajos nuevos que ve todo el equipo (fr-36)
       const ubisVa = rdmtSoyJefe() ? rdmtUbisCargar() : null;
       const fotosVa = rdmtSoyJefe() ? rdmtFotosCargar() : null;   // (fr-49) y las casas con fotos de hoy   // (r11) y dónde anda cada quien hoy (fr-38)
       const ghVa = rdmtSoyJefe() ? rdmtGhCargar() : null;   // (r14, fr-42) y lo movido hoy en «Grupos de hoy» (igual en todas sus pantallas)
@@ -104252,6 +104252,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(perfilesVa) await perfilesVa;
       if(pickVa) await pickVa;
       await nuevosVa;
+      if(tomVa) await tomVa;
       if(ubisVa) await ubisVa;
       if(fotosVa) await fotosVa;   // (fr-49)
       if(ghVa) await ghVa;
@@ -104400,6 +104401,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         let va = null;
         try{ const est = rdtjEstado(m); if(est.cerrado) return; const u = (est.van || [])[est.van.length - 1];
           if(u) va = { grupo_id: String(u.grupo_id || ''), quien_nombre: String(u.nombre || ''), grupo_nombre: String(u.grupo || '') }; }catch(e){}
+        if(typeof rdmtTomadoJunta === 'function') va = rdmtTomadoJunta(va, m.id);   // (2-dic) lo que dice la nube: quién, su cuenta, a qué hora y la llegada
         const n = (RDMT.nuevos || []).find(x => x && x.id === m.id);
         const p = rdmtPunto(t) || rdmtPunto(n) || rdmtPunto(rdmtGeo(cliNorm(t.direccion), t.direccion));
         out.push({ id: m.id, cliente: t.cliente || '', direccion: t.direccion || '', at: m.created_at || '', lat: p ? p.lat : null, lng: p ? p.lng : null, va });
@@ -104407,7 +104409,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       (RDMT.nuevos || []).forEach(n => {
         if(!n || !n.id || ya.has(n.id)) return;
         const p = rdmtPunto(n) || rdmtPunto(rdmtGeo(cliNorm(n.direccion), n.direccion));
-        out.push({ id: n.id, cliente: n.cliente || '', direccion: n.direccion || '', at: n.at || '', lat: p ? p.lat : null, lng: p ? p.lng : null });
+        out.push({ id: n.id, cliente: n.cliente || '', direccion: n.direccion || '', at: n.at || '', lat: p ? p.lat : null, lng: p ? p.lng : null, va: typeof rdmtTomadoJunta === 'function' ? rdmtTomadoJunta(null, n.id) : null });   // (2-dic)
       });
     }catch(e){}
     return out;
@@ -106057,8 +106059,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         if(!y.gid) y.gid = rdmtGidDe(d, e.key); return; }
       RE.push(Object.assign({}, e, { firma: f, otros: [], nombres: [e], gid: rdmtGidDe(d, e.key) }));
     });
+    if(typeof rdmtFrRutas === 'function') rdmtFrRutas(RE, d);   // (2-dic) las fotos en la casa de una parada = llegó ahí
     RE.forEach(e => { const ws = rdmtCasasDe(d.trabajos, e.paradas), s = e.gid ? (d.seguir || []).find(x => x && x.gid === e.gid) : null;
       Object.assign(e, { ws, rem: ws.filter(w => !rdmtHecha(w, s)), desde: rdmtDesdeDe(d, e.gid, RDMT.bodega), enviada: e.id, mi: rdmtLargo(RDMT.bodega, ws) }); });
+    if(typeof rdmtFrOrden === 'function') rdmtFrOrden(RE, d);   // (2-dic) lo hecho primero, luego donde está, luego lo que falta
     rdmtPasesAplicar(RE, rdmtPasadas(lista, hoy), d);   // (parte B) CASA PASADA / RUTA PASADA
     const P = rdmtPlan(d, ts, hoy, RE), R = P.R; RDMT.R = R; RDMT.sugN = P.N; RDMT.sugMax = P.nMax;
     const PV = R.filter(r => !r.enviada && r.ws.length), RT = RE.concat(PV);
@@ -106068,7 +106072,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const vis = RDMT.colVisto || (RDMT.colVisto = {});
     RT.forEach((r, i) => { r.color = csF[i]; r.n = i + 1; vis[r.key] = r.color; if(!r.enviada && RDMT.plan && RDMT.plan.rutas[r.i]) RDMT.plan.rutas[r.i].n = r.n; });
     rdmtColReparar(RT);   // (r16c) cada ruta mandada queda en la nube con el color que se ve
-    RDMT.RT = RT;
+    RDMT.RT = RT; if(typeof rdmtFrColor === 'function') rdmtFrColor(RT, d);   // (2-dic)
     if(RDMT.verGrupo || RDMT.verMsg){ RDMT.rutaSel = RT.findIndex(r => (RDMT.verMsg && (r.id === RDMT.verMsg || r.pasoMsg === RDMT.verMsg)) || (RDMT.verGrupo && (r.gid === RDMT.verGrupo || r.key === 'g:' + RDMT.verGrupo))); RDMT.verGrupo = ''; RDMT.verMsg = ''; }   // «Ver mapa» de la tarjeta RUTA DE HOY
     if(RDMT.rutaSel >= RT.length) RDMT.rutaSel = -1;
     d.trabajos.forEach(w => { if(w.tipo !== 'nuevo') V.color.set(w.k, RDMT_GRIS); });
@@ -106085,7 +106089,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const ws = (A.D[y] || []).map(k => porK.get(k)).filter(Boolean), sale = RDMT.bodega || R.desde;
       ws.forEach((w, j) => { en.add(w.k); V.color.set(w.k, R.color); V.num.set(w.k, j + 1); if(V.nueva) V.nueva.add(w.k); });
       if(ws.length) V.lineas.push({ color: R.color, pts: (sale ? [sale] : []).concat(ws), op: .9, cr: true }); });
-    rdmtV1Aplicar(V, RT, d);   // (r11) V1 de Ruta: dónde va cada quien, lo hecho clarito y lo que falta con número
+    rdmtV1Aplicar(V, RT, d);
+    if(typeof rdmtTomadoLineas === 'function') rdmtTomadoLineas(V, d);   // (2-dic) la raya de puntos de quien tomó el nuevo   // (r11) V1 de Ruta: dónde va cada quien, lo hecho clarito y lo que falta con número
     const fuera = rdmtFueraDeRuta(RT, d, Date.now()), nuevos = ts.filter(w => w.tipo === 'nuevo' && !w.va && !w.empezo && cliPuntoOk(w.lat, w.lng) && !en.has(w.k));
     (V.carros || []).forEach(c => { if(fuera.some(f => f.r.gid && f.r.gid === c.gid)) c.fuera = true; });   // su carrito, en ámbar
     RDMT.sugFuera = fuera; RDMT.sugNuevos = nuevos;
@@ -106828,7 +106833,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(!r.ok) return false;
       const x = await r.json();
       RDMT.fotos = (Array.isArray(x) ? x : []).filter(f => f && (f.dir_key || f.direccion) && +f.fotos > 0).map(f => ({ dir_key: String(f.dir_key || ''),
-        direccion: String(f.direccion || ''), fotos: +f.fotos, ultima: Date.parse(f.ultima_at) || 0, enCasa: f.en_casa === true, lejos: f.lejos === true }));
+        direccion: String(f.direccion || ''), fotos: +f.fotos, ultima: Date.parse(f.ultima_at) || 0, primera: Date.parse(f.primera_at) || 0, enCasa: f.en_casa === true, lejos: f.lejos === true }));
       RDMT.fotosOk = true; return true;
     }catch(e){ return false; }
   }
@@ -106867,6 +106872,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     let h = (ir ? '<button type="button" class="rdmt-azul ancho rdmt-ir-b" data-rdmt-ir="' + esc(w.k) + '">' + rdmtSvg(RDMT_SV.nav, '#fff') + esc(rdmtT('Ir')) + '</button>' : '')
       + '<div class="rdmt-fi-b' + (ir ? ' con-ir' : '') + '">' + (w.direccion || cliPuntoOk(w.lat, w.lng) ? '<a class="' + (ir ? 'rdmt-gris' : 'rdmt-azul') + '" href="' + esc(rdmtApple(w)) + '">' + (ir ? rdmtSvg(RDMT_IR_SV.mapa, '#121212') : rdmtSvg(RDMT_SV.nav, '#fff')) + esc(rdmtT('Cómo llegar')) + '</a>' : '')
       + (puede ? '<button type="button" class="rdmt-gris' + (dentro ? ' on' : '') + '" data-rdmt-marca="' + esc(w.k) + '" aria-pressed="' + dentro + '">' + rdmtSvg(dentro ? RDMT_SV.ok : RDMT_SV.mas, dentro ? '#1f5fd6' : '#121212') + esc(rdmtT(dentro ? 'En la ruta' : 'Ruta')) + '</button>' : '') + '</div>';
+    h += typeof rdmtClCasaHtml === 'function' ? rdmtClCasaHtml(w) : '';   // (2-dic) minutos, millas, llega, por dónde e Indicaciones
     h += typeof rdmtNpBotonHtml === 'function' ? rdmtNpBotonHtml(w, modo) : '';   // (r18) la cuadrilla, en su parada sin visita hoy: «No se pudo»
     const np = typeof rdmtNpSi === 'function' && rdmtNpSi(w);
     h += '<div class="rdmt-fi-e"><span class="rdmt-et">' + esc(rdmtEtapaTxt(w)) + rdmtPasos(w) + '</span>' + (hecho || np ? '' : rdmtFotosEtiqueta(w, d)) + '</div>';   // (r18) con «No se pudo», lo dice el renglón de abajo   // (fr-49) con fotos hoy no dice «Sin visita hoy»
@@ -107623,12 +107629,12 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // la ventana del TRABAJO NUEVO: Cómo llegar, «Nuevo · Día 0» y cuándo llegó, lo que le ofrecen a mi grupo y quién queda más cerca
   function rdmtNuevoHtml(w, d, desde){
     const jefe = rdmtSoyJefe(), hoy = todayStr();
-    let h = (w.direccion || cliPuntoOk(w.lat, w.lng) ? '<a class="rdmt-azul ancho" href="' + esc(rdmtApple(w)) + '">' + rdmtSvg(RDMT_SV.nav, '#fff') + esc(rdmtT('Cómo llegar')) + '</a>' : '');
+    let h = (typeof rdmtTomadoHtml === 'function' ? rdmtTomadoHtml(w, d) : '') + (w.direccion || cliPuntoOk(w.lat, w.lng) ? '<a class="rdmt-azul ancho" href="' + esc(rdmtApple(w)) + '">' + rdmtSvg(RDMT_SV.nav, '#fff') + esc(rdmtT('Cómo llegar')) + '</a>' : '');   // (2-dic) «LO TOMÓ»
     // (r14, Tamiz) ya fue alguien (empezó) y nadie dijo «Yo voy»: «Ya fue Aroldo · 9:12» en lugar de «Nuevo · Día 0», sin «Quién queda más cerca»
     const yaFue = !!w.empezo && !w.va;
     if(yaFue) h += '<div class="rdmt-fi-e"><span class="rdmt-b fue">' + esc(rdmtF('Ya fue {n} · {h}', { n: rdmtCorto(w.empezo.n), h: rdmtHora(w.empezo.at) })) + '</span>' + (w.llego ? '<span class="rdmt-llego">' + esc(rdmtF('Llegó {h}', { h: rdmtHora(w.llego) })) + '</span>' : '') + '</div>';
     else h += '<div class="rdmt-fi-e"><span class="rdmt-et nuevo">' + esc(rdmtT('Nuevo · Día 0')) + rdmtPasos(w) + '</span>' + (w.llego ? '<span class="rdmt-llego">' + esc(rdmtF('Llegó {h}', { h: rdmtHora(w.llego) })) + '</span>' : '') + '</div>';
-    if(!yaFue && (w.va || w.of || w.nadie || (w.mia && w.mia.estado !== 'ofrecido'))) h += '<div class="rdmt-fi-e">' + rdmtEtiqueta(w, d) + '</div>';
+    if(!yaFue && ((w.va && typeof rdmtTomadoHtml !== 'function') || w.of || w.nadie || (w.mia && w.mia.estado !== 'ofrecido'))) h += '<div class="rdmt-fi-e">' + rdmtEtiqueta(w, d) + '</div>';   // (2-dic) con «LO TOMÓ» arriba, sin «Va …» otra vez
     if(w.mia && !w.va && !w.ajeno) h += rdmtOfertaHtml(w, desde);
     if(!cliPuntoOk(w.lat, w.lng)) h += '<p class="rdmt-fi-p">' + esc(rdmtT('Sin ubicación en el mapa: falta el punto del cliente en Clientes.')) + '</p>';
     if(yaFue) return h;
@@ -108168,9 +108174,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   function rdmtLinea(ls){
     RDMT.lineas = ls || []; const m = RDMT.mapa; if(!m || !RDMT.listo) return;
     const geo = { type: 'FeatureCollection', features: RDMT.lineas.filter(l => l && l.pts && l.pts.length > 1).map(l => ({ type: 'Feature',
-      geometry: { type: 'LineString', coordinates: l.pts.map(p => [p.lng, p.lat]) },
+      geometry: { type: 'LineString', coordinates: typeof rdmtClLinea === 'function' ? rdmtClLinea(l) : l.pts.map(p => [p.lng, p.lat]) },   // (2-dic) por las calles cuando se tiene
       // (r11) cada línea con su grueso (w) y su orilla blanca (la de V1 ya andada va sin orilla)
-      properties: { c: l.color || '#1f6fe5', o: l.op == null ? .9 : l.op, w: +l.w || 4, wo: (+l.w || 4) + 3, oo: l.orilla === false ? 0 : (l.op == null ? .9 : l.op), oc: '#ffffff', g: 0 } }))
+      properties: { c: l.color || '#1f6fe5', o: l.op == null ? .9 : l.op, w: +l.w || 4, wo: (+l.w || 4) + 3, oo: l.orilla === false ? 0 : (l.op == null ? .9 : l.op), oc: '#ffffff', g: 0, d: l.dash ? 1 : 0 } }))
       // (r17b) un claro (amarillo, blanco…): su orilla es oscura (como las calles amarillas de Google Maps), de 1.25 px por cada lado y solo por
       // fuera (line-gap-width): debajo de la línea no hay nada oscuro, así el amarillo no se ensucia; también en lo ya andado
       .map(f => { const p = f.properties; if(rdmtClaro(p.c)){ p.oc = '#3a3d42'; p.g = p.w; p.wo = 1.25; p.oo = p.o; } return f; }) };
@@ -108183,6 +108189,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         m.addLayer({ id: 'rdmt-ruta', type: 'line', source: 'rdmt-ruta', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] } });
       }
     }catch(e){}
+    if(typeof rdmtClCapas === 'function' && m.getSource && m.getSource('rdmt-ruta')){ rdmtClCapas(m); rdmtClVueltas(); }   // (2-dic) flechitas, raya de puntos y vueltas
     if(typeof rdmtIrLinea === 'function') rdmtIrLinea();   // (r12) la raya de «Ir», encima
   }
   // los puntos: V = {color, num, lineas, modo, otro} de rdmtPintar. Un color por ruta (o por grupo); sin ruta, el gris claro.
@@ -109575,6 +109582,282 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     cambiarQuitar: rdmtCambiarQuitar, cambiarRegresar: rdmtCambiarRegresar, cambiarPasarA: rdmtCambiarPasarA, cambiarAgregar: rdmtCambiarAgregar, cambiarHtml: rdmtCambiarHtml,
     cambiarPie: rdmtCambiarPie, crFoto: rdmtCrFoto, crTotal: rdmtCrTotal, crPasarOpciones: rdmtCrPasarOpciones, crAgregarCands: rdmtCrAgregarCands, cambioBloque: rdmtCambioBloque,
     cambioMarcas: rdmtCambioMarcas, rutaCardSigue: rdmtRutaCardSigue, vistoHtml: rdmtVistoHtml };   // para las pruebas
+    // ==== (2-dic-2026) MAPA: QUIÉN TOMÓ EL NUEVO (A), LA RUTA SE ACOMODA CON LAS FOTOS (B), LAS RUTAS POR LAS CALLES (C) Y SUS VUELTAS (D) ====
+  // El dueño: «en el mapa ya se tiene que ver quién seleccionó ese nuevo trabajo y quién va a ir ahí y a qué distancia está»; «ya está
+  // tomando fotos ... pero no ha cambiado su ruta para ponerlo esa parada 1 y la parada 2»; «no se ve qué ruta toma ... como las calles que
+  // va a tomar»; «que ellos mismos puedan ver qué calle van a tener que girar si quieren acercarlo ... mejor y más profesional».
+  // Todo aparte (rdmtTm*, rdmtFr*, rdmtCl*); en lo de Faro solo enganches de una línea. Sin fr nuevo (A) o sin el aparato con Navegar (C, D)
+  // todo queda como antes: sin «Lo tomó» y con las rayas derechas.
+  Object.assign(IDI_DICC, {"LO TOMÓ": "TAKEN BY", "LO TOMÓ · {h}": "TAKEN · {h}", "Llega:": "Arrives:", "todavía no dice la hora": "no time yet", "{mi} · {min} en carro": "{mi} · {min} by car", "{mi} en línea recta": "{mi} in a straight line", "desde su último punto · {h}": "from their last location · {h}", "desde {c}": "from {c}", "desde donde está": "from where they are", "llega {h}": "arrives {h}", "Tiene peaje": "Has tolls", "Indicaciones": "Directions", "Esconder indicaciones": "Hide directions", "Buscando la ruta por las calles…": "Finding the route by street…", "Por {v}": "Via {v}", "{n} vueltas": "{n} turns"});
+  // ---- A) QUIÉN TOMÓ CADA TRABAJO NUEVO (fr nuevo: mapa_trabajos_tomados). Solo en la memoria. Sin la función (404): como antes. ----
+  async function rdmtTomadosCargar(){
+    if(RDMT.tmOk === false && Date.now() - (RDMT.tmAt || 0) < 600000) return false;
+    if(RDMT.tmOk === true && Date.now() - (RDMT.tmAt || 0) < 50000) return true;
+    RDMT.tmAt = Date.now();
+    try{
+      const r = await authFetch('/rest/v1/rpc/mapa_trabajos_tomados', { method: 'POST', headers: cloudHeaders(), body: '{}' });
+      if(r.status === 404 || r.status === 400){ RDMT.tmOk = false; RDMT.tomados = new Map(); return true; }
+      if(!r.ok) return false;
+      const x = await r.json(), m = new Map();
+      (Array.isArray(x) ? x : []).forEach(t => { if(t && t.card_id && !t.cerrado) m.set(String(t.card_id), { quien: String(t.quien || ''), user_id: String(t.user_id || ''), casual_id: String(t.casual_id || ''),
+        grupo: String(t.grupo || ''), grupo_id: String(t.grupo_id || ''), va_at: String(t.va_at || ''), llega: String(t.llega || '') }); });
+      RDMT.tomados = m; RDMT.tmOk = true; return true;
+    }catch(e){ return false; }
+  }
+  // el «va» de una tarjeta: lo de la plática (si este teléfono la tiene) con lo que dice la nube (quién, su cuenta, a qué hora, la llegada)
+  function rdmtTomadoJunta(va, id){
+    const t = RDMT.tomados && RDMT.tomados.get(String(id)); if(!t) return va;
+    const b = va || { grupo_id: t.grupo_id, quien_nombre: t.quien, grupo_nombre: t.grupo };
+    return Object.assign({}, b, { quien_nombre: b.quien_nombre || t.quien, grupo_nombre: b.grupo_nombre || t.grupo, grupo_id: b.grupo_id || t.grupo_id,
+      user_id: t.user_id, casual_id: t.casual_id, va_at: t.va_at, llega: t.llega });
+  }
+  // dónde anda hoy quien lo tomó: su último punto de hoy (fr-38, solo el manager) y, si no, el carrito de su grupo
+  function rdmtTomadoDonde(va, d){
+    try{
+      if(!va) return null;
+      const u = (RDMT.ubis || []).filter(x => x && va.user_id && x.id === va.user_id).sort((a, b) => b.at - a.at)[0];
+      if(u && cliPuntoOk(u.lat, u.lng)) return { lat: +u.lat, lng: +u.lng, at: u.at, dir: u.direccion || '' };
+      const s = va.grupo_id ? ((d && d.seguir) || []).find(x => x && x.gid === va.grupo_id) : null;
+      if(s && s.carro && cliPuntoOk(s.carro.lat, s.carro.lng)) return { lat: +s.carro.lat, lng: +s.carro.lng, at: s.carro.at || 0, dir: '' };
+    }catch(e){}
+    return null;
+  }
+  // la ventana del trabajo nuevo: «LO TOMÓ · 10:18 a. m.», quién y su grupo, a cuánto está (por las calles si se puede) y cuándo llega
+  function rdmtTomadoHtml(w, d){
+    if(!w || !w.va) return '';
+    const v = w.va, quien = rdmtCorto(v.quien_nombre) || v.grupo_nombre || '', g = rdmtGrupoDe(d, v.grupo_id), c = (g && g.color) || '#1f8a4c';
+    const p = rdmtSoyJefe() ? rdmtTomadoDonde(v, d) : null;
+    let dist = '';
+    if(p && cliPuntoOk(w.lat, w.lng)){
+      const cl = rdmtClDe(p, w), desde = p.dir ? rdmtF('desde {c}', { c: rdmtCalle(p.dir) }) : rdmtF('desde su último punto · {h}', { h: rdmtHoraC(p.at) });
+      const txt = cl ? rdmtF('{mi} · {min} en carro', { mi: rdmtMi(cl.m / 1609.344), min: rdmtClMin(cl.s) }) : rdmtF('{mi} en línea recta', { mi: rdmtMi(rdmtMillas(p, w)) });
+      dist = '<div class="rdmt-tm-r">' + rdmtSvg(RDMT_SV.nav, '#1f8a4c') + '<span><b>' + esc(txt) + '</b> <small>' + esc(desde) + '</small></span></div>';
+    }
+    const llega = v.llega ? '<b>' + esc(v.llega) + '</b>' : '<span class="rdmt-b ambar">' + esc(rdmtT('todavía no dice la hora')) + '</span>';
+    return '<div class="rdmt-tm"><div class="rdmt-tm-t">' + esc(v.va_at ? rdmtF('LO TOMÓ · {h}', { h: rdmtHora(v.va_at) }) : rdmtT('LO TOMÓ')) + '</div>'
+      + '<div class="rdmt-tm-q"><span class="rdmt-tm-av" style="background:' + esc(c) + '">' + esc((quien || '?').charAt(0).toUpperCase()) + '</span><span class="rdmt-tm-n"><b data-no-idioma>' + esc(quien) + '</b>'
+      + (v.grupo_nombre && v.grupo_nombre !== quien ? ' <small data-no-idioma>· ' + esc(v.grupo_nombre) + '</small>' : '') + '</span></div>'
+      + dist + '<div class="rdmt-tm-r">' + rdmtSvg(RDMT_SV.reloj, '#a35a00') + '<span>' + esc(rdmtT('Llega:')) + ' ' + llega + '</span></div></div>';
+  }
+  // la raya de puntos de quien lo tomó hasta el trabajo (solo el manager: es el que sabe dónde anda cada quien)
+  function rdmtTomadoLineas(V, d){
+    try{
+      if(!rdmtSoyJefe() || !V || !d) return;
+      (d.trabajos || []).forEach(w => {
+        if(w.tipo !== 'nuevo' || !w.va || !cliPuntoOk(w.lat, w.lng)) return;
+        const p = rdmtTomadoDonde(w.va, d); if(!p) return;
+        const g = rdmtGrupoDe(d, w.va.grupo_id);
+        V.lineas.push({ color: (g && g.color) || '#1f8a4c', pts: [{ lat: p.lat, lng: p.lng }, w], op: .95, w: 4, dash: 1, orilla: false });
+      });
+    }catch(e){}
+  }
+  // ---- B) LA RUTA SE ACOMODA CON LAS FOTOS (fr-49): fotos de CompanyCam EN la casa de una parada (a 250 m) = llegó ahí, con la cuenta que sea.
+  // Solo el manager (es el que ve las fotos). Una casa que va en dos rutas mandadas no se adivina. Sin grupo del día (nadie mandó su punto
+  // ni guardó hoja), la ruta tiene su propio «grupo» con el nombre y el color de la ruta (f:<llave>).
+  function rdmtFrRutas(RE, d){
+    try{
+      if(!rdmtSoyJefe() || !(RDMT.fotos || []).length || !d) return;
+      const porRuta = RE.map(e => rdmtCasasDe(d.trabajos, e.paradas)), cuenta = new Map();
+      porRuta.forEach(ws => ws.forEach(w => cuenta.set(w.k, (cuenta.get(w.k) || 0) + 1)));
+      d.seguir = d.seguir || []; d.gruposTodos = d.gruposTodos || [];
+      RE.forEach((e, i) => {
+        const fs = porRuta[i].filter(w => cuenta.get(w.k) === 1 && cliPuntoOk(w.lat, w.lng)).map(w => ({ w, f: rdmtFotosDe(w) })).filter(x => x.f && x.f.enCasa && (x.f.ultima || x.f.primera));
+        if(!fs.length) return;
+        if(!e.gid){ e.gid = 'f:' + e.key; if(!d.gruposTodos.some(g => g.id === e.gid)) d.gruposTodos.push({ id: e.gid, nombre: rdmtCorto(e.nombre || e.para || '') || rdmtT('Ruta'), color: '', foto: true }); }
+        let s = d.seguir.find(x => x && x.gid === e.gid);
+        if(!s){ s = { gid: e.gid, carro: null, hechas: [], aqui: null, van: [], sinPunto: true }; d.seguir.push(s); }
+        fs.forEach(({ w, f }) => { const at = f.primera || f.ultima; if(!s.hechas.some(h => h.k === w.k)) s.hechas.push({ k: w.k, at }); w.fue = true; w.vieja = false; });
+        s.hechas.sort((a, b) => a.at - b.at);
+        const u = fs.slice().sort((a, b) => (b.f.ultima || 0) - (a.f.ultima || 0))[0], ult = u.f.ultima || u.f.primera;
+        const ya = Math.max(s.carro ? +s.carro.at || 0 : 0, s.aqui ? +s.aqui.llego || 0 : 0);
+        if(ult >= ya){ s.aqui = { k: u.w.k, llego: u.f.primera || ult, fotos: true }; s.carro = { lat: +u.w.lat, lng: +u.w.lng, at: ult, k: u.w.k }; s.porFotos = true; }
+      });
+    }catch(e){ console.warn('rdmtFrRutas', e); }
+  }
+  // el color del «grupo» de una ruta que salió solo por fotos: el de su ruta (para el carrito y lo andado)
+  function rdmtFrColor(RT, d){
+    try{ (RT || []).forEach(r => { if(!r || !r.gid || String(r.gid).slice(0, 2) !== 'f:') return; const g = ((d && d.gruposTodos) || []).find(x => x.id === r.gid); if(g) g.color = r.color; }); }catch(e){}
+  }
+  // EL ORDEN DE LA RUTA MANDADA: lo ya hecho hoy (en el orden en que llegó), luego donde está ahora, luego lo que falta (en su orden). Así la
+  // casa donde está es la 1 si llegó ahí primero (el dueño: «ponerlo esa parada 1 y la parada 2»). Se acuerda del orden de antes (base0).
+  function rdmtFrOrden(RE, d){
+    try{
+      (RE || []).forEach(e => {
+        const s = e.gid ? ((d && d.seguir) || []).find(x => x && x.gid === e.gid) : null; if(!s || !Array.isArray(e.ws) || e.ws.length < 2) return;
+        const ks = e.ws.map(w => w.k), hechas = (s.hechas || []).slice().sort((a, b) => a.at - b.at).map(h => h.k).filter(k => ks.includes(k) && (!s.aqui || k !== s.aqui.k));
+        const aqui = s.aqui && ks.includes(s.aqui.k) ? [s.aqui.k] : [];
+        const orden = hechas.concat(aqui, ks.filter(k => !hechas.includes(k) && !aqui.includes(k)));
+        if(orden.join('|') === ks.join('|')) return;
+        const porK = new Map(e.ws.map(w => [w.k, w])); e.base0 = ks; e.ws = orden.map(k => porK.get(k));
+        if(Array.isArray(e.rem)) e.rem = e.ws.filter(w => e.rem.includes(w));
+      });
+    }catch(e){ console.warn('rdmtFrOrden', e); }
+  }
+  // ---- C) LAS RUTAS POR LAS CALLES: cada tramo (de un punto al que sigue) se le pide a Apple con Navegar.route (lo mismo que «Ir»), uno a la
+  // vez, sin estorbarle a «Ir» (con «Ir» abierto no se pide nada) y despacio (Apple frena si se le pide mucho). Se guarda solo en la memoria
+  // (las casas nunca quedan en el teléfono). Sin Navegar (la compu, el aparato viejo): la raya derecha de siempre.
+  var RDMT_CL = { cache: new Map(), cola: [], va: false, CADA_MS: 2500, ESPERA_ERR_MS: 300000, MAX: 400, MAX_COLA: 80, repintar: 0 };
+  const rdmtClLlave = (a, b) => (+a.lat).toFixed(4) + ',' + (+a.lng).toFixed(4) + '>' + (+b.lat).toFixed(4) + ',' + (+b.lng).toFixed(4);
+  const rdmtClMin = s => { const m = Math.max(1, Math.round((+s || 0) / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
+  // la ruta por las calles de a hasta b (o null mientras no está; la pide si hace falta)
+  function rdmtClDe(a, b){
+    if(!a || !b || !cliPuntoOk(a.lat, a.lng) || !cliPuntoOk(b.lat, b.lng)) return null;
+    const k = rdmtClLlave(a, b), c = RDMT_CL.cache.get(k);
+    if(c && c.ok) return c;
+    if(c && (c.pend || Date.now() - c.t < RDMT_CL.ESPERA_ERR_MS)) return null;
+    if(rdmtMillas(a, b) * 1609.344 < 60) return null;   // ya está ahí: no hay calle que pedir
+    if(typeof rdmtIrN !== 'function' || !rdmtIrN() || RDMT_CL.cola.length >= RDMT_CL.MAX_COLA) return null;
+    RDMT_CL.cache.set(k, { pend: true, t: Date.now() });
+    RDMT_CL.cola.push({ k, a: { lat: +a.lat, lng: +a.lng }, b: { lat: +b.lat, lng: +b.lng } });
+    rdmtClBomba();
+    return null;
+  }
+  function rdmtClBomba(){
+    if(RDMT_CL.va || !RDMT_CL.cola.length) return;
+    const N = typeof rdmtIrN === 'function' ? rdmtIrN() : null;
+    if(!N){ RDMT_CL.cola.forEach(x => RDMT_CL.cache.delete(x.k)); RDMT_CL.cola = []; return; }
+    if(RDMT.ir){ clearTimeout(RDMT_CL.tm); RDMT_CL.tm = setTimeout(rdmtClBomba, 5000); return; }   // «Ir» manda: no se le pide nada a Apple mientras
+    if(!document.getElementById('rdMapa')){ RDMT_CL.cola.forEach(x => RDMT_CL.cache.delete(x.k)); RDMT_CL.cola = []; return; }   // ya salió del mapa
+    const x = RDMT_CL.cola.shift(); RDMT_CL.va = true;
+    Promise.resolve().then(() => N.route({ toLat: x.b.lat, toLng: x.b.lng, fromLat: x.a.lat, fromLng: x.a.lng, timeoutMs: 15000 })).then(r => {
+      if(!r || !Array.isArray(r.coords) || r.coords.length < 2) throw { code: 'sin_ruta' };
+      RDMT_CL.cache.set(x.k, { ok: true, coords: r.coords, s: +r.seconds || 0, m: +r.meters || 0, via: String(r.via || ''), tolls: r.tolls === true, steps: Array.isArray(r.steps) ? r.steps : [], r, at: Date.now() });
+      if(RDMT_CL.cache.size > RDMT_CL.MAX){ const viejo = RDMT_CL.cache.keys().next().value; RDMT_CL.cache.delete(viejo); }
+      rdmtClRepintar();
+    }).catch(e => {
+      if(e && e.code === 'reemplazada'){ RDMT_CL.cache.delete(x.k); return; }   // «Ir» pidió la suya encima: se vuelve a pedir después
+      RDMT_CL.cache.set(x.k, { err: true, t: Date.now() });
+    }).finally(() => { RDMT_CL.va = false; clearTimeout(RDMT_CL.tm); RDMT_CL.tm = setTimeout(rdmtClBomba, RDMT_CL.CADA_MS); });
+  }
+  // llegó una ruta: se vuelven a poner las rayas (barato) y, si hay una ventana con millas o vueltas abierta, se vuelve a pintar
+  function rdmtClRepintar(){
+    clearTimeout(RDMT_CL.repintar);
+    RDMT_CL.repintar = setTimeout(() => {
+      try{ rdmtLinea(RDMT.lineas); rdmtClVueltas(); }catch(e){}
+      try{ if(RDMT.ven && (RDMT.ven.tipo === 'casa' || RDMT.ven.tipo === 'nuevo')){ RDMT.firma = ''; rdmtPintar(); } }catch(e){}
+    }, 500);
+  }
+  // las coordenadas de una raya: por las calles donde ya se tiene el tramo; derecha donde todavía no (y se pide)
+  function rdmtClLinea(l){
+    const pts = (l && l.pts) || [], out = [];
+    const pon = c => { const u = out[out.length - 1]; if(!u || u[0] !== c[0] || u[1] !== c[1]) out.push(c); };
+    for(let i = 0; i < pts.length; i++){
+      const b = pts[i]; if(!b) continue;
+      if(i === 0 || l.recto){ pon([+b.lng, +b.lat]); continue; }
+      const c = rdmtClDe(pts[i - 1], b);
+      if(c) c.coords.forEach(pon); else pon([+b.lng, +b.lat]);
+    }
+    return out;
+  }
+  // las capas de más: las flechitas de hacia dónde se va (solo en lo que falta) y la raya de puntos de quien va al trabajo nuevo
+  function rdmtClCapas(m){
+    try{
+      if(!m.hasImage('rdmt-cl-flecha')){
+        const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');
+        g.strokeStyle = '#ffffff'; g.lineWidth = 4.5; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(11, 8); g.lineTo(20, 16); g.lineTo(11, 24); g.stroke();
+        m.addImage('rdmt-cl-flecha', { width: 32, height: 32, data: g.getImageData(0, 0, 32, 32).data }, { pixelRatio: 2 });
+      }
+      const sinPuntos = ['!=', ['get', 'd'], 1];
+      ['rdmt-ruta', 'rdmt-ruta-orilla'].forEach(id => { if(m.getLayer(id) && !m.getFilter(id)) m.setFilter(id, sinPuntos); });   // la de puntos va en su capa
+      const antes = m.getLayer('rdmt-ir-orilla') ? 'rdmt-ir-orilla' : (m.getLayer('rdmt-ir') ? 'rdmt-ir' : undefined);   // la raya de «Ir» sigue encima
+      if(!m.getLayer('rdmt-ruta-va')) m.addLayer({ id: 'rdmt-ruta-va', type: 'line', source: 'rdmt-ruta', filter: ['==', ['get', 'd'], 1], layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'c'], 'line-width': 4.5, 'line-opacity': ['get', 'o'], 'line-dasharray': [1.1, 1.4] } }, antes);
+      if(!m.getLayer('rdmt-ruta-flechas')) m.addLayer({ id: 'rdmt-ruta-flechas', type: 'symbol', source: 'rdmt-ruta', filter: ['all', ['>=', ['get', 'o'], .8], ['!=', ['get', 'd'], 1]],
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': 80, 'icon-image': 'rdmt-cl-flecha', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 9, .7, 15, 1.1] } }, antes);
+      if(m.__rdmtCl !== true){ m.__rdmtCl = true; m.on('moveend', () => { try{ rdmtClVueltas(); }catch(e){} }); }   // al acercar o mover: las vueltas que se ven
+    }catch(e){}
+  }
+  // ---- D) LAS VUELTAS: al acercar el mapa (zoom 13.5 o más) cada vuelta de lo que falta sale con su flecha y su calle; en la casa, el resumen
+  // (minutos, millas, a qué hora llega, por dónde, si tiene peaje) y «Indicaciones» (la lista; tocar una vuelta lleva el mapa a esa esquina).
+  const RDMT_CL_ZOOM = 13.5;
+  // los tramos de lo que falta que se ven hoy en el mapa (con su ruta de Apple)
+  function rdmtClTramos(){
+    const out = [];
+    (RDMT.lineas || []).forEach(l => { if(!l || !l.pts || l.pts.length < 2 || l.dash || (l.op != null && l.op < .8)) return;
+      for(let i = 1; i < l.pts.length; i++){ const a = l.pts[i - 1], b = l.pts[i]; if(!a || !b || !cliPuntoOk(a.lat, a.lng) || !cliPuntoOk(b.lat, b.lng)) continue;
+        const c = RDMT_CL.cache.get(rdmtClLlave(a, b)); if(c && c.ok) out.push({ a, b, c, color: l.color }); } });
+    return out;
+  }
+  function rdmtClGiro(c){ try{ if(!c.nav) c.nav = irCargar(c.r, null); return c.nav; }catch(e){ return null; } }
+  function rdmtClVueltas(){
+    const m = RDMT.mapa, gl = window.maplibregl; if(!m || !gl) return;
+    let z = 0; try{ z = m.getZoom(); }catch(e){}
+    const quitar = () => { (RDMT.clMarcas || []).forEach(x => { try{ x.remove(); }catch(e){} }); RDMT.clMarcas = []; RDMT.clFirma = ''; };
+    if(z < RDMT_CL_ZOOM || RDMT.ir){ if((RDMT.clMarcas || []).length) quitar(); return; }
+    let b = null; try{ b = m.getBounds(); }catch(e){}
+    const vs = [];
+    rdmtClTramos().forEach(t => { const nav = rdmtClGiro(t.c), st = t.c.steps || [];
+      st.forEach((s, i) => { if(!s || !cliPuntoOk(s.lat, s.lng) || i === st.length - 1) return; if(b && !b.contains([+s.lng, +s.lat])) return;
+        const p = nav && nav.pasos ? nav.pasos.find(x => x.text === String(s.text || '').trim()) : null;
+        vs.push({ lat: +s.lat, lng: +s.lng, text: String(s.text || ''), giro: (p && p.giro) || 'recto', color: t.color }); }); });
+    const lista = vs.slice(0, 14), firma = lista.map(v => v.lat.toFixed(5) + v.lng.toFixed(5) + v.giro).join('|') + '#' + (z >= 15 ? 'g' : 'c');
+    if(firma === RDMT.clFirma) return;
+    quitar(); RDMT.clFirma = firma;
+    lista.forEach(v => {
+      const el = document.createElement('div'); el.className = 'rdmt-cl-v'; el.style.setProperty('--c', v.color || '#1f6fe5');
+      el.innerHTML = '<span class="rdmt-cl-pt"></span><span class="rdmt-cl-chip"><i>' + rdmtSvg(RDMT_IR_SV[v.giro] || RDMT_IR_SV.recto, '#fff') + '</i><span data-no-idioma>' + esc(v.text) + '</span></span>';
+      RDMT.clMarcas.push(new gl.Marker({ element: el, anchor: 'center' }).setLngLat([v.lng, v.lat]).addTo(m));
+    });
+  }
+  // el resumen en la ventana de la casa: el tramo que llega a ESTA casa en lo que falta (de la casa de antes o de donde va el carrito)
+  function rdmtClTramoA(w){
+    let t = null;
+    (RDMT.lineas || []).forEach(l => { if(t || !l || !l.pts || l.dash || (l.op != null && l.op < .8)) return;
+      const i = l.pts.findIndex(p => p && p.k === w.k); if(i > 0) t = { a: l.pts[i - 1], b: l.pts[i] }; });
+    return t;
+  }
+  function rdmtClCasaHtml(w){
+    try{
+      if(!w || !cliPuntoOk(w.lat, w.lng) || typeof rdmtIrN !== 'function' || !rdmtIrN()) return '';
+      const t = rdmtClTramoA(w); if(!t) return '';
+      const c = rdmtClDe(t.a, t.b);
+      if(!c) return '<p class="rdmt-cl-busca">' + esc(rdmtT('Buscando la ruta por las calles…')) + '</p>';
+      const desde = t.a.k ? rdmtF('desde {c}', { c: rdmtCorto(t.a.cliente) || rdmtCalle(t.a.direccion) }) : rdmtT('desde donde está');
+      const llega = new Date(Date.now() + c.s * 1000), abierto = RDMT.clInd === w.k;
+      let h = '<div class="rdmt-cl-res"><div class="rdmt-cl-r1"><b>' + esc(rdmtClMin(c.s)) + '</b><span>' + esc(rdmtMi(c.m / 1609.344) + ' · ' + rdmtF('llega {h}', { h: rdtjHora12(llega) })) + '<br>' + esc(desde) + '</span></div>'
+        + '<div class="rdmt-cl-via">' + (c.via ? '<span data-no-idioma>' + esc(rdmtF('Por {v}', { v: c.via })) + '</span>' : '') + (c.tolls ? '<span class="peaje">' + esc(rdmtT('Tiene peaje')) + '</span>' : '') + '</div>'
+        + '<button type="button" class="rdmt-cl-ind' + (abierto ? ' on' : '') + '" data-rdmt-clind="' + esc(w.k) + '" aria-expanded="' + abierto + '">' + esc(rdmtT(abierto ? 'Esconder indicaciones' : 'Indicaciones')) + (c.steps.length ? ' · ' + esc(rdmtF('{n} vueltas', { n: c.steps.length })) : '') + '</button>';
+      if(abierto){ const nav = rdmtClGiro(c);
+        h += '<div class="rdmt-cl-pasos">' + (c.steps || []).map((s, i) => { const p = nav && nav.pasos ? nav.pasos[i] : null, giro = (p && p.giro) || (i === c.steps.length - 1 ? 'destino' : 'recto');
+          return '<button type="button" class="rdmt-cl-paso" data-rdmt-clpaso="' + i + '" data-rdmt-clk="' + esc(w.k) + '"><i>' + rdmtSvg(RDMT_IR_SV[giro] || RDMT_IR_SV.recto, '#1f5fd6') + '</i><span data-no-idioma>' + esc(String(s.text || '')) + '</span><small>' + (i < c.steps.length - 1 && c.steps[i + 1] ? esc(irPies(+c.steps[i + 1].meters || 0)) : '') + '</small></button>'; }).join('') + '</div>'; }
+      return h + '</div>';
+    }catch(e){ return ''; }
+  }
+  // tocar «Indicaciones» o una vuelta (antes que los demás botones del mapa)
+  document.addEventListener('click', e => {
+    const t = e.target && e.target.closest ? e.target : null; if(!t || !t.closest('#rdMapa')) return;
+    const b = t.closest('[data-rdmt-clind]'), p = t.closest('[data-rdmt-clpaso]');
+    if(!b && !p) return;
+    e.preventDefault(); e.stopPropagation();
+    if(b){ const k = b.dataset.rdmtClind; RDMT.clInd = RDMT.clInd === k ? '' : k; RDMT.firma = ''; rdmtPintar(); return; }
+    const w = ((RDMT.ultimo || {}).trabajos || []).find(x => x.k === p.dataset.rdmtClk), tr = w ? rdmtClTramoA(w) : null, c = tr ? rdmtClDe(tr.a, tr.b) : null, s = c && c.steps[+p.dataset.rdmtClpaso];
+    if(!s || !cliPuntoOk(s.lat, s.lng) || !RDMT.mapa) return;
+    [...document.querySelectorAll('#rdMapa .rdmt-cl-paso.on')].forEach(x => x.classList.remove('on')); p.classList.add('on');
+    try{ const root = document.getElementById('rdMapa'), ven = root && root.querySelector('.rdmt-ven:not([hidden])'), H = root ? root.clientHeight : 0, top = ven ? Math.max(80, ven.offsetTop) : H;
+      RDMT.mapa.easeTo({ center: [+s.lng, +s.lat], zoom: Math.max(16, RDMT.mapa.getZoom()), offset: [0, -Math.max(0, (H - top) / 2)], duration: (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 0 : 500 }); }catch(er){}   // la esquina, arriba de la ventana
+  }, true);
+  (function(){
+    const st = document.createElement('style'); st.id = 'rdmt-cl-estilo';
+    st.textContent = '#rdMapa .rdmt-tm{border:1.5px solid #9fdcb6;background:#f1fbf4;border-radius:14px;padding:10px 12px;margin:2px 0 10px}'
+      + '#rdMapa .rdmt-tm-t{font:800 12px "Avenir Next",var(--sf),sans-serif;letter-spacing:.6px;color:#1f8a4c}'
+      + '#rdMapa .rdmt-tm-q{display:flex;align-items:center;gap:10px;margin-top:6px}#rdMapa .rdmt-tm-av{width:34px;height:34px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font:800 15px "Avenir Next",var(--sf),sans-serif;flex:0 0 auto}'
+      + '#rdMapa .rdmt-tm-n b{font:800 17px "Avenir Next",var(--sf),sans-serif}#rdMapa .rdmt-tm-n small{color:#6b7178;font:600 14px "Avenir Next",var(--sf),sans-serif}'
+      + '#rdMapa .rdmt-tm-r{display:flex;align-items:flex-start;gap:8px;margin-top:8px;font:600 14px/1.35 "Avenir Next",var(--sf),sans-serif;color:#30353a}#rdMapa .rdmt-tm-r .rdmt-i{flex:0 0 auto;width:18px;height:18px}#rdMapa .rdmt-tm-r small{color:#6b7178;font-weight:500;white-space:normal}#rdMapa .rdmt-tm-r > span{flex:1;min-width:0;overflow-wrap:anywhere}'
+      + '#rdMapa .rdmt-cl-res{margin:4px 0 8px}#rdMapa .rdmt-cl-r1{display:flex;align-items:center;gap:12px}#rdMapa .rdmt-cl-r1 b{font:800 26px/1 "Avenir Next",var(--sf),sans-serif;color:#1f8a4c;white-space:nowrap}'
+      + '#rdMapa .rdmt-cl-r1 span{font:600 14px/1.3 "Avenir Next",var(--sf),sans-serif;color:#5b6168}'
+      + '#rdMapa .rdmt-cl-via{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}#rdMapa .rdmt-cl-via span{font:700 12.5px "Avenir Next",var(--sf),sans-serif;padding:3px 8px;border-radius:7px;background:#eef0f2;color:#3b4046}#rdMapa .rdmt-cl-via span.peaje{background:#fff1dc;color:#a35a00}'
+      + '#rdMapa .rdmt-cl-ind{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border-radius:12px;border:1.5px solid #c9d6ee;background:#fff;color:#1f5fd6;font:700 15px "Avenir Next",var(--sf),sans-serif;cursor:pointer}'
+      + '#rdMapa .rdmt-cl-ind.on{background:#f3f7ff}#rdMapa .rdmt-cl-busca{margin:4px 0 8px;color:#6b7178;font:600 13px "Avenir Next",var(--sf),sans-serif}'
+      + '#rdMapa .rdmt-cl-pasos{margin-top:6px}#rdMapa .rdmt-cl-paso{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:8px 4px;border:0;border-bottom:1px solid #eceef1;background:none;text-align:left;cursor:pointer;color:#14171a}'
+      + '#rdMapa .rdmt-cl-paso.on{background:#f3f7ff;border-radius:12px}#rdMapa .rdmt-cl-paso i{width:34px;height:34px;border-radius:10px;background:#eef3ff;display:flex;align-items:center;justify-content:center;flex:0 0 auto}'
+      + '#rdMapa .rdmt-cl-paso span{flex:1;font:700 15px/1.25 "Avenir Next",var(--sf),sans-serif}#rdMapa .rdmt-cl-paso small{font:700 13px "Avenir Next",var(--sf),sans-serif;color:#6b7178;white-space:nowrap}'
+      + '#rdMapa .rdmt-cl-v{position:relative;width:12px;height:12px;pointer-events:none}#rdMapa .rdmt-cl-pt{position:absolute;inset:0;border-radius:50%;background:#fff;border:3px solid var(--c);box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,.3)}'
+      + '#rdMapa .rdmt-cl-chip{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;max-width:220px;background:#fff;border-radius:10px;padding:3px 8px 3px 3px;box-shadow:0 2px 8px rgba(0,0,0,.28);font:700 12px/1.2 "Avenir Next",var(--sf),sans-serif;color:#1b1e22;white-space:nowrap}'
+      + '#rdMapa .rdmt-cl-chip span{overflow:hidden;text-overflow:ellipsis}#rdMapa .rdmt-cl-chip i{width:22px;height:22px;border-radius:7px;background:var(--c);display:flex;align-items:center;justify-content:center;flex:0 0 auto}#rdMapa .rdmt-cl-chip i .rdmt-i{width:15px;height:15px}';
+    document.head.appendChild(st);
+  })();
+
   /*RD-MAPA:FIN*/
   // ===================== LUMI_BOTONES_CHAT_BEGIN (21-nov-2026, agente Botones) =====================
   // Su pedido: "Debajo de cada mensaje o petición que Lumi me mande en el chat, yo pueda decir 'Sí, mándaselo' o 'No'... si me dice
