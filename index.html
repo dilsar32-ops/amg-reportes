@@ -22959,7 +22959,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R640';
+  const APP_BUILD = '2026-12-02-R641';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -118333,11 +118333,11 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       let m; try{ m = JSON.parse(ev.data); }catch(e){ return; } if(!m || m.topic !== VIVO_TEMA) return;
       const p = m.payload || {};
       if(m.event === 'system'){
-        if(p.extension === 'postgres_changes' && p.status === 'ok'){ VIVO.ok = true; VIVO.intentos = 0; msgVivoTraer(true); }   // conectado: una lectura completa por si algo llegó mientras tanto
-        else if(p.status === 'error'){ VIVO.ok = false; VIVO.no = Date.now(); msgVivoCerrar(); }
+        if(p.extension === 'postgres_changes' && p.status === 'ok'){ VIVO.ok = true; VIVO.intentos = 0; VIVO.malas = 0; msgVivoTraer(true); }   // conectado: una lectura completa por si algo llegó mientras tanto
+        else if(p.status === 'error') msgVivoFallo();
         return;
       }
-      if(m.event === 'phx_reply' && p.status && p.status !== 'ok'){ VIVO.ok = false; VIVO.no = Date.now(); msgVivoCerrar(); return; }
+      if(m.event === 'phx_reply' && p.status && p.status !== 'ok'){ msgVivoFallo(); return; }
       if(m.event === 'phx_error' || m.event === 'phx_close'){ VIVO.ok = false; return; }
       if(m.event === 'postgres_changes'){ const d = p.data || {}; msgVivoTraer(!(d.table === 'mensajes' && d.type === 'INSERT')); }
     };
@@ -118348,6 +118348,13 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const espera = Math.min(60000, 1000 * Math.pow(2, VIVO.intentos++));   // 1 s, 2 s, 4 s... hasta 1 min
       VIVO.reabrir = setTimeout(() => { VIVO.reabrir = null; msgVivoAbrir(); }, espera);
     };
+  }
+  // (R641) la nube dijo que no (casi siempre una sesión vieja que la app renueva en seguida): se vuelve a intentar en 3, 6, 9... s;
+  // después de 5 seguidas, en 10 min (sin fr-55). Mientras tanto, el reloj de siempre.
+  function msgVivoFallo(){
+    VIVO.ok = false; VIVO.malas = (VIVO.malas || 0) + 1; msgVivoCerrar();
+    if(VIVO.malas >= 5){ VIVO.no = Date.now(); VIVO.malas = 0; return; }
+    VIVO.reabrir = setTimeout(() => { VIVO.reabrir = null; msgVivoAbrir(); }, Math.min(60000, 3000 * VIVO.malas));
   }
   // un aviso: un mensaje nuevo se trae ya (solo lo nuevo); un cambio (editado, borrado, palomitas, reacción) trae la lista completa,
   // máx. una vez cada 5 s. Varios avisos juntos = una sola lectura.
