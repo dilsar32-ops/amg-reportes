@@ -5215,6 +5215,17 @@ body.med-pp-abierto{overflow:hidden;}
 @keyframes vh-entra{from{opacity:0;}}
 @keyframes vh-sube{from{transform:translateY(24px); opacity:0;}}
 @media (prefers-reduced-motion:reduce){.vh-velo, .vh-caja{animation:none;} .vh-b:active{transform:none;}}
+/* (R632) la misma hoja cuando el MANAGER se sale de un labor log que cambio: negro y azul de manager, no rojo (solo con .vh-mgr) */
+html body .vh-velo.vh-mgr{background:rgba(0,0,0,.62);}
+html body .vh-velo.vh-mgr .vh-caja{background:linear-gradient(180deg, #111318 0, #0b0c0f calc(12*var(--rdu)), #07080a 100%) padding-box, linear-gradient(180deg, #4a95ff 0%, #106efa 45%, #0b4fc0 100%) border-box; box-shadow:0 0 calc(12*var(--rdu)) rgba(16,110,250,.32), 0 calc(8*var(--rdu)) calc(28*var(--rdu)) rgba(0,0,0,.7);}
+html body .vh-velo.vh-mgr .vh-ico{background:linear-gradient(180deg, #121a2a, #0b0c0f); border-color:rgba(16,110,250,.5);}
+html body .vh-velo.vh-mgr .vh-ico svg{stroke:#4a95ff;}
+html body .vh-velo.vh-mgr .vh-t{font:600 calc(18*var(--rdu))/calc(23*var(--rdu)) "Avenir Next", var(--sf); color:#fff;}
+html body .vh-velo.vh-mgr .vh-quien{font:500 calc(13.4*var(--rdu))/calc(18*var(--rdu)) "Avenir Next", var(--sf); color:#8fb8ff;}
+html body .vh-velo.vh-mgr .vh-p{font:400 calc(13.4*var(--rdu))/calc(19*var(--rdu)) "Avenir Next", var(--sf); color:#c9ccd3;}
+html body .vh-velo.vh-mgr .vh-si{border:0; background:#106efa; color:#fff; box-shadow:0 0 calc(12*var(--rdu)) rgba(16,110,250,.4);}
+html body .vh-velo.vh-mgr .vh-no{border:1px solid rgba(16,110,250,.6); background:rgba(16,110,250,.08); color:#8fb8ff;}
+html body .vh-velo.vh-mgr .vh-seguir{border:1px solid #3a3d44; background:#0b0c0f; color:#fff;}
 
 /* (R120) "Enviado al manager" por la puerta de RD: la tarjeta de la app (borde rojo de degradado), la palomita verde con su luz y el botón rojo */
 #enviadoBox.rd{background:rgba(0,0,0,.66);}
@@ -20314,9 +20325,13 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     // (16-nov-2026) El manager dentro del formulario (Nuevo o Cambiar turnos): salir del paso 1 lo regresa a la lista de
     // donde entró (o al reporte que estaba cambiando), no a la portada de Manager. El borrador no se borra.
     if(b && b.dataset.alMenu === '1' && tab === 'labor' && laborFormOpen && SIDE === 'manager' && document.body.classList.contains('mgr')){
-      laborFormOpen = false; goStep('labor', 0);
-      if(openLogId !== null){ try{ showConversion(); mostrarLogAbierto(); }catch(x){} } else { try{ renderInbox(); }catch(x){} }
-      try{ const m = document.querySelector('main'); if(m) m.scrollTop = 0; window.scrollTo(0, 0); }catch(x){}
+      const alPanel = () => {
+        laborFormOpen = false; goStep('labor', 0);
+        if(openLogId !== null){ try{ showConversion(); mostrarLogAbierto(); }catch(x){} } else { try{ renderInbox(); }catch(x){} }
+        try{ const m = document.querySelector('main'); if(m) m.scrollTop = 0; window.scrollTo(0, 0); }catch(x){}
+      };
+      if(mggGuardia(alPanel)) return;   // (R632) cambió el labor log y no lo guardó: se le pregunta antes de volver al panel
+      alPanel();
       return;
     }
     if(b && b.dataset.alMenu === '1') return goBack();
@@ -22835,6 +22850,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     };
     // (24 oct, R33) Quién lo llenó: solo viaja cuando es el manager (sin "lr" = Crew Leader, como todos los de antes).
     if(formKind() !== 'mudanza' && laborRol() === 'manager') p.lr = 'manager';
+    // (R632) «Compuesto por el manager»: la hora se queda al volver a guardar el mismo reporte (solo el manager, nunca la cuadrilla)
+    try{ if(loadedMc && window.laborEditandoRecibido && window.laborEditandoRecibido()) p.mc = loadedMc; }catch(e){}
     if(formKind() === 'mudanza' && typeof AMG_CLIENTS !== 'undefined'){ const cc = AMG_CLIENTS.find(x => x && amgKey(x.name) === amgKey($('#l-team').value)); if(cc && cc.id) p.cid = String(cc.id); }
     if(lockedRate){ p.r = { d:lockedRate.rateDay, n:lockedRate.rateNight,
                            c:lockedRate.cutoff, e:lockedRate.cutoffEnd };
@@ -22866,10 +22883,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     loadPayload(JSON.parse(json), 'restauracion');
   }
   let loadedTr = '';                       // Camion de un reporte viejo: ya no hay casilla, pero lo guardado se respeta
+  let loadedMc = '';                       // (R632) cuándo lo compuso el manager (payload.mc), tal cual venía
   function loadPayload(d, kind){
     laborContinuityReview = d?.continuity_review || null;
     openLogHadRate = !!(d && d.r && d.r.d != null);
     loadedTr = (d && d.tr) ? String(d.tr) : '';
+    loadedMc = (d && d.mc) ? String(d.mc) : '';
     kind = (kind === 'mudanza') ? 'mudanza' : 'restauracion';
     if($('#l-kind')) $('#l-kind').value = kind;
     d = d || {};
@@ -22932,7 +22951,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R631';
+  const APP_BUILD = '2026-12-02-R632';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -28779,6 +28798,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     html += `<div class="convempresa">` + (mg
       ? `AMG MOVING &middot; reporte de mudanza`
       : `RESTORATION DOCTOR &middot; labor log`) + `</div>`;
+    if(openLogId !== null){ const mr = mggMarcaHtml(openLogRow()); if(mr) html += `<div class="conv-mgg">${mr}</div>`; }   // (R632) «Compuesto por el manager», solo aquí y en la lista
     const cfgC = ratesInForce(); if(cfgC && cfgC.fixed > 0 && $$('.shift-card', shiftsContainer).length){ total += +cfgC.fixed; html += `<div class="line"><span>Precio fijo por mudanza</span><span>$${(+cfgC.fixed).toFixed(2)}</span></div>`; }
     $$('.shift-card', shiftsContainer).forEach((card,i)=>{
       const m = shiftMath(card);
@@ -28849,6 +28869,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Abre el formulario parado EN LOS TURNOS. El panel del manager (con
   // Guardar cambios) sigue abajo: cambia arriba, baja y guarda.
   $('#convEdit').addEventListener('click', ()=>{
+    if(!mggBase || mggBase.id !== String(openLogId)) mggTomar(openLogRow());   // (R632)
     laborFormOpen = true;
     const i = laborPasoTurnos();                 // (R33) restauración: el paso 1; mudanza: Turnos
     goStep('labor', i >= 0 ? i : 0);
@@ -28859,6 +28880,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (R581) El guardado del reporte abierto es UNA funcion: la usa el boton del panel y el de abajo del formulario.
   async function convGuardar(){
     if(!openLogId) return false;
+    const compuso = mggCambio();   // (R632) antes de congelar el precio: eso no es "componer"
     if(!(await laborConfirmContinuity())) return;
     const btn = $('#convSave'); const old = btn.textContent;
     btn.textContent = 'Guardando…'; btn.disabled = true;
@@ -28881,16 +28903,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         body: JSON.stringify({
           crew_leader: ($('#l-leader').value||'').trim() || null,
           log_date:    $('#l-date').value || null,
-          payload:     buildPayload()
+          payload:     Object.assign(buildPayload(), compuso ? { mc: new Date().toISOString() } : {})   // (R632) la hora en que lo compuso el manager
         })
       });
       if(!res.ok) throw new Error('HTTP '+res.status);
       const saved = await res.json();
       if(!Array.isArray(saved) || !saved.length) throw new Error('no se guardo');
+      loadedMc = (saved[0].payload && saved[0].payload.mc) ? String(saved[0].payload.mc) : '';
       const row = currentInboxRows().find(r=>String(r.id)===String(openLogId));
       if(row){ row.payload = saved[0].payload; row.crew_leader = saved[0].crew_leader; renderInbox(); }
       if(saved[0].work_kind === 'mudanza' && (saved[0].client_id || (row && row.client_id))){ try{ await syncShiftExpenses(saved[0].client_id || row.client_id, saved[0].payload, 'mudanza', saved[0].log_date, true); }catch(e){} }
       openLogHadRate = !!(lockedRate);                                   // ya quedo congelado en la fila
+      mggTomar(saved[0]);                                                // (R632) lo guardado es lo nuevo: ya no hay nada sin guardar
       showConversion();
       btn.textContent = 'Guardado ✓';
       setTimeout(()=>{ btn.textContent = old; btn.disabled = false; }, 2000);
@@ -28916,6 +28940,80 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     try{ showConversion(); mostrarLogAbierto(); }catch(e){}
     return true;
   };
+
+  // ===================== (R632, 2-dic-2026) EL MANAGER CAMBIA UN LABOR LOG Y SE QUIERE IR SIN GUARDAR =====================
+  // Abre un labor log que le mandó la cuadrilla, toca «Cambiar turnos», cambia algo (nombres, horas, fecha, líder...) y se va:
+  // antes se salía callado y el cambio se quedaba a medias. Ahora sale la hoja de siempre (rdsalHoja), en azul de manager:
+  // Guardar y salir / Salir sin guardar / Seguir aquí. Sin cambios no pregunta nada.
+  // Lo guardado = la firma { líder, fecha, buildPayload() } de cuando se abrió, y otra vez después de cada Guardar.
+  let mggBase = null;   // { id, firma, payload (la fila guardada), kind, lider }
+  function mggFirma(){
+    const p = buildPayload(); delete p.continuity_review; delete p.mc;   // la revisión de ausencias y la marca no son "cambios"
+    return JSON.stringify({ l: (($('#l-leader') || {}).value || '').trim(), d: ($('#l-date') || {}).value || '', p });
+  }
+  function mggTomar(row){
+    try{
+      if(openLogId === null){ mggBase = null; return; }
+      const pl = (row && row.payload) || buildPayload();
+      mggBase = { id: String(openLogId), firma: mggFirma(), payload: JSON.parse(JSON.stringify(pl)), kind: (row && row.work_kind) || formKind(),
+                  lider: String((row && row.crew_leader) || pl.l || '').trim() };
+    }catch(e){ mggBase = null; }
+  }
+  // ¿cambió algo desde lo guardado? (lo usa también convGuardar para la marca)
+  function mggCambio(){
+    try{
+      if(!mggBase || openLogId === null || mggBase.id !== String(openLogId)) return false;
+      try{ commitPending(); }catch(e){}
+      return mggFirma() !== mggBase.firma;
+    }catch(e){ return false; }
+  }
+  // solo el manager, con el labor log abierto y el formulario abierto para cambiarlo
+  function mggSinGuardar(){
+    try{
+      if(!document.body.classList.contains('mgr') || openLogId === null || !laborFormOpen) return false;
+      const c = document.querySelector('main > .tab-panel.active'); if(!(c && c.dataset.tab === 'labor')) return false;
+      return mggCambio();
+    }catch(e){ return false; }
+  }
+  // Salir sin guardar: el formulario vuelve a lo guardado, nada a medias
+  function mggReponer(){
+    if(!mggBase) return;
+    loadPayload(JSON.parse(JSON.stringify(mggBase.payload)), mggBase.kind);
+    try{ showConversion(); }catch(e){}
+    try{ mggBase.firma = mggFirma(); }catch(e){}
+  }
+  // true = preguntó (seguir() se llama después, si sale); false = no hay nada sin guardar
+  function mggGuardia(seguir){
+    if(!mggSinGuardar()) return false;
+    const c = document.querySelector('#shiftsContainer .s-address'), dir = c ? String(c.value || '').trim() : '';
+    let quien = dir; try{ if(dir && typeof scNombreDe === 'function') quien = scNombreDe({ nombre: '', direccion: dir, telefono: '' }) || dir; }catch(e){}
+    const lider = esc(mggBase.lider || 'la cuadrilla'), liderEn = esc(mggBase.lider || 'the crew');
+    rdsalHoja({ mgr: true, quien, seguir,
+      texto: ['Cambió el labor log de ' + lider + ' y todavía no lo guarda.', 'You changed ' + liderEn + '\'s labor log and have not saved it yet.'],
+      // convGuardar es async (revisa los turnos, puede fallar con su aviso): la hoja se cierra y se sale SOLO si guardó
+      guardar: () => { Promise.resolve().then(() => convGuardar()).then(ok => { if(ok === true) seguir(); }, () => {}); return false; },
+      sinGuardar: () => mggReponer() });
+    return true;
+  }
+  // Los botones que sacan del reporte (la lista, Recibidos / Archivados / Buscar / Nuevo, y los de la barra de Manager): primero la
+  // guardia; si guardó o lo dejó como estaba, el mismo toque sigue solo.
+  document.addEventListener('click', e => {
+    const t = e.target && e.target.closest && e.target.closest('#inboxList .inboxitem, #inboxSegActive, #inboxSegArchived, #mgrSearchToggle, #laborFillBtn, '
+      + '#rdmsPie [data-rdms-id="inboxSegActive"], #rdmsPie [data-rdms-id="inboxSegArchived"], #rdmsPie [data-rdms-id="mgrSearchToggle"], #rdmsPie [data-rdms-id="laborFillBtn"], '
+      + '#rdmsPie [data-rdms-acc="inicio"], #rdmsPie [data-rdms-acc="mensajes"], #rdmsPie [data-rdms-acc="pagos"], #rdmsPie [data-rdms-acc="perfil"]');
+    if(!t || !mggSinGuardar()) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    mggGuardia(() => { try{ t.click(); }catch(x){} });
+  }, true);
+  // (R632) «✓ Compuesto por el manager · 1 dic, 8:55 pm» — solo en las pantallas del manager (la cuadrilla no ve nada)
+  function mggMarcaTxt(mc){
+    const t = new Date(mc); if(!mc || isNaN(t)) return '';
+    const mes = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][t.getMonth()];
+    const h = t.getHours() % 12 || 12, ap = t.getHours() >= 12 ? 'pm' : 'am';
+    return '\u2713 Compuesto por el manager \u00b7 ' + t.getDate() + ' ' + mes + ', ' + h + ':' + String(t.getMinutes()).padStart(2, '0') + ' ' + ap;
+  }
+  function mggMarcaHtml(r){ const tx = r && r.payload && r.payload.mc ? mggMarcaTxt(r.payload.mc) : ''; return tx ? '<span class="when mgg-marca" style="color:var(--green);font-weight:700;">' + esc(tx) + '</span>' : ''; }
+  window.__mgg = { firma: mggFirma, sinGuardar: mggSinGuardar, guardia: mggGuardia, base: () => mggBase, abrir: id => openLaborLogById(id), marca: mggMarcaTxt };   // para las pruebas
 
   $('#convDelete').addEventListener('click', async ()=>{
     if(!openLogId) return;
@@ -29229,6 +29327,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     $('#convEdit').hidden = false;
     $('#convArchive').hidden = !!row.archived_at;
     $('#convUnarchive').hidden = !row.archived_at;
+    mggTomar(row);   // (R632) lo guardado, para saber si después cambió algo
     if(!row.seen){ row.seen = true; renderInbox(); markSeen(row.id); }
   });
 
@@ -29238,6 +29337,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // already sitting in inboxRows/archivedRows.
   async function openLaborLogById(id){
     if(!id || !cloudOn() || !mgrLogsOk()) return;
+    if(mggGuardia(() => openLaborLogById(id))) return;   // (R632) el que está cambiando todavía no se guarda
     let row = inboxRows.find(r => String(r.id) === String(id)) || archivedRows.find(r => String(r.id) === String(id));
     if(!row){
       try{
@@ -29272,6 +29372,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     $('#convEdit').hidden = false;
     $('#convArchive').hidden = !!row.archived_at;
     $('#convUnarchive').hidden = !row.archived_at;
+    mggTomar(row);   // (R632)
     if(!row.seen){ row.seen = true; renderInbox(); markSeen(row.id); }
     refreshInbox();
     const el = $('#convResult'); if(el) el.scrollIntoView({ block:'start' });
@@ -74746,6 +74847,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         ${lejosFilaHtml(r)}
         ${r.returned_at ? '<span class="when" style="color:var(--pick);font-weight:700;">\u21a9 Se lo mandó a corregir</span>'
           : (r.edited_at ? '<span class="when" style="color:var(--green);font-weight:700;">\u2713 Corregido por ' + esc(r.crew_leader || 'quien lo mandó') + '</span>' : '')}
+        ${mggMarcaHtml(r)}
         ${r.sent_group_at ? '<span class="when" style="color:var(--green);font-weight:700;">\u2713 Enviado al grupo ' + esc(String(r.sent_group_at).slice(0, 10)) + '</span>' : (r.archived_at && !mg ? '<span class="when" style="color:#d9a021;font-weight:700;">Archivado \u00b7 sin enviar al grupo</span>' : '')}
       </button>`).join('');
     colocarPanel();
@@ -86128,6 +86230,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       try{ if(window.__rdxSoltarYa) window.__rdxSoltarYa(); }catch(e){}   // (R138) antes de ver si hay algo sin guardar
       if(visSaliendo || document.body.classList.contains('menu')) return false;
       try{ if(typeof fpGuardiaSalida === 'function' && fpGuardiaSalida(seguir, seguir === goMenu || !navStack.length)) return true; }catch(e){}   // (R132) el plano sin mandar
+      try{ if(mggGuardia(() => { visSaliendo = true; try{ seguir(); }finally{ visSaliendo = false; } })) return true; }catch(e){}   // (R632) el manager cambió un labor log que le mandaron
       try{ if(typeof rdlbGuardia === 'function'){ const r = rdlbGuardia(() => { visSaliendo = true; try{ seguir(); }finally{ visSaliendo = false; } }); if(r !== null) return r; } }catch(e){}   // (R145) Mano de obra
       const cur = document.querySelector('.tab-panel.active'), kind = cur && VIS_KIND_DE_TAB[cur.dataset.tab];
       if(!kind) return false;
@@ -101791,8 +101894,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       + '<button type="button" class="vh-b vh-si" data-vh="si">' + (en ? 'Save and leave' : 'Guardar y salir') + '</button>'
       + '<button type="button" class="vh-b vh-no" data-vh="no">' + (en ? 'Leave without saving' : 'Salir sin guardar') + '</button>'
       + '<button type="button" class="vh-b vh-seguir" data-vh="seguir">' + (en ? 'Stay here' : 'Seguir aquí') + '</button></div>';
+    v.classList.toggle('vh-mgr', !!o.mgr);   // (R632) el manager la ve en su azul; la cuadrilla, roja como siempre
     v.hidden = false;
-    const cerrar = () => { v.hidden = true; v.onclick = null; document.removeEventListener('keydown', tecla, true); try{ if(antes && antes.focus) antes.focus(); }catch(e){} };
+    const cerrar = () => { v.hidden = true; v.classList.remove('vh-mgr'); v.onclick = null; document.removeEventListener('keydown', tecla, true); try{ if(antes && antes.focus) antes.focus(); }catch(e){} };
     const tecla = e => { if(e.key === 'Escape'){ e.preventDefault(); cerrar(); } };   // Esc = seguir aquí (nunca borra ni guarda)
     document.addEventListener('keydown', tecla, true);
     v.onclick = e => {
