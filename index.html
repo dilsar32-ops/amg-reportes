@@ -22959,7 +22959,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R639';
+  const APP_BUILD = '2026-12-02-R640';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -118280,6 +118280,8 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     MSG.timer = setInterval(async () => {
       if(!MSG.root || !MSG.root.getClientRects().length){ return; }
       if(!MSG.con && (++MSG.tick % 3)) return;   // (fr-11) en la plática cada 5 s; en la lista cada 15 s
+      try{ msgVivoAbrir(); }catch(e){}
+      if(msgVivoOk() && ((MSG.tickV = (MSG.tickV || 0) + 1) % 6)) return;   // (R640) en vivo: el reloj es solo respaldo (plática 30 s, lista 90 s)
       const d0 = MSG.dueno; if(d0 !== msgDueno()) return;   // (R103) otra persona: lo suyo lo carga su propia entrada
       try{ const cambio = await msgCargar(true); if(MSG.dueno !== d0) return; MSG.cargado = true; if(cambio !== false){ msgCacheGuardar(); if(MSG.con) msgPintarChat(); else msgPintarGente(); msgPintarTiles(); } }catch(e){}   // (R638) solo lo nuevo; sin nada nuevo no se repinta
       // (R160) con la plática de un grupo abierta, cada 3 vueltas (~15 s) se relee la lista de grupos: si lo eliminaron (en otro teléfono)
@@ -118298,11 +118300,82 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
         catch(e){} finally{ MSG.grupoRevisando = false; } }
     }, 5000);
   }
+  // ===== (R640, 2-dic-2026) MENSAJES EN VIVO (paso 2, como WhatsApp). Una sola conexión con la nube (Realtime, fr-55): cuando entra
+  // o cambia un mensaje (o una reacción) que esta persona PUEDE leer (la nube revisa las mismas reglas), avisa y la app trae solo lo
+  // nuevo (msgCargar(true), R639) al instante. Si la conexión no está (sin fr-55, sin señal, app en el fondo), todo sigue con el reloj
+  // de siempre. Los temporales (código + PIN, sin sesión) siguen con el reloj. Se cierra al irse al fondo y se vuelve a abrir al volver.
+  const VIVO = { ws: null, ref: 0, latido: null, ok: false, intentos: 0, tok: '', dueno: '', no: 0, reabrir: null, t: null, completo: false, trayendo: false, otra: false, completoAt: 0 };
+  const VIVO_TEMA = 'realtime:fr-mensajes';
+  const msgVivoOk = () => !!(VIVO.ok && VIVO.ws && VIVO.ws.readyState === 1 && VIVO.dueno === msgDueno());
+  function msgVivoMandar(o){ try{ if(VIVO.ws && VIVO.ws.readyState === 1){ o.ref = String(++VIVO.ref); VIVO.ws.send(JSON.stringify(o)); } }catch(e){} }
+  function msgVivoCerrar(){
+    clearInterval(VIVO.latido); VIVO.latido = null; clearTimeout(VIVO.reabrir); VIVO.reabrir = null; VIVO.ok = false;
+    const ws = VIVO.ws; VIVO.ws = null; if(ws){ ws.onclose = null; ws.onmessage = null; ws.onerror = null; try{ ws.close(); }catch(e){} }
+  }
+  function msgVivoAbrir(){
+    try{ if(!cloudOn() || !signedIn() || msgEsCasual() || document.hidden || typeof WebSocket === 'undefined' || !SES || !SES.access_token) return; }catch(e){ return; }
+    if(VIVO.no && Date.now() - VIVO.no < 600000) return;   // la nube dijo que no (sin fr-55): se vuelve a intentar en 10 min
+    if(VIVO.ws && VIVO.dueno !== msgDueno()) msgVivoCerrar();   // otra persona en este teléfono
+    if(VIVO.ws || VIVO.reabrir) return;
+    let ws; try{ ws = new WebSocket(CLOUD.url.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(CLOUD.key) + '&vsn=1.0.0'); }catch(e){ return; }
+    VIVO.ws = ws; VIVO.ok = false; VIVO.dueno = msgDueno(); VIVO.tok = SES.access_token;
+    ws.onopen = () => {
+      msgVivoMandar({ topic: VIVO_TEMA, event: 'phx_join', payload: { config: { broadcast: { self: false }, presence: { key: '' }, postgres_changes: [
+        { event: '*', schema: 'public', table: 'mensajes' }, { event: '*', schema: 'public', table: 'mensajes_reacciones' }] }, access_token: VIVO.tok } });
+      clearInterval(VIVO.latido);
+      VIVO.latido = setInterval(() => {
+        if(document.hidden || !signedIn() || VIVO.dueno !== msgDueno()){ msgVivoCerrar(); return; }
+        msgVivoMandar({ topic: 'phoenix', event: 'heartbeat', payload: {} });
+        if(SES.access_token && SES.access_token !== VIVO.tok){ VIVO.tok = SES.access_token; msgVivoMandar({ topic: VIVO_TEMA, event: 'access_token', payload: { access_token: VIVO.tok } }); }   // la sesión se renovó
+      }, 25000);
+    };
+    ws.onmessage = ev => {
+      let m; try{ m = JSON.parse(ev.data); }catch(e){ return; } if(!m || m.topic !== VIVO_TEMA) return;
+      const p = m.payload || {};
+      if(m.event === 'system'){
+        if(p.extension === 'postgres_changes' && p.status === 'ok'){ VIVO.ok = true; VIVO.intentos = 0; msgVivoTraer(true); }   // conectado: una lectura completa por si algo llegó mientras tanto
+        else if(p.status === 'error'){ VIVO.ok = false; VIVO.no = Date.now(); msgVivoCerrar(); }
+        return;
+      }
+      if(m.event === 'phx_reply' && p.status && p.status !== 'ok'){ VIVO.ok = false; VIVO.no = Date.now(); msgVivoCerrar(); return; }
+      if(m.event === 'phx_error' || m.event === 'phx_close'){ VIVO.ok = false; return; }
+      if(m.event === 'postgres_changes'){ const d = p.data || {}; msgVivoTraer(!(d.table === 'mensajes' && d.type === 'INSERT')); }
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      clearInterval(VIVO.latido); VIVO.latido = null; VIVO.ok = false; VIVO.ws = null;
+      if(document.hidden || (VIVO.no && Date.now() - VIVO.no < 600000)) return;
+      const espera = Math.min(60000, 1000 * Math.pow(2, VIVO.intentos++));   // 1 s, 2 s, 4 s... hasta 1 min
+      VIVO.reabrir = setTimeout(() => { VIVO.reabrir = null; msgVivoAbrir(); }, espera);
+    };
+  }
+  // un aviso: un mensaje nuevo se trae ya (solo lo nuevo); un cambio (editado, borrado, palomitas, reacción) trae la lista completa,
+  // máx. una vez cada 5 s. Varios avisos juntos = una sola lectura.
+  function msgVivoTraer(completo){
+    if(completo) VIVO.completo = true;
+    clearTimeout(VIVO.t);
+    const tarda = VIVO.completo ? Math.max(800, 5000 - (Date.now() - VIVO.completoAt)) : 250;
+    VIVO.t = setTimeout(msgVivoTraerYa, tarda);
+  }
+  async function msgVivoTraerYa(){
+    if(VIVO.trayendo){ VIVO.otra = true; return; }
+    const d0 = MSG.dueno; if(!d0 || d0 !== msgDueno()) return;
+    VIVO.trayendo = true;
+    const completo = VIVO.completo; VIVO.completo = false; if(completo){ MSG.fullAt = 0; VIVO.completoAt = Date.now(); }
+    try{
+      const c = await msgCargar(true); if(MSG.dueno !== d0) return; MSG.cargado = true;
+      if(c !== false){ msgCacheGuardar(); if(MSG.root && MSG.root.getClientRects().length){ if(MSG.con) msgPintarChat(); else msgPintarGente(); } msgPintarTiles(); }
+    }catch(e){}
+    finally{ VIVO.trayendo = false; if(VIVO.otra){ VIVO.otra = false; msgVivoTraer(false); } }
+  }
+  document.addEventListener('visibilitychange', () => { if(document.hidden) msgVivoCerrar(); else { VIVO.intentos = 0; setTimeout(() => { try{ msgVivoAbrir(); }catch(e){} }, 400); } });
+  try{ window.__vivo = VIVO; }catch(e){}
   // al abrir la app: cuántos sin leer (para el subtítulo del azulejo)
   async function msgRevisarSinLeer(){
     if(!cloudOn() || (!signedIn() && !msgEsCasual())) return;
     const d = msgDueno(); if(d !== MSG.dueno) msgCambiarDueno(d);   // (R103) el globito sale ya con lo guardado
     if(MSG.desdeCache || MSG.cargado) msgPintarTiles();
+    try{ msgVivoAbrir(); }catch(e){}   // (R640) en vivo desde que abre la app
     try{ await msgCargarGente(); await msgCargar(); if(MSG.dueno !== d) return; MSG.cargado = true; msgCacheGuardar(); msgPintarTiles();
       try{ if(typeof rdmtDestAlLlegar === 'function') rdmtDestAlLlegar(); }catch(e2){} }catch(e){}   // (r13b) la hoja de mandar abierta se compone sola
   }
