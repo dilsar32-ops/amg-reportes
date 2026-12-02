@@ -20911,6 +20911,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
       const n = document.getElementById('rdPfNombre'); if(n) n.textContent = rdNombre();
       const r = document.getElementById('rdPfRol'); if(r) r.textContent = rdPuesto();
       rdPintarAvatar(); rdPerfilValores(); try{ dnoSync(); }catch(e){}
+      try{ if(window.rolRefrescar) window.rolRefrescar(); }catch(e){}   // (R637) al abrir el Perfil: ¿le cambió el puesto?
       const box = document.getElementById('rdPfEmpresas');
       if(box) box.innerHTML = rdPuertas().map(p => {
         const on = p.side === SIDE;
@@ -22958,7 +22959,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R636';
+  const APP_BUILD = '2026-12-02-R637';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -78947,6 +78948,25 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       };
       loadProfile().then(afterProfile).catch(()=>loadProfile().then(afterProfile).catch(()=>{}));
     }
+    // (R637, 2-dic-2026) Pedido del dueño: "ya puse a Haroldo como manager, pero en su perfil no le aparece la opción... ¿por qué no le
+    // aparece automáticamente?". El puesto (rol, empresa, título y áreas) solo se leía al abrir la app en frío. Ahora también al volver
+    // a la app, al abrir el Perfil y cada 2 min con la app enfrente (máx. una vez cada 30 s). Si cambió, se repinta (puerta Manager,
+    // Empresa activa, inicio). Sin señal se queda lo que había.
+    let rolVistoAt = 0;
+    async function rolRefrescar(){
+      try{ if(!signedIn() || !cloudOn() || Date.now() - rolVistoAt < 30000) return; }catch(e){ return; }
+      rolVistoAt = Date.now();
+      const firma = () => { try{ return [SES.role, SES.manager_de, SES.titulo, (SES.permisos || []).slice().sort().join(',')].join('|'); }catch(e){ return ''; } };
+      const antes = firma();
+      try{ if(!(await loadProfile())) return; }catch(e){ return; }
+      if(firma() === antes) return;
+      try{ applyRole(); }catch(e){}
+      try{ asisPintar(); }catch(e){}
+      try{ if(typeof rdPerfilPintar === 'function') rdPerfilPintar(); }catch(e){}
+    }
+    try{ window.rolRefrescar = rolRefrescar; }catch(e){}
+    document.addEventListener('visibilitychange', () => { if(!document.hidden) rolRefrescar(); });
+    setInterval(() => { if(!document.hidden) rolRefrescar(); }, 120000);
     // La puerta va ANTES de enterApp y del auto-login del temporal, en cada
     // apertura en frio.
     showDoor(false);
