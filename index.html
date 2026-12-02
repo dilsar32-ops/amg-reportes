@@ -22972,7 +22972,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R648';
+  const APP_BUILD = '2026-12-02-R649';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -103320,9 +103320,11 @@ function lumiIncompleteSpeechReply(text){
       // cuadrilla escrita en la visita y en el turno, no solo el líder; (4a) cada quien cuenta UNA vez por día (rdmtGente).
       const ini = String(racha[0].fecha).slice(0, 10);
       const idos = idosDe(desdeDia(rs, ini));
+      const ini2 = typeof rdmtLoDesde === 'function' ? rdmtLoDesde(c, ini, rs.concat(deCasa, llCasa), misma, i > 0 ? String(c.conteos[i - 1].fecha).slice(0, 10) : '') : ini,   // (3-dic) el día desde que empezó el trabajo
+        etapa2 = etapa === 'instalacion' && ini2 < ini ? 'secando' : etapa;
       regsPorK.set('c:' + c.dir_key, rs);
       trabajos.push({ k: 'c:' + c.dir_key, tipo: 'activo', gente: rdmtGente(idos.filter(Boolean), hoy), cliente: c.cliente, direccion: c.direccion, dir_key: c.dir_key, ciudad: rdmtCiudad(c.direccion),
-        lat: pt ? pt.lat : null, lng: pt ? pt.lng : null, dia: dias(racha[0].fecha) + 1, etapa, paso: RDMT_ETAPAS[etapa][1], quedan: q, retiro: q <= 0 ? pk.f : '', pkAt: q <= 0 && pk.f === hoy ? (pk.at || 0) : 0,
+        lat: pt ? pt.lat : null, lng: pt ? pt.lng : null, dia: dias(ini2) + 1, etapa: etapa2, paso: RDMT_ETAPAS[etapa2][1], quedan: q, retiro: q <= 0 ? pk.f : '', pkAt: q <= 0 && pk.f === hoy ? (pk.at || 0) : 0,
         fue, vieja: q > 0 && dias(ultCont) >= 7 && !fue, hace: dias(ult.fecha), grupoId: g ? g.id : '', mio: racha.some(esMio),
         deMisGrupos: grupos.some(gr => misGrupos.includes(gr.id) && racha.some(v => deGrupo(v, gr))) });
       if(c.claves.length > 1) trabajos[trabajos.length - 1].claves = c.claves.slice();   // (R596) las llaves de la casa (una ruta mandada con la otra)
@@ -106436,7 +106438,7 @@ function lumiIncompleteSpeechReply(text){
     const en = new Set(), A = rdmtCambiarAbierta() ? RDMT.cambiar : null, porK = new Map(d.trabajos.map(w => [w.k, w]));
     RT.forEach((r, i) => {
       const R = A && A.R[r.key], D = R && A.D[r.key];   // (r15) con «Cambiar ruta» abierta: cada ruta que cambia, como quedaría (solo sus rayas)
-      const ws = R ? R.fijas.concat(D).map(k => porK.get(k)).filter(Boolean) : r.ws, falta = R ? (R.aqui ? [R.aqui] : []).concat(D).map(k => porK.get(k)).filter(Boolean) : (r.enviada ? r.rem : r.ws);
+      const ws = R ? R.fijas.concat(D).map(k => porK.get(k)).filter(Boolean) : r.ws, falta = R ? (R.aqui ? [R.aqui] : []).concat(D).map(k => porK.get(k)).filter(Boolean) : (r.enviada ? r.rem.filter(w => !(typeof rdmtNpSi === 'function' && rdmtNpSi(w))) : r.ws);   // (3-dic) a «No se pudo» ya no se va
       ws.forEach((w, j) => { en.add(w.k); V.color.set(w.k, r.color); V.num.set(w.k, j + 1); });
       if(R && V.nueva) D.forEach(k => { if(!R.base.includes(k)) V.nueva.add(k); });
       const sale = RDMT.bodega || r.desde;
@@ -110178,9 +110180,34 @@ function lumiIncompleteSpeechReply(text){
       const b = pts[i]; if(!b) continue;
       if(i === 0 || l.recto){ pon([+b.lng, +b.lat]); continue; }
       const c = rdmtClDe(pts[i - 1], b);
-      if(c) c.coords.forEach(pon); else pon([+b.lng, +b.lat]);
+      if(c){ c.coords.forEach(pon); continue; }
+      const d = typeof rdmtClDesdeCarro === 'function' ? rdmtClDesdeCarro(pts[i - 1], b) : null;   // (3-dic) del carrito sin calle: la calle de la casa o la bodega de al lado
+      if(d) d.forEach(pon); else pon([+b.lng, +b.lat]);
     }
     return out;
+  }
+  // (3-dic) LO QUE FALTA DESDE DONDE VA EL CARRITO, sin la calle de Apple (la web, la app vieja; o mientras Apple contesta): Vero en la bodega
+  // y su última parada en Fredericksburg salía como una raya derecha de 70 km. Se toma la calle (de la nube) que va a esa casa desde un
+  // punto fijo cerca del carrito (la bodega o una casa a 10 millas o menos) y se sale del carrito al punto más cerca de esa calle.
+  // Se queda la que deja el pedacito derecho más corto. -> las coordenadas [lng, lat] desde el carrito, o null
+  function rdmtClDesdeCarro(a, b){
+    try{
+      if(!a || !b || rdmtClFijo(a) || !cliPuntoOk(a.lat, a.lng) || !cliPuntoOk(b.lat, b.lng)) return null;
+      const cerca = [RDMT.bodega].concat(((RDMT.ultimo || {}).trabajos || []).filter(w => w && w.tipo !== 'nuevo'))
+        .filter(q => q && cliPuntoOk(q.lat, q.lng) && (rdmtMillas(q, b) || 0) * 1609.344 >= 60).map(q => ({ q, mi: rdmtMillas(a, q) }))
+        .filter(x => x.mi != null && x.mi <= 10).sort((x, y) => x.mi - y.mi).slice(0, 5);
+      const f = Math.cos(+a.lat * Math.PI / 180);
+      let mejor = null;
+      cerca.forEach(x => {
+        // con Apple en el teléfono el tramo del carrito llega solo: aquí solo se usa lo que ya se tiene (no se le pide más a Apple)
+        const y = RDMT_CL.cache.get(rdmtClLlave(x.q, b)), c = rdmtClApple() ? (y && y.ok ? y : null) : rdmtClDe(x.q, b);
+        if(!c || !Array.isArray(c.coords) || c.coords.length < 2) return;
+        let j = 0, dj = Infinity;
+        c.coords.forEach((p, i) => { const dx = (p[0] - a.lng) * f, dy = p[1] - a.lat, d2 = dx * dx + dy * dy; if(d2 < dj){ dj = d2; j = i; } });
+        if(!mejor || dj < mejor.d) mejor = { d: dj, cs: c.coords.slice(Math.min(j, c.coords.length - 2)) };
+      });
+      return mejor ? mejor.cs : null;
+    }catch(e){ return null; }
   }
   // las capas de más: las flechitas de hacia dónde se va (solo en lo que falta) y la raya de puntos de quien va al trabajo nuevo
   function rdmtClCapas(m){
@@ -110449,6 +110476,28 @@ function lumiIncompleteSpeechReply(text){
       if(RDMT_LO.sigue && RDMT_LO.sigue.has(String(r.id))) out.push(rdmtF('sigue del {d}', { d: rdmtFechaCorta(RDMT_LO.sigue.get(String(r.id))) }));
       return out;
     }catch(e){ return []; }
+  }
+  // (3-dic) EL DÍA DEL TRABAJO desde que EMPEZÓ, no desde el primer conteo de equipo (Kenneth Tomlinson: el trabajo se tomó el 28-nov,
+  // labor logs el 29, 30 y 1, y el conteo se guardó hasta el 2-dic: decía «INICIO · DÍA 1»). Cuenta hacia atrás lo que hubo en esa casa
+  // sin dejar más de 7 días de hueco: visitas y labor logs (rs), la casa en una RUTA DE HOY y la tarjeta NUEVO TRABAJO. Nunca antes del
+  // conteo que cerró el trabajo anterior (piso) ni más de 60 días. -> la fecha 'YYYY-MM-DD' en que empezó (ini si no hay nada antes)
+  function rdmtLoDesde(c, ini, rs, misma, piso){
+    try{
+      const ini0 = String(ini || '').slice(0, 10); if(!c || !/^\d{4}-\d\d-\d\d$/.test(ini0)) return ini;
+      const fs = new Set(), t = { k: 'c:' + c.dir_key, dir_key: c.dir_key, claves: c.claves || [c.dir_key] };
+      (rs || []).forEach(r => { const f = r && (r.f || r.fecha); if(f) fs.add(String(f).slice(0, 10)); });   // registros {f} o visitas y turnos {fecha}
+      const ny = s => { try{ return new Date(s).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); }catch(e){ return ''; } };
+      (typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : []).forEach(m => (m && Array.isArray(m.adjuntos) ? m.adjuntos : []).forEach(a => {
+        if(!a) return;
+        if(a.tipo === 'ruta' && a.fecha && Array.isArray(a.paradas) && a.paradas.some(x => x && typeof rdmtEsParada === 'function' && rdmtEsParada(t, x))) fs.add(String(a.fecha).slice(0, 10));
+        else if(a.tipo === 'trabajo' && (a.dia || 'hoy') === 'hoy' && a.direccion && m.created_at && typeof misma === 'function' && misma({ dir_key: '', direccion: a.direccion }, c)) fs.add(ny(m.created_at));
+      }));
+      const dia = s => Date.parse(s + 'T12:00:00Z'), tope = dia(ini0) - 60 * 864e5;
+      let cur = ini0;
+      [...fs].filter(f => /^\d{4}-\d\d-\d\d$/.test(f) && f < ini0 && (!piso || f > String(piso).slice(0, 10)) && dia(f) >= tope).sort().reverse()
+        .forEach(f => { if((dia(cur) - dia(f)) / 864e5 <= 7) cur = f; });
+      return cur;
+    }catch(e){ return ini; }
   }
   // los toques (antes que los demás del mapa) y el dedo que arrastra ≡
   document.addEventListener('click', e => {
