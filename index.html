@@ -8430,6 +8430,11 @@ html body #authGate #authPick .door-tabs .idi-gear-puerta .ico{color:#c9ccd3;}
 html body #authGate #authPick .door-tabs .door-tab-on, html body #authGate #authPick .door-tabs .door-tab-on .ico{color:#3b82ff;}
 html body #authGate #authPick .door-tabs .door-tab-on::after{background:#3b82ff; margin-top:3px; box-shadow:0 0 8px rgba(59,130,255,.6);}
 html body #authGate #authPick .door-tabs .door-msg .door-msg-n{border-color:#0b0c0f;}
+/* (R20, 2-dic-2026, su foto de Pedro en un Samsung: "el menú está muy arriba") Lo único que empujaba la barra al pie era la esfera de
+   Lumi (margin:auto 0 0), y el temporal con PIN no la tiene: la barra quedaba pegada a la tarjeta de AMG, a media pantalla. Sin la esfera,
+   la barra misma se va al pie: sigue siendo el último renglón de la columna (nada fixed ni sticky). Con la esfera no cambia nada.
+   Tres ids para ganarle a la regla de arriba (margin:0 -2px ...) aunque alguna otra venga después. */
+html body #authGate #authPick #asAbrir[hidden] ~ .door-tabs{margin-top:auto;}
 @media (prefers-reduced-motion: reduce){ html body #authGate #authPick .authbtn.door-card{transition:none;} }
 /* teléfonos de pantalla corta (iPhone SE / 8): todo cabe, la barra de abajo nunca se sale (antes se salía) */
 @media (max-height: 760px){
@@ -11125,6 +11130,23 @@ html body.rd-msgs .msg-root .msg-b.lbta .lbta-tag.warn{color:#9a6400;}
 (function(){
   try{
     var q = new URLSearchParams(location.search || ''), h = String(location.hash || '');
+    // (R20, 2-dic-2026) EL TEMPORAL CON PIN que la última vez entró a una empresa también entra solo (rdTemporalEntraSolo), también con
+    // ?view=trabajador (el ícono de Trabajador). Lo mismo que mira esa función: sin cuenta, su empresa recordada por su nombre y el código
+    // de esa empresa. Con sideOnce sigue el camino de abajo, como estaba. (R20b) El door=manager que sw.js le pega a todo aviso tocado no
+    // cuenta para el temporal (boot tampoco lo usa con él); con «Su sesión venció» (expiredMsg) la puerta se ve, con su aviso.
+    try{
+      var tq = (q.get('door') && q.get('door') !== 'manager') || q.get('type') === 'recovery' || /type=recovery/.test(h) || /^(amgcal|cierres)$/.test(q.get('abrir') || '');
+      var ts = JSON.parse(localStorage.getItem('ses') || 'null'), tt = JSON.parse(localStorage.getItem('casualSes') || 'null'), tu = null;
+      try{ tu = sessionStorage.getItem('sideOnce') || sessionStorage.getItem('expiredMsg'); }catch(e){}
+      if(!tq && !tu && !(ts && ts.access_token && ts.company_id) && tt && tt.pin && tt.name){
+        var tr = localStorage.getItem('empresaRecordada:v1:temporal:' + String(tt.name).trim().replace(/\s+/g, ' ').toLowerCase());
+        if((tr === 'restauracion' && tt.joinCode) || (tr === 'mudanza' && tt.amgCode)){
+          document.documentElement.classList.add('entra-sola');
+          setTimeout(function(){ document.documentElement.classList.remove('entra-sola'); }, 3000);
+          return;
+        }
+      }
+    }catch(e){}
     if(q.get('view') === 'trabajador' || q.get('door') || q.get('type') === 'recovery' || /type=recovery/.test(h) || /^(amgcal|cierres)$/.test(q.get('abrir') || '')) return;
     var s = JSON.parse(localStorage.getItem('ses') || 'null');
     // (6-nov-2026) CAMBIAR DE EMPRESA SIN QUE SE ASOME LA PUERTA: con sideOnce entra directo (cualquier cuenta o temporal)
@@ -20534,19 +20556,40 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
   function rdEsRd(){ try{ return (SIDE === 'restauracion' || mpeRdAhora() || (typeof rdmtMgrEnMapa === 'function' && rdmtMgrEnMapa())) && signedIn() && !document.body.classList.contains('casual-home'); }catch(e){ return false; } }   // (R168) el manager corrigiendo un plano o Medidas de otro
   function rdEn(){ try{ return !!(window.__idioma && window.__idioma.actual() === 'en'); }catch(e){ return false; } }
 
-  // ---- la empresa que escogió la última vez (por persona; solo la cuadrilla con cuenta entra sola) ----
-  function rdEmpresaLlave(){ try{ return (SES && SES.user_id) ? RD_EMPRESA_PRE + SES.user_id : ''; }catch(e){ return ''; } }
+  // ---- la empresa que escogió la última vez (por persona; la cuadrilla con cuenta y, desde R20, el temporal con PIN entran solos) ----
+  function rdEmpresaLlave(){ try{ const t = rdTemporalLlave(); if(t) return t; return (SES && SES.user_id) ? RD_EMPRESA_PRE + SES.user_id : ''; }catch(e){ return ''; } }
   function rdEmpresaGuardar(side){ const k = rdEmpresaLlave(); if(!k || !side) return; try{ localStorage.setItem(k, side); }catch(e){} }
   function rdEmpresaRecordada(){ const k = rdEmpresaLlave(); if(!k) return ''; try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
-  // ¿Se queda en su empresa sin volver a preguntar (las 2 horas / el día nuevo)? Solo la cuadrilla con cuenta, en la que escogió.
-  function rdEmpresaSigue(){ try{ return signedIn() && !!SIDE && rdEmpresaRecordada() === SIDE; }catch(e){ return false; } }   // (7-nov) también el manager
+  // ¿Se queda en su empresa sin volver a preguntar (las 2 horas / el día nuevo)? La cuadrilla con cuenta (y el temporal, R20), en la que escogió.
+  function rdEmpresaSigue(){ try{ return (signedIn() || !!rdTemporalLlave()) && !!SIDE && rdEmpresaRecordada() === SIDE; }catch(e){ return false; } }   // (7-nov) también el manager
+  // (R20, 2-dic-2026) EL TEMPORAL CON PIN TAMBIÉN ENTRA SOLO. Su queja (Pedro, temporal, en Chrome de un Samsung): "entré a Restoration
+  // Doctor, cerré la app y me volvió a sacar a la puerta". Como la cuadrilla: la empresa se guarda al entrar (enterCasualHome) por
+  // persona, con su nombre y nunca el PIN (empresaRecordada:v1:temporal:<nombre>; dos temporales en un teléfono no se heredan nada),
+  // y al abrir en frío entra solo por doorTap, que hace su casual_login de siempre (si el código cambió, AMG está apagado o no hay señal,
+  // el error sale en la puerta como hoy). Solo con el código de ESA empresa: con el de RD nada más, nunca entra solo a AMG. También con
+  // ?view=trabajador (el ícono de Trabajador). Un aviso de calendario o de cierre manda, como con la cuadrilla. Salir lo olvida.
+  var rdTemporalEntrando = false;   // mientras entra solo: un aviso de Mensajes tocado se abre adentro (msgAbrirPendiente)
+  var rdTemporalVencio = false;     // (R20b) boot con «Su sesión venció»: la cuenta de este teléfono se cayó; no entra solo el temporal
+  function rdTemporalLlaveDe(t){ const n = (t && t.pin) ? String(t.name || '').trim().replace(/\s+/g, ' ').toLowerCase() : ''; return n ? RD_EMPRESA_PRE + 'temporal:' + n : ''; }
+  function rdTemporalLlave(){ try{ return signedIn() ? '' : rdTemporalLlaveDe(loadCasualSes()); }catch(e){ return ''; } }
+  function rdTemporalOlvidar(){ try{ const k = rdTemporalLlaveDe(loadCasualSes()); if(k) localStorage.removeItem(k); }catch(e){} }
+  function rdTemporalEntraSolo(){
+    try{
+      if(signedIn() || rdTemporalVencio || calAbrirPend || cieAbrirPend) return false;
+      const t = loadCasualSes(), r = rdTemporalLlave() ? rdEmpresaRecordada() : '';
+      if(!t || !((r === 'restauracion' && t.joinCode) || (r === 'mudanza' && t.amgCode))) return false;
+      rdTemporalEntrando = true;
+      Promise.resolve(doorTap(r)).catch(() => {}).then(() => { rdTemporalEntrando = false; rdPuertaVisible(); });
+      return true;
+    }catch(e){ rdTemporalEntrando = false; return false; }
+  }
   // Al abrir en frío, después de pintar la puerta: entra solo a la empresa recordada, por doorTap (pasa por todas las rejas: el código
   // de AMG, AMG apagado, la cuenta pausada). El manager se queda en su puerta (Lumi, buenos días); un aviso de calendario o de cierre
-  // ya escoge su puerta (showDoor); ?view=trabajador y los temporales con PIN no entran aquí.
+  // ya escoge su puerta (showDoor); con ?view=trabajador la cuadrilla no entra aquí; el temporal con PIN, por rdTemporalEntraSolo (R20).
   function rdAutoEntrar(){
     let va = false;
     try{
-      if(VIEW_TRABAJADOR || !signedIn()) return false;   // (7-nov) el manager también entra solo a la última empresa
+      if(VIEW_TRABAJADOR || !signedIn()) return (va = rdTemporalEntraSolo());   // (7-nov) el manager también entra solo a la última empresa
       if(calAbrirPend || cieAbrirPend) return false;
       const r = rdEmpresaRecordada();
       if(r !== 'restauracion' && r !== 'mudanza' && !(r === 'manager' && isManager())) return false;
@@ -23021,7 +23064,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R657';
+  const APP_BUILD = '2026-12-02-R658';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -76342,7 +76385,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     try{ if(SES && SES.access_token) await authFetch('/auth/v1/logout', { method:'POST', headers: cloudHeaders() }); }catch(e){}
     try{ localStorage.removeItem('ses'); }catch(e){} clearCasualSes(); try{ if(typeof msgCacheBorrarTodo === 'function') msgCacheBorrarTodo(); }catch(e){} location.reload();
   });
+  // (R20b) El último toque de la puerta manda: si el temporal entra solo y la nube tarda (el negro se quita a los 3 s) y él toca la otra
+  // empresa, la respuesta vieja ya no lo mete a la de antes (ni la guarda). Solo lo mira la rama del temporal; la cuadrilla, igual.
+  var doorTurno = 0;
   async function doorTap(side){
+    const turno = ++doorTurno;
     if(doorOverlay){                                        // 'Cambiar de empresa' o la re-pregunta
       if(side === SIDE){ gate.classList.add('done'); doorOverlay = false; try{ calAbrirPendiente(); }catch(e){} return; }
       commitPending(); saveDraft();
@@ -76366,21 +76413,25 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }
     const cses = loadCasualSes();
     const code = cses && (side === 'mudanza' ? cses.amgCode : cses.joinCode);
+    let avisoCodigo = '';   // (R20b) se pone después de showStep, que lo escondía
     if(code){
       try{
         const d = (side === 'mudanza')
           ? await authPost('/rest/v1/rpc/casual_login_kind', { p_join_code: code, p_name: cses.name, p_pin: cses.pin, p_kind: 'mudanza' })
           : await authPost('/rest/v1/rpc/casual_login',      { p_join_code: code, p_name: cses.name, p_pin: cses.pin });   // 3 args, intacta
+        if(turno !== doorTurno) return;                     // (R20b) ya tocó otra cosa: esta respuesta llegó tarde
         return enterCasualHome(cses, d.history, side);
       }catch(e){
+        if(turno !== doorTurno) return;
         const m = String((e && e.message) || '');
-        if(/Código incorrecto|Codigo incorrecto/i.test(m)){ delete cses[side === 'mudanza' ? 'amgCode' : 'joinCode']; (cses.joinCode || cses.amgCode) ? saveCasualSes(cses) : clearCasualSes(); authErr('El código de ' + SIDE_NAMES[side] + ' cambió. Pídale el nuevo a su manager.'); }
+        if(/Código incorrecto|Codigo incorrecto/i.test(m)){ delete cses[side === 'mudanza' ? 'amgCode' : 'joinCode']; (cses.joinCode || cses.amgCode) ? saveCasualSes(cses) : clearCasualSes(); avisoCodigo = 'El código de ' + SIDE_NAMES[side] + ' cambió. Pídale el nuevo a su manager.'; }
         else if(/apagad|Nombre o PIN|código de|codigo de/i.test(m)) return authErr(m);   // el codigo guardado se conserva
         else return authErr('Sin señal. Intente otra vez cuando tenga internet.');
       }
     }
     if(cses){ $('#casualName').value = cses.name || ''; $('#casualPin').value = cses.pin || ''; $('#casualJoinCode').value = ''; }
     showStep((cses || VIEW_TRABAJADOR) ? 'authCasual' : 'authRole');
+    if(avisoCodigo) authErr(avisoCodigo);   // (R20b) en el formulario donde escribe el código nuevo
   }
   $$('[data-door]').forEach(b => b.addEventListener('click', () => doorTap(b.dataset.door)));
   $('#authAmgCodeGo').addEventListener('click', async ()=>{
@@ -76419,6 +76470,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     applySide();
     gate.classList.add('done');
     try{ rdEmpresaGuardar(SIDE); }catch(e){}   // (R108) la próxima apertura entra sola aquí (rdAutoEntrar)
+    try{ rdTemporalOlvidar(); }catch(e){}   // (R20b) con cuenta, el temporal guardado en este teléfono ya no entra solo
     expiredShown = false;      // a fresh session may expire again later
     // Runs here, not once at page load - a fresh sign-in only knows who's
     // actually signed in once this fires. Restoring earlier could hand a
@@ -76722,7 +76774,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   const CASUAL_KEY = 'casualSes';
   const loadCasualSes = () => { try{ return JSON.parse(localStorage.getItem(CASUAL_KEY)||'null'); }catch(e){ return null; } };
   const saveCasualSes = s => { try{ (typeof lsGuardarConSitio === 'function' ? lsGuardarConSitio : (k, v) => localStorage.setItem(k, v))(CASUAL_KEY, JSON.stringify(s)); }catch(e){} };   // (R103) teléfono lleno: los mensajes guardados se sueltan primero
-  const clearCasualSes = () => { try{ localStorage.removeItem(CASUAL_KEY); }catch(e){} };
+  const clearCasualSes = () => { rdTemporalOlvidar(); try{ localStorage.removeItem(CASUAL_KEY); }catch(e){} };   // (R20) y su empresa recordada
 
   function casualMyPreview(){
     const mins = hoursBetween($('#casualMyFrom').value, $('#casualMyTo').value);
@@ -76947,6 +76999,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function enterCasualHome(ses, history, side){
     SIDE = side || 'restauracion'; applySide();
     gate.classList.add('done');
+    try{ rdEmpresaGuardar(SIDE); }catch(e){}   // (R20) la próxima apertura entra sola aquí
     $('header.top').hidden = true;
     $('main').hidden = true;
     // La pantalla del temporal NO se clava como el menu: con body.menu (fixed +
@@ -76977,6 +77030,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     loadCasualCierres(ses);
     loadCasualMyPays();
     loadCasualCal(ses);
+    setTimeout(() => { try{ msgAbrirPendiente(); }catch(e){} }, 0);   // (R20) el aviso de Mensajes tocado mientras entraba solo
   }
 
   $('#casualLoginGo').addEventListener('click', async ()=>{
@@ -79149,6 +79203,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     let once = null, expired = null;
     try{ once = sessionStorage.getItem('sideOnce'); sessionStorage.removeItem('sideOnce'); expired = sessionStorage.getItem('expiredMsg'); sessionStorage.removeItem('expiredMsg'); }catch(e){}
     if(signedIn()){
+      try{ rdTemporalOlvidar(); }catch(e){}   // (R20b) lo mismo si la cuenta abre y se queda en la puerta (cerrar sesión o borrar la cuenta desde ahí)
       const afterProfile = (prof)=>{
         applyRole();
         if($('#teNameFix')) $('#teNameFix').hidden = !!(SES && SES.full_name);
@@ -79188,12 +79243,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // "Ya me levanté" de la alarma abre la app EN FRIO y se queda en la puerta:
     // se manda ya (la nube solo necesita la sesion), no hasta que toque una puerta.
     setTimeout(() => { try{ calReportarDespiertos(); }catch(e){} }, 800);
-    if(expired) authErr('Su sesión venció. Entre otra vez.');
+    if(expired){ authErr('Su sesión venció. Entre otra vez.'); rdTemporalVencio = true; }   // (R20b) y no entra solo el temporal
     if(once) Promise.resolve(doorTap(once)).catch(() => {}).then(rdPuertaVisible);   // Cambiar de empresa -> la puerta tocada, pasando por todas las rejas (R109: y luego se regresa la puerta en negro)
     // Un enlace puede traer la puerta puesta (?door=restauracion | mudanza | manager): sirve para
     // mandarle a alguien el enlace de SU lado. No se salta ninguna reja: el codigo, la contrasena y
     // el desbloqueo de AMG se piden igual; solo ahorra el primer toque.
-    else if(DOOR_PARAM === 'manager'){ if(!signedIn() || isManager()) doorTap('manager'); }   // sin sesion abre el correo/contrasena; una cuenta de crew se queda en la puerta
+    // (R20b) sw.js le pega door=manager a todo aviso tocado en la web; con el temporal (sin cuenta, con su PIN) no cuenta: sigue su camino
+    // de siempre (entra solo si toca) y el aviso de Mensajes se abre adentro. Con cuenta, o sin nadie, como antes.
+    else if(DOOR_PARAM === 'manager' && (signedIn() || !rdTemporalLlave())){ if(!signedIn() || isManager()) doorTap('manager'); }   // sin sesion abre el correo/contrasena; una cuenta de crew se queda en la puerta
     else if(DOOR_PARAM === 'restauracion' || DOOR_PARAM === 'mudanza') doorTap(DOOR_PARAM);
     // (2-nov-2026, R108, su pedido) "Cada vez que abran la app, que los lleve a la empresa que escogieron la última vez": la puerta ya
     // se pintó (y ya mandó lo suyo: avisos, mensajes); la cuadrilla con cuenta entra sola. El manager sigue en su puerta.
@@ -119655,6 +119712,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     MSG.pestanaPend = d.pestana ? String(d.pestana) : null;   // (R82, fr-14) "peticiones": la pestaña, no una plática
     const con = d.grupo ? 'g:' + d.grupo : (d.todos ? 'todos' : (d.de_user ? 'c:' + d.de_user : (d.de_casual ? 't:' + d.de_casual : null)));
     const g = $('#authGate');
+    if(g && !g.classList.contains('done') && msgEsCasual() && rdTemporalEntrando) return;   // (R20) entra solo: se abre adentro (enterCasualHome)
     if(g && !g.classList.contains('done') && !msgEsCasual()){
       // (31 oct, su captura) en la puerta (la app estaba cerrada): la plática se abre ENCIMA de la puerta, directo, sin entrar a ninguna empresa
       const pick = $('#authPick'); if(signedIn() && pick && !pick.hidden){ window.__msgPend = null; doorMsgAbrir(con); }
