@@ -22934,7 +22934,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   let loadedTr = '';                       // Camion de un reporte viejo: ya no hay casilla, pero lo guardado se respeta
   let loadedMc = '';                       // (R632) cuándo lo compuso el manager (payload.mc), tal cual venía
+  let laborFormDe = null;                  // (arreglo) de qué labor log abierto es lo que hay en el formulario; null = de ninguno
   function loadPayload(d, kind){
+    laborFormDe = null;   // (arreglo) quien carga un labor log abierto pone su id DESPUÉS (abrir, Salir sin guardar, regresar el formulario)
     laborContinuityReview = d?.continuity_review || null;
     openLogHadRate = !!(d && d.r && d.r.d != null);
     loadedTr = (d && d.tr) ? String(d.tr) : '';
@@ -23001,7 +23003,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R655';
+  const APP_BUILD = '2026-12-02-R656';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -28930,6 +28932,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (R581) El guardado del reporte abierto es UNA funcion: la usa el boton del panel y el de abajo del formulario.
   async function convGuardar(){
     if(!openLogId) return false;
+    if(laborFormDe !== String(openLogId)){ if(mggBase && mggBase.id === String(openLogId)) mggReponer(); return false; }   // (arreglo) lo del formulario es de OTRO labor log: nunca encima del abierto
     const compuso = mggCambio();   // (R632) antes de congelar el precio: eso no es "componer"
     if(!(await laborConfirmContinuity())) return;
     const btn = $('#convSave'); const old = btn.textContent;
@@ -29029,12 +29032,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function mggReponer(){
     if(!mggBase) return;
     loadPayload(JSON.parse(JSON.stringify(mggBase.payload)), mggBase.kind);
+    laborFormDe = mggBase.id;   // (arreglo) lo guardado de ESE labor log
     try{ showConversion(); }catch(e){}
     try{ mggBase.firma = mggFirma(); }catch(e){}
   }
   // true = preguntó (seguir() se llama después, si sale); false = no hay nada sin guardar
   function mggGuardia(seguir){
     if(!mggSinGuardar()) return false;
+    if(laborFormDe !== String(openLogId)){ mggReponer(); setTimeout(seguir, 0); return true; }   // (arreglo) el formulario no es de este labor log: se sale sin guardar
     const c = document.querySelector('#shiftsContainer .s-address'), dir = c ? String(c.value || '').trim() : '';
     let quien = dir; try{ if(dir && typeof scNombreDe === 'function') quien = scNombreDe({ nombre: '', direccion: dir, telefono: '' }) || dir; }catch(e){}
     const lider = esc(mggBase.lider || 'la cuadrilla'), liderEn = esc(mggBase.lider || 'the crew');
@@ -29378,6 +29383,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     $('#convArchive').hidden = !!row.archived_at;
     $('#convUnarchive').hidden = !row.archived_at;
     mggTomar(row);   // (R632) lo guardado, para saber si después cambió algo
+    laborFormDe = String(row.id);   // (arreglo)
     if(!row.seen){ row.seen = true; renderInbox(); markSeen(row.id); }
   });
 
@@ -29423,6 +29429,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     $('#convArchive').hidden = !!row.archived_at;
     $('#convUnarchive').hidden = !row.archived_at;
     mggTomar(row);   // (R632)
+    laborFormDe = String(row.id);   // (arreglo)
     if(!row.seen){ row.seen = true; renderInbox(); markSeen(row.id); }
     refreshInbox();
     const el = $('#convResult'); if(el) el.scrollIntoView({ block:'start' });
@@ -97245,7 +97252,7 @@ function lumiIncompleteSpeechReply(text){
   function asHojaRealHtml(it){
     it = it || {};
     if(typeof buildLaborPrintout !== 'function' || typeof loadPayload !== 'function' || typeof buildPayload !== 'function') return asHojaLaborHtml(it);
-    const antes = { p: null, k: formKind(), lr: lockedRate, oh: openLogHadRate, tr: loadedTr, fp: window.__forcePriced, modo: laborMode, fix: fixingLogId };
+    const antes = { p: null, k: formKind(), lr: lockedRate, oh: openLogHadRate, tr: loadedTr, fp: window.__forcePriced, modo: laborMode, fix: fixingLogId, fd: laborFormDe };
     let html = '';
     try{
       antes.p = buildPayload();
@@ -97258,7 +97265,7 @@ function lumiIncompleteSpeechReply(text){
       if(node.parentNode) node.parentNode.removeChild(node);
     }catch(e){ console.warn('hoja real', e); html = asHojaLaborHtml(it); }
     finally{
-      try{ if(antes.p){ laborMode = antes.modo; loadPayload(antes.p, antes.k); } lockedRate = antes.lr; openLogHadRate = antes.oh; loadedTr = antes.tr; fixingLogId = antes.fix; if(typeof recalcGrandTotal === 'function') recalcGrandTotal(); }catch(e){ console.warn('hoja real: regresar el formulario', e); }
+      try{ if(antes.p){ laborMode = antes.modo; loadPayload(antes.p, antes.k); laborFormDe = antes.fd; } lockedRate = antes.lr; openLogHadRate = antes.oh; loadedTr = antes.tr; fixingLogId = antes.fix; if(typeof recalcGrandTotal === 'function') recalcGrandTotal(); }catch(e){ console.warn('hoja real: regresar el formulario', e); }
       window.__forcePriced = antes.fp;
     }
     return html;
@@ -99563,11 +99570,18 @@ function lumiIncompleteSpeechReply(text){
         e.noVaAlGrupo = true; throw e;
       }
       // 2. las hojas (el formulario se pinta con el reporte y se imprime a JPG, igual que CompanyCam)
+      // (arreglo) lo que había en el formulario (el labor log abierto que él está cambiando, o su borrador) se regresa al terminar las hojas
+      let formAntes = null;
+      if(!deps.loadPayload && typeof loadPayload === 'function' && typeof buildPayload === 'function'){
+        try{ if(typeof commitPending === 'function') commitPending(); }catch(e){}
+        try{ formAntes = { p: buildPayload(), k: formKind(), lr: lockedRate, oh: openLogHadRate, tr: loadedTr, modo: laborMode, fix: fixingLogId, fd: laborFormDe }; }catch(e){ formAntes = null; }
+      }
       if(deps.loadPayload || typeof loadPayload === 'function'){ if(typeof laborMode !== 'undefined') laborMode = kind; (deps.loadPayload || loadPayload)(row.payload || {}, kind); }
       // (30 oct, el dueño: "¿por qué va sin precio?") la hoja del grupo va CON precio, igual que la de la galería de Lumi: el manager manda
       // la hoja completa (Shift Total, extras, GRAND TOTAL). Se fuerza el precio solo mientras se saca la hoja.
       const fpAntes = window.__forcePriced; window.__forcePriced = true;
-      let hojas; try{ hojas = await labConLimite((deps.hojas || function(){ return ccHojasDelReporte('labor'); })(), 75000, 'la hoja tardó demasiado en pintarse'); } finally { window.__forcePriced = fpAntes; }
+      let hojas; try{ hojas = await labConLimite((deps.hojas || function(){ return ccHojasDelReporte('labor'); })(), 75000, 'la hoja tardó demasiado en pintarse'); } finally { window.__forcePriced = fpAntes;
+        if(formAntes){ try{ laborMode = formAntes.modo; loadPayload(formAntes.p, formAntes.k); lockedRate = formAntes.lr; openLogHadRate = formAntes.oh; loadedTr = formAntes.tr; fixingLogId = formAntes.fix; laborFormDe = formAntes.fd; if(typeof recalcGrandTotal === 'function') recalcGrandTotal(); }catch(e){ console.warn('grupo: regresar el formulario', e); } } }
       const imagenes = (hojas && hojas.imagenes) || [];
       if(!imagenes.length) throw new Error('no salió ninguna hoja');
       // 3. los recibos
