@@ -22959,7 +22959,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R642';
+  const APP_BUILD = '2026-12-02-R643';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -109817,36 +109817,109 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       });
     }catch(e){ console.warn('rdmtFrOrden', e); }
   }
-  // ---- C) LAS RUTAS POR LAS CALLES: cada tramo (de un punto al que sigue) se le pide a Apple con Navegar.route (lo mismo que «Ir»), uno a la
-  // vez, sin estorbarle a «Ir» (con «Ir» abierto no se pide nada) y despacio (Apple frena si se le pide mucho). Se guarda solo en la memoria
-  // (las casas nunca quedan en el teléfono). Sin Navegar (la compu, el aparato viejo): la raya derecha de siempre.
-  var RDMT_CL = { cache: new Map(), cola: [], va: false, CADA_MS: 2500, ESPERA_ERR_MS: 300000, MAX: 400, MAX_COLA: 80, repintar: 0 };
+  // ---- C) LAS RUTAS POR LAS CALLES: cada tramo (de un punto al que sigue) se busca primero en la nube (fr-54, lo que ya calculó un teléfono
+  // de la compañía) y, si no está y este teléfono trae Navegar, se le pide a Apple con Navegar.route (lo mismo que «Ir»): uno a la vez, sin
+  // estorbarle a «Ir» y despacio (Apple frena si se le pide mucho). Lo que Apple da entre casas (o desde la bodega) se guarda en la nube para
+  // la web y los teléfonos con la app vieja; lo que sale de donde anda alguien (el carrito) NUNCA se sube. Sin nada de eso: la raya derecha.
+  var RDMT_CL = { cache: new Map(), cola: [], va: false, CADA_MS: 2500, ESPERA_ERR_MS: 300000, ESPERA_NUBE_MS: 600000, MAX: 600, MAX_COLA: 80, repintar: 0,
+    nube: new Map(), nubeTm: 0, nubeOk: null, nubeNoHasta: 0, subir: [], subiendo: false, subidos: new Set() };
   const rdmtClLlave = (a, b) => (+a.lat).toFixed(4) + ',' + (+a.lng).toFixed(4) + '>' + (+b.lat).toFixed(4) + ',' + (+b.lng).toFixed(4);
   const rdmtClMin = s => { const m = Math.max(1, Math.round((+s || 0) / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
-  // la ruta por las calles de a hasta b (o null mientras no está; la pide si hace falta)
+  // ¿es un punto fijo (una casa o la bodega)? Solo esos tramos se guardan en la nube: nunca dónde anda alguien
+  function rdmtClFijo(p){
+    if(!p) return false; if(p.k) return true;
+    const igual = q => !!q && cliPuntoOk(q.lat, q.lng) && Math.abs(+q.lat - +p.lat) < 1e-6 && Math.abs(+q.lng - +p.lng) < 1e-6;
+    if(igual(RDMT.bodega)) return true;
+    try{ return ((RDMT.ultimo || {}).trabajos || []).some(w => w && w.tipo !== 'nuevo' && igual(w)); }catch(e){ return false; }   // el carrito EN una casa: es la casa
+  }
+  const rdmtClNubeSi = () => typeof authFetch === 'function' && typeof cloudHeaders === 'function' && Date.now() >= RDMT_CL.nubeNoHasta;
+  function rdmtClGuardar(k, r, fuente){
+    const c = { ok: true, coords: r.coords, s: +r.seconds || 0, m: +r.meters || 0, via: String(r.via || ''), tolls: r.tolls === true, steps: Array.isArray(r.steps) ? r.steps : [], r, at: Date.now(), de: fuente };
+    RDMT_CL.cache.set(k, c);
+    if(RDMT_CL.cache.size > RDMT_CL.MAX){ const viejo = RDMT_CL.cache.keys().next().value; RDMT_CL.cache.delete(viejo); }
+    return c;
+  }
+  // la ruta por las calles de a hasta b (o null mientras no está; la busca si hace falta)
   function rdmtClDe(a, b){
     if(!a || !b || !cliPuntoOk(a.lat, a.lng) || !cliPuntoOk(b.lat, b.lng)) return null;
     const k = rdmtClLlave(a, b), c = RDMT_CL.cache.get(k);
     if(c && c.ok) return c;
-    if(c && (c.pend || Date.now() - c.t < RDMT_CL.ESPERA_ERR_MS)) return null;
+    if(c && c.pend) return null;
+    if(c && !(c.sinApple && rdmtClApple()) && Date.now() - c.t < (c.nubeNo && !rdmtClApple() ? RDMT_CL.ESPERA_NUBE_MS : RDMT_CL.ESPERA_ERR_MS)) return null;   // (sin Apple antes y ahora sí: se pide ya)
     if(rdmtMillas(a, b) * 1609.344 < 60) return null;   // ya está ahí: no hay calle que pedir
-    if(typeof rdmtIrN !== 'function' || !rdmtIrN() || RDMT_CL.cola.length >= RDMT_CL.MAX_COLA) return null;
-    RDMT_CL.cache.set(k, { pend: true, t: Date.now() });
-    RDMT_CL.cola.push({ k, a: { lat: +a.lat, lng: +a.lng }, b: { lat: +b.lat, lng: +b.lng } });
-    rdmtClBomba();
+    const x = { k, a: { lat: +a.lat, lng: +a.lng }, b: { lat: +b.lat, lng: +b.lng }, fijo: rdmtClFijo(a) && rdmtClFijo(b) };
+    if(x.fijo && rdmtClNubeSi() && !(c && c.nubeNo)){ RDMT_CL.cache.set(k, { pend: true, t: Date.now() }); RDMT_CL.nube.set(k, x); clearTimeout(RDMT_CL.nubeTm); RDMT_CL.nubeTm = setTimeout(rdmtClNube, 250); return null; }
+    rdmtClAppleCola(x);
     return null;
+  }
+  const rdmtClApple = () => { try{ return typeof rdmtIrN === 'function' && !!rdmtIrN(); }catch(e){ return false; } };
+  function rdmtClAppleCola(x){
+    if(!rdmtClApple() || RDMT_CL.cola.length >= RDMT_CL.MAX_COLA){ RDMT_CL.cache.set(x.k, { err: true, nubeNo: true, sinApple: !rdmtClApple(), t: Date.now() }); return; }
+    RDMT_CL.cache.set(x.k, { pend: true, t: Date.now() });
+    RDMT_CL.cola.push(x);
+    rdmtClBomba();
+  }
+  // la nube (fr-54): todos los tramos que faltan de una vez (hasta 150). Sin fr-54 (404): 10 minutos sin preguntar; cada tramo va a Apple.
+  async function rdmtClNube(){
+    const xs = [...RDMT_CL.nube.values()].slice(0, 150); xs.forEach(x => RDMT_CL.nube.delete(x.k));
+    if(!xs.length) return;
+    let filas = null;
+    try{
+      const r = await authFetch('/rest/v1/rpc/mapa_calles_leer', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_llaves: xs.map(x => x.k) }) });
+      if(r.status === 404 || r.status === 400){ RDMT_CL.nubeOk = false; RDMT_CL.nubeNoHasta = Date.now() + RDMT_CL.ESPERA_NUBE_MS; }
+      else if(r.ok){ const j = await r.json(); filas = Array.isArray(j) ? j : []; RDMT_CL.nubeOk = true; }
+    }catch(e){}
+    const hay = new Map((filas || []).filter(f => f && f.llave && Array.isArray(f.coords) && f.coords.length > 1).map(f => [String(f.llave), f]));
+    let algo = false;
+    xs.forEach(x => {
+      const f = hay.get(x.k);
+      if(f){ rdmtClGuardar(x.k, { coords: f.coords, seconds: f.s, meters: f.m, via: f.via, tolls: f.tolls === true, steps: Array.isArray(f.steps) ? f.steps : [] }, 'nube'); algo = true; return; }
+      RDMT_CL.cache.set(x.k, { err: true, nubeNo: true, t: Date.now() });   // no está en la nube: Apple (si este teléfono lo trae)
+      rdmtClAppleCola(x);
+    });
+    if(RDMT_CL.nube.size){ clearTimeout(RDMT_CL.nubeTm); RDMT_CL.nubeTm = setTimeout(rdmtClNube, 250); }
+    if(algo) rdmtClRepintar();
+  }
+  // la raya simplificada para la nube (Douglas-Peucker, ~4 m; como mucho 1200 puntos) con 5 decimales
+  function rdmtClSimple(cs){
+    const P = (cs || []).filter(c => Array.isArray(c) && Number.isFinite(+c[0]) && Number.isFinite(+c[1])).map(c => [+c[0], +c[1]]);
+    if(P.length < 3) return P.map(c => [+c[0].toFixed(5), +c[1].toFixed(5)]);
+    const dp = tol => { const keep = new Uint8Array(P.length); keep[0] = keep[P.length - 1] = 1; const pila = [[0, P.length - 1]];
+      while(pila.length){ const [i, j] = pila.pop(); let dm = 0, im = -1; const [x1, y1] = P[i], [x2, y2] = P[j], dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
+        for(let q = i + 1; q < j; q++){ const [x, y] = P[q]; let t = L ? ((x - x1) * dx + (y - y1) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); const ex = x1 + t * dx - x, ey = y1 + t * dy - y, d = ex * ex + ey * ey; if(d > dm){ dm = d; im = q; } }
+        if(im > 0 && dm > tol * tol){ keep[im] = 1; pila.push([i, im], [im, j]); } }
+      return P.filter((c, q) => keep[q]); };
+    let tol = 0.00004, R = dp(tol); while(R.length > 1200 && tol < 0.01){ tol *= 2; R = dp(tol); }
+    return R.map(c => [+c[0].toFixed(5), +c[1].toFixed(5)]);
+  }
+  // guardar en la nube lo que dio Apple (uno a la vez; una vez por tramo mientras la app está abierta)
+  function rdmtClSubir(x, r){
+    if(!x.fijo || RDMT_CL.subidos.has(x.k) || RDMT_CL.nubeOk === false || !rdmtClNubeSi()) return;
+    RDMT_CL.subidos.add(x.k); RDMT_CL.subir.push({ x, r }); rdmtClSubirSig();
+  }
+  async function rdmtClSubirSig(){
+    if(RDMT_CL.subiendo || !RDMT_CL.subir.length) return;
+    const { x, r } = RDMT_CL.subir.shift(); RDMT_CL.subiendo = true;
+    try{
+      const pasos = (Array.isArray(r.steps) ? r.steps : []).slice(0, 200).map(s => ({ text: String(s.text || '').slice(0, 200), meters: Math.round(+s.meters || 0), lat: +(+s.lat).toFixed(5), lng: +(+s.lng).toFixed(5) }))
+        .filter(s => cliPuntoOk(s.lat, s.lng));
+      const res = await authFetch('/rest/v1/rpc/mapa_calles_poner', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_llave: x.k, p_coords: rdmtClSimple(r.coords),
+        p_s: Math.round(+r.seconds || 0), p_m: Math.round(+r.meters || 0), p_via: String(r.via || '').slice(0, 120), p_tolls: r.tolls === true, p_steps: pasos }) });
+      if(res.status === 404 || res.status === 400){ RDMT_CL.nubeOk = false; RDMT_CL.subir = []; }
+    }catch(e){}
+    finally{ RDMT_CL.subiendo = false; if(RDMT_CL.subir.length) setTimeout(rdmtClSubirSig, 400); }
   }
   function rdmtClBomba(){
     if(RDMT_CL.va || !RDMT_CL.cola.length) return;
     const N = typeof rdmtIrN === 'function' ? rdmtIrN() : null;
-    if(!N){ RDMT_CL.cola.forEach(x => RDMT_CL.cache.delete(x.k)); RDMT_CL.cola = []; return; }
+    if(!N){ RDMT_CL.cola.forEach(x => RDMT_CL.cache.set(x.k, { err: true, nubeNo: true, t: Date.now() })); RDMT_CL.cola = []; return; }
     if(RDMT.ir){ clearTimeout(RDMT_CL.tm); RDMT_CL.tm = setTimeout(rdmtClBomba, 5000); return; }   // «Ir» manda: no se le pide nada a Apple mientras
     if(!document.getElementById('rdMapa')){ RDMT_CL.cola.forEach(x => RDMT_CL.cache.delete(x.k)); RDMT_CL.cola = []; return; }   // ya salió del mapa
     const x = RDMT_CL.cola.shift(); RDMT_CL.va = true;
     Promise.resolve().then(() => N.route({ toLat: x.b.lat, toLng: x.b.lng, fromLat: x.a.lat, fromLng: x.a.lng, timeoutMs: 15000 })).then(r => {
       if(!r || !Array.isArray(r.coords) || r.coords.length < 2) throw { code: 'sin_ruta' };
-      RDMT_CL.cache.set(x.k, { ok: true, coords: r.coords, s: +r.seconds || 0, m: +r.meters || 0, via: String(r.via || ''), tolls: r.tolls === true, steps: Array.isArray(r.steps) ? r.steps : [], r, at: Date.now() });
-      if(RDMT_CL.cache.size > RDMT_CL.MAX){ const viejo = RDMT_CL.cache.keys().next().value; RDMT_CL.cache.delete(viejo); }
+      rdmtClGuardar(x.k, r, 'apple');
+      rdmtClSubir(x, r);   // (fr-54) para la web y los teléfonos con la app vieja
       rdmtClRepintar();
     }).catch(e => {
       if(e && e.code === 'reemplazada'){ RDMT_CL.cache.delete(x.k); return; }   // «Ir» pidió la suya encima: se vuelve a pedir después
@@ -109933,10 +110006,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   }
   function rdmtClCasaHtml(w){
     try{
-      if(!w || !cliPuntoOk(w.lat, w.lng) || typeof rdmtIrN !== 'function' || !rdmtIrN()) return '';
+      if(!w || !cliPuntoOk(w.lat, w.lng)) return '';
       const t = rdmtClTramoA(w); if(!t) return '';
       const c = rdmtClDe(t.a, t.b);
-      if(!c) return '<p class="rdmt-cl-busca">' + esc(rdmtT('Buscando la ruta por las calles…')) + '</p>';
+      if(!c){ const p = RDMT_CL.cache.get(rdmtClLlave(t.a, t.b)); return p && p.pend ? '<p class="rdmt-cl-busca">' + esc(rdmtT('Buscando la ruta por las calles…')) + '</p>' : ''; }   // sin la ruta (la compu sin nada en la nube): como antes
       const desde = t.a.k ? rdmtF('desde {c}', { c: rdmtCorto(t.a.cliente) || rdmtCalle(t.a.direccion) }) : rdmtT('desde donde está');
       const llega = new Date(Date.now() + c.s * 1000), abierto = RDMT.clInd === w.k;
       let h = '<div class="rdmt-cl-res"><div class="rdmt-cl-r1"><b>' + esc(rdmtClMin(c.s)) + '</b><span>' + esc(rdmtMi(c.m / 1609.344) + ' · ' + rdmtF('llega {h}', { h: rdtjHora12(llega) })) + '<br>' + esc(desde) + '</span></div>'
