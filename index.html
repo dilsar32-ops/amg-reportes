@@ -8827,6 +8827,19 @@ html body.rdms-labor .rdms-rb-g svg{stroke:var(--lima);}
 html body.rdms-labor .rdms-rb:active{transform:scale(.93);}
 html body.rdms-labor .rdms-rb[data-ocupado]{opacity:.5;}
 @media (max-width: 380px){ html body.rdms-labor .inboxitem.rdms-con-rap{padding-right:150px;} html body.rdms-labor .rdms-rb{width:52px;} }
+/* (paso 4) lo que dice la Mac del envío, en la fila donde se tocó Grupo; los botones Ver/Grupo suben arriba y el aviso ocupa el ancho */
+html body.rdms-labor .inboxitem.labmac-con .rdms-rap{top:14px; transform:none;}
+html body.rdms-labor .inboxitem.labmac-con::after{top:39px;}
+html body.rdms-labor .labmac-aviso{display:flex; flex-direction:column; align-items:stretch; gap:10px; margin:10px -122px 0 0; padding:10px 12px; border-radius:12px; background:#14171c; border:1.5px solid #2f333a;
+  font:600 14.5px/1.35 "Avenir Next", var(--sf), sans-serif; color:#e6e8ec; white-space:normal;}
+html body.rdms-labor .labmac-aviso[data-tipo="ok"]{border-color:#1f8a4c; color:#39d36a;}
+html body.rdms-labor .labmac-aviso[data-tipo="mal"]{border-color:#c2410c;}
+html body.rdms-labor .labmac-aviso[data-tipo="apagada"]{border-color:#d9a021;}
+html body.rdms-labor .labmac-otra{display:flex; align-items:center; justify-content:center; min-height:46px; border-radius:12px; background:var(--lima); color:#fff; font:800 15.5px/1 "Avenir Next", var(--sf), sans-serif; cursor:pointer; -webkit-tap-highlight-color:transparent;}
+html body.rdms-labor .labmac-otra:active{transform:scale(.97);}
+html body.rdms-labor .labmac-otra[data-ocupado]{opacity:.5;}
+#asConversacion button.labmac-otra{min-height:44px; padding:0 18px; border:0; border-radius:12px; background:#106efa; color:#fff; font:800 15px/1 -apple-system, sans-serif;}
+@media (max-width: 380px){ html body.rdms-labor .labmac-aviso{margin-right:-110px;} }
 /* (6-nov) "quita eso de editar precios": aquí no; los precios siguen en su lugar de Manager (Tarifas) */
 html body.rdms-labor #mgrRateToggle{display:none !important;}
 /* (6-nov) "quita códigos": aquí tampoco; los códigos siguen en su lugar de Manager (Códigos) */
@@ -22959,7 +22972,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R647';
+  const APP_BUILD = '2026-12-02-R648';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -97399,27 +97412,242 @@ function lumiIncompleteSpeechReply(text){
   // END LUMI REPORTES VERBAL APP
   async function asSeguirEnvioMac(results,ids){
     if(!Array.isArray(results)||!results.length)return;
-    const owner=SES.user_id+'|'+SES.company_id, log=document.getElementById('asConversacion');
-    const status=document.createElement('p');status.dataset.role='action';status.textContent='En cola para la Mac…';if(log)log.appendChild(status);
+    const callado=!!(arguments[2]&&arguments[2].callado);   // (revisión) seguido otra vez tras recargar: solo la fila, sin hablar
+    // (paso 4) un trabajo que ya se está siguiendo (Grupo tocado dos veces) no se sigue dos veces
+    const jobs=[];results.forEach((r,i)=>{if(r&&r.jobId&&!LAB_MAC_SIGUIENDO.has(r.jobId)&&!jobs.some(j=>j.jobId===r.jobId))jobs.push({jobId:r.jobId,id:String(ids[i]||''),nombre:r.nombre||('el reporte '+(i+1)),fin:null,tomado:false,visto:false,sinMotivo:0,noEsta:0});});
+    if(!jobs.length)return;
+    jobs.forEach(j=>LAB_MAC_SIGUIENDO.add(j.jobId));
+    const owner=SES.user_id+'|'+SES.company_id, co=encodeURIComponent(SES.company_id), log=document.getElementById('asConversacion');
+    jobs.forEach(j=>labMacGuardar(j,owner));
+    const status=document.createElement('p');status.dataset.role='action';status.textContent='En cola para la Mac…';if(log&&!callado)log.appendChild(status);
+    jobs.forEach(j=>labMacAviso(j.id,'espera','La Mac lo va a mandar al grupo.'));
     // (Bitácora, 28-nov-2026) Antes se salía en silencio si la plática se cerraba (AS.abierto): el «Listo» nunca llegaba y la última
     // burbuja guardada era «Está esperando su turno». Ahora sigue (solo la cuenta manda) hasta el «Listo» o hasta decir que no llegó confirmación.
-    for(let attempt=0;attempt<60;attempt++){
-      if(owner!==SES.user_id+'|'+SES.company_id)return;
-      try{
-        const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);let receipts;
-        try{const keys=results.map(r=>'lumi_mac_result_'+r.jobId);const r=await authFetch('/rest/v1/asistente_ajustes?select=valor&company_id=eq.'+encodeURIComponent(SES.company_id)+'&clave=in.('+keys.join(',')+')',{headers:cloudHeaders(),signal:ctl.signal});if(!r.ok)throw Error('No se pudo consultar el estado');receipts=await r.json();}finally{clearTimeout(timer);}
+    // (Paso 4, 2-dic-2026) La Mac pinta (hasta ~100 s), baja recibos y manda, UNO A LA VEZ: se sigue hasta 20 min (cada 3 s los
+    // primeros 3 min, luego cada 15 s). Si en 3 min ninguno avanzó y ninguno está tomado, se dice que la Mac no lo ha tomado.
+    const t0=Date.now();let ultimoAvance=t0,dijoApagada=false;
+    const LIM=window.__labMacSeguirMs>0?window.__labMacSeguirMs:20*60*1000, APAGADA=window.__labMacApagadaMs>0?window.__labMacApagadaMs:3*60*1000;
+    const paso=()=>window.__labMacPasoMs>0?window.__labMacPasoMs:(Date.now()-t0<180000?3000:15000);
+    try{
+      while(Date.now()-t0<LIM){
         if(owner!==SES.user_id+'|'+SES.company_id)return;
-        const expected=new Set(results.map(r=>r.jobId));
-        const done=new Set(receipts.filter(r=>r.valor?.state==='transfer_finished'&&expected.has(r.valor.jobId)).map(r=>r.valor.jobId));
-        results.forEach((r,i)=>{if(done.has(r.jobId))document.querySelectorAll('#asConversacion [data-report-id]').forEach(e=>{if(e.dataset.reportId===ids[i])e.textContent='Enviado · transferencia completada';});});
-        status.textContent=done.size+' de '+results.length+' enviados · transferencia completada. No confirma lectura.';
-        if(results.every(r=>done.has(r.jobId))){const message=lumiReportesListo(results.length,asEn());asMostrarRespuesta(message);if(!AS.enviando)asHablar(message,asSeguirOyendo);return;}
-      }catch(e){status.textContent='No pude actualizar el estado del envío. No lo repitas sin revisar.';}
-      await new Promise(resolve=>setTimeout(resolve,3000));
-    }
-    status.textContent='El envío sigue sin confirmación. Revisa Mensajes antes de repetirlo.';
-    {const m=asEn()?'The Mac has not confirmed the send yet. Check Messages before repeating it.':'La Mac todavía no confirma que salió. Revisa Mensajes antes de repetirlo.';asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);}
+        try{
+          const pend=jobs.filter(j=>!j.fin);
+          const [rr,rj]=await Promise.all([
+            labMacLlamar('/rest/v1/asistente_ajustes?select=valor&company_id=eq.'+co+'&clave=in.('+pend.map(j=>'lumi_mac_result_'+j.jobId).join(',')+')'),
+            labMacLlamar('/rest/v1/lumi_mac_jobs?select=id,state,rendered_at&company_id=eq.'+co+'&id=in.('+pend.map(j=>j.jobId).join(',')+')')]);
+          if(!rr.ok||!rj.ok)throw Error('No se pudo consultar el estado');
+          const receipts=await rr.json(),filas=await rj.json();
+          if(owner!==SES.user_id+'|'+SES.company_id)return;
+          pend.forEach(j=>{
+            const rec=((Array.isArray(receipts)?receipts:[]).find(r=>r&&r.valor&&r.valor.jobId===j.jobId)||{}).valor;
+            const fila=(Array.isArray(filas)?filas:[]).find(f=>f&&f.id===j.jobId);
+            if(fila)j.visto=true;
+            // un trabajo que la nube no enseña (ni fila ni resultado) 10 veces seguidas: se deja de seguir y se dice que no hay confirmación
+            if(!fila&&!rec){if(++j.noEsta>=10){j.fin='perdido';labMacAviso(j.id,'mal','La Mac no confirma que salió. Hay que revisar Mensajes antes de repetirlo.');}return;}
+            j.noEsta=0;
+            if(rec&&rec.state==='transfer_finished'){j.fin='ok';ultimoAvance=Date.now();labMacEnviado(j);return;}
+            if(rec&&rec.state==='needs_review'){j.fin='mal';ultimoAvance=Date.now();labMacFallo(j,rec,callado);return;}
+            // la Mac escribe el motivo ANTES de cerrar needs_review; si de veras falta (no se pudo escribir), se dice sin motivo
+            if(fila&&fila.state==='needs_review'){if(++j.sinMotivo>=3){j.fin='mal';labMacFallo(j,null,callado);}return;}
+            if(fila&&fila.state==='cancelled'){j.fin='mal';labMacAviso(j.id,'mal','El envío está cancelado.');return;}
+            if(fila&&fila.state!=='queued'&&!j.tomado){j.tomado=true;ultimoAvance=Date.now();labMacAviso(j.id,'espera','La Mac lo está mandando…');}
+          });
+          // (revisión) el que ya terminó suelta su seguimiento: así «Mandarlo otra vez» de uno del lote sí se sigue
+          jobs.forEach(j=>{if(j.fin&&!j.soltado){j.soltado=true;LAB_MAC_SIGUIENDO.delete(j.jobId);labMacOlvidar(j.jobId);}});
+          const done=jobs.filter(j=>j.fin==='ok');
+          status.textContent=done.length+' de '+jobs.length+' enviados · transferencia completada. No confirma lectura.';
+          if(jobs.every(j=>j.fin)){
+            if(done.length){const message=lumiReportesListo(done.length,asEn());if(!callado){asMostrarRespuesta(message);if(!AS.enviando)asHablar(message,asSeguirOyendo);}}
+            if(jobs.some(j=>j.fin==='perdido')){status.textContent='El envío sigue sin confirmación. Revisa Mensajes antes de repetirlo.';const m=asEn()?'The Mac has not confirmed the send yet. Check Messages before repeating it.':'La Mac todavía no confirma que salió. Revisa Mensajes antes de repetirlo.';if(!callado){asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);}}
+            return;
+          }
+          const resta=jobs.filter(j=>!j.fin);
+          if(!dijoApagada&&resta.every(j=>j.visto&&!j.tomado)&&Date.now()-ultimoAvance>=APAGADA){
+            dijoApagada=true;
+            resta.forEach(j=>labMacAviso(j.id,'apagada','La Mac todavía no lo toma. Puede que esté apagada o dormida; sale solo cuando se prenda.'));
+            const m=resta.length===1?'La Mac todavía no toma el labor log de '+resta[0].nombre+'. Puede que esté apagada o dormida; sale solo cuando se prenda.':'La Mac todavía no toma '+resta.length+' labor logs. Puede que esté apagada o dormida; salen solos cuando se prenda.';
+            if(!callado){asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);}
+          }
+        }catch(e){status.textContent='No pude actualizar el estado del envío. No lo repitas sin revisar.';}
+        await new Promise(resolve=>setTimeout(resolve,paso()));
+      }
+      const resta=jobs.filter(j=>!j.fin);if(!resta.length)return;
+      const nadie=resta.filter(j=>j.visto&&!j.tomado),tomados=resta.filter(j=>!(j.visto&&!j.tomado));
+      nadie.forEach(j=>labMacAviso(j.id,'apagada','La Mac no lo ha tomado. Sigue en la cola: sale cuando la Mac esté prendida.'));
+      tomados.forEach(j=>labMacAviso(j.id,'mal','La Mac no confirma que salió. Hay que revisar Mensajes antes de repetirlo.'));
+      if(tomados.length){status.textContent='El envío sigue sin confirmación. Revisa Mensajes antes de repetirlo.';const m=asEn()?'The Mac has not confirmed the send yet. Check Messages before repeating it.':'La Mac todavía no confirma que salió. Revisa Mensajes antes de repetirlo.';if(!callado){asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);}}
+      else{status.textContent='Sigue en la cola de la Mac.';const m=nadie.length===1?'La Mac no ha tomado el labor log de '+nadie[0].nombre+'. Sigue en la cola: sale cuando la Mac esté prendida.':'La Mac no ha tomado '+nadie.length+' labor logs. Siguen en la cola: salen cuando la Mac esté prendida.';if(!callado){asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);}}
+    }finally{jobs.forEach(j=>{if(!j.soltado){j.soltado=true;LAB_MAC_SIGUIENDO.delete(j.jobId);labMacOlvidar(j.jobId);}});}
   }
+  // ---- (Paso 4, 2-dic-2026) LA MAC HACE LAS HOJAS: aquí solo se le pide, se sigue y, si falló sin mandar nada, se le pide otra vez ----
+  const LAB_MAC_MENSAJES={
+    queued:'Ya tengo el reporte listo para enviarlo. Está esperando su turno.',
+    claimed:'Estoy preparando el envío del reporte. No hace falta que lo repitas.',
+    submitted:'El reporte está en proceso de envío; todavía no tengo confirmación de entrega.',
+    needs_review:'El envío necesita revisión. No se reenviará automáticamente.',
+    cancelled:'El envío está cancelado.'
+  };
+  // Los motivos de la Mac: la lista fija de tools/lumi_mac/hojas-mac-puente.mjs (MOTIVOS), en palabras.
+  const LAB_MAC_MOTIVOS={
+    'trabajo-invalido':'el pedido le llegó mal a la Mac',
+    'destino-sin-vincular':'la Mac no tiene puesto el grupo de Mensajes',
+    'reporte-no-leido':'la Mac no pudo leer el labor log',
+    'mudanza':'es de mudanza y esos no van al grupo',
+    'sin-empresa':'el labor log no dice de qué empresa es',
+    'ya-mandado':'ya se había mandado al grupo',
+    'hojas-fallaron':'Lumi no pudo hacer las hojas en la Mac',
+    'hojas-malas':'las hojas salieron mal',
+    'recibos-no-leidos':'la Mac no pudo leer los recibos',
+    'recibo-no-bajo':'un recibo no se pudo bajar',
+    'recibo-no-jpeg':'un recibo no es foto JPG',
+    'recibo-muy-grande':'un recibo pesa demasiado',
+    'demasiados-archivos':'son más de 30 hojas y recibos juntos',
+    'muy-grande':'las hojas y los recibos pesan demasiado juntos',
+    'nube-rechazo':'la nube no aceptó las hojas',
+    'preparar':'la Mac no pudo preparar las fotos para Mensajes',
+    'envio-a-medias':'Mensajes falló a medio envío',
+    'reinicio-antes-de-enviar':'la Mac se reinició antes de mandarlo',
+    'reinicio-a-medio-envio':'la Mac se reinició a medio envío',
+    'sin-diario':'la Mac se reinició y no encontró su nota del envío'
+  };
+  const LAB_MAC_SIN_OTRA=/^(?:mudanza|sin-empresa|ya-mandado)$/;   // mandarlo otra vez no lo arregla
+  const LAB_MAC_SIGUIENDO=new Set(), LAB_MAC_PIDIENDO=new Set(), LAB_MAC_AVISOS=new Map();
+  // (revisión, 2-dic-2026) EL SEGUIMIENTO SOBREVIVE A UNA RECARGA. Hojas.swift recarga la ventana de trabajo de Lumi.app al terminar de
+  // pintar: si ahí se tocó Grupo, el seguimiento moría y la fila nunca decía «Enviado al grupo.» (lo mismo si él recarga). Se anota en
+  // sessionStorage (de esta pestaña/ventana nada más) y al abrir la página se sigue solo, CALLADO: solo el aviso de la fila.
+  const LAB_MAC_LLAVE='labMacSiguiendo', LAB_MAC_DATOS=new Map();
+  function labMacAnotar(){try{if(LAB_MAC_DATOS.size)sessionStorage.setItem(LAB_MAC_LLAVE,JSON.stringify([...LAB_MAC_DATOS.values()]));else sessionStorage.removeItem(LAB_MAC_LLAVE);}catch(e){}}
+  function labMacGuardar(j,owner){if(!LAB_MAC_DATOS.has(j.jobId)){LAB_MAC_DATOS.set(j.jobId,{jobId:j.jobId,id:j.id,nombre:j.nombre,owner:owner,desde:Date.now()});labMacAnotar();}}
+  function labMacOlvidar(jobId){if(LAB_MAC_DATOS.delete(jobId))labMacAnotar();}
+  function labMacReanudar(n){
+    let v=[];try{v=JSON.parse(sessionStorage.getItem(LAB_MAC_LLAVE)||'[]');}catch(e){v=[];}
+    if(!Array.isArray(v)||!v.length)return;
+    if(typeof SES==='undefined'||!SES||!SES.user_id||!SES.company_id){if(n<120)setTimeout(function(){labMacReanudar(n+1);},500);return;}
+    const owner=SES.user_id+'|'+SES.company_id, uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const mios=v.filter(x=>x&&x.owner===owner&&uuid.test(String(x.jobId))&&uuid.test(String(x.id))&&Date.now()-(+x.desde||0)<20*60*1000);
+    if(!mios.length){try{sessionStorage.removeItem(LAB_MAC_LLAVE);}catch(e){}return;}
+    mios.forEach(x=>LAB_MAC_DATOS.set(x.jobId,x));
+    void asSeguirEnvioMac(mios.map(x=>({jobId:x.jobId,nombre:String(x.nombre||'')})),mios.map(x=>x.id),{callado:true});
+  }
+  setTimeout(function(){labMacReanudar(0);},1500);
+  function labMacLlamar(url,init){
+    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
+    return Promise.resolve(authFetch(url,Object.assign({},init||{},{headers:Object.assign({},cloudHeaders(),(init&&init.headers)||{}),signal:ctl.signal}))).finally(()=>clearTimeout(timer));
+  }
+  // ¿Va por la Mac? grupo_labor_logs_mac prendido y la cuenta es manager. (12-nov) Quien no es manager manda a mano, como con la Mac apagada.
+  async function labMacPrendida(){
+    const r=await labMacLlamar('/rest/v1/asistente_ajustes?select=valor&clave=eq.grupo_labor_logs_mac&company_id=eq.'+encodeURIComponent(SES.company_id)+'&limit=1');
+    if(!r.ok)throw new Error('No se pudo comprobar la conexión con la Mac. No se inició otro envío.');
+    const rows=await r.json();
+    window.__labMacPrendida=!!(rows&&rows[0]&&rows[0].valor&&rows[0].valor.enabled===true);
+    return window.__labMacPrendida&&SES.role==='manager';
+  }
+  function labMacNoDe(status,cuerpo){
+    const m=String((cuerpo&&(cuerpo.message||cuerpo.error))||'');let t;
+    if(/already sent/i.test(m))t='Ese labor log ya se mandó al grupo. No lo mandé otra vez.';
+    else if(/job in progress/i.test(m))t='La Mac ya lo está mandando. No lo mandé otra vez.';
+    else if(/only restauracion/i.test(m))t='Ese reporte no es de Restauración; esos no van al grupo.';
+    else if(/report unavailable/i.test(m))t='ese labor log ya no está';
+    else if(/not authorized/i.test(m))t='Los labor logs al grupo los manda el manager.';
+    else t='La Mac no recibió el pedido ('+(status||'sin red')+'). No se mandó nada.';
+    const e=new Error(t);if(/only restauracion|not authorized/i.test(m))e.noVaAlGrupo=true;return e;
+  }
+  // UNA llamada por reporte: la nube crea el trabajo 'mac_render' o devuelve el que ya tiene (nunca dos).
+  // (final) reenviar=true SOLO cuando él confirmó «¿La mando otra vez al grupo?» de uno ya mandado: lumi_mac_reenviar_labor (fr-56).
+  async function labMacPedir(reportId,reenviar){
+    let r;
+    try{r=await labMacLlamar('/rest/v1/rpc/'+(reenviar===true?'lumi_mac_reenviar_labor':'lumi_mac_pedir_labor'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_report:reportId})});}
+    catch(e){const x=new Error('la Mac no contestó; puede que sí haya quedado en cola');x.incierto=true;throw x;}
+    let j=null;try{j=await r.json();}catch(e){}
+    if(!r.ok)throw labMacNoDe(r.status,j);
+    if(Array.isArray(j))j=j[0];
+    if(!j||!j.id||!LAB_MAC_MENSAJES[j.state])throw new Error('Estado de envío desconocido. Revisa antes de repetir.');
+    return j;
+  }
+  function labMacNombre(row){
+    const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String((row&&row.log_date)||''));
+    return String((row&&row.crew_leader)||'el reporte')+(m?' '+(+m[3])+'-'+['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m[2]-1]:'');
+  }
+  // El aviso en la fila del labor log (Labor logs recibidos), donde se tocó Grupo. Se guarda por reporte y se vuelve a poner si la lista se repinta.
+  function labMacAviso(reportId,tipo,texto,otra){
+    if(!reportId)return;
+    if(tipo)LAB_MAC_AVISOS.set(String(reportId),{tipo:tipo,texto:texto,otra:otra||null});else LAB_MAC_AVISOS.delete(String(reportId));
+    labMacPintar();
+  }
+  function labMacPintar(){
+    document.querySelectorAll('#inboxList .inboxitem[data-id]').forEach(f=>{
+      const a=LAB_MAC_AVISOS.get(String(f.dataset.id));let s=f.querySelector('.labmac-aviso');
+      if(!a){if(s)s.remove();f.classList.remove('labmac-con');return;}
+      const html='<span class="labmac-t">'+esc(a.texto)+'</span>'+(a.otra?'<span role="button" tabindex="0" class="labmac-otra" data-rdms-rap="otra">Mandarlo otra vez</span>':'');
+      if(!s){s=document.createElement('span');s.className='labmac-aviso';f.appendChild(s);}
+      f.classList.add('labmac-con');
+      if(s.dataset.tipo!==a.tipo)s.dataset.tipo=a.tipo;
+      if(s._h!==html){s._h=html;s.innerHTML=html;}
+    });
+  }
+  window.__labMacPintar=labMacPintar;
+  // (final, R5) La Mac lo archiva justo después de avisar (sent-receipt.mjs). Se espera a verlo archivado (máx ~30 s) y, con
+  // «Enviado al grupo.» ya visto unos segundos, se relee la lista: la fila sale de «Labor logs recibidos» y no queda su botón Grupo.
+  const LAB_MAC_RELEER=new Set();
+  async function labMacReleerFila(id){
+    if(!id||LAB_MAC_RELEER.has(id))return;
+    LAB_MAC_RELEER.add(id);
+    const t0=Date.now(),espera=window.__labMacReleerMs>0?window.__labMacReleerMs:2000,owner=SES.user_id+'|'+SES.company_id;
+    try{
+      for(let i=0;i<15;i++){
+        await new Promise(r=>setTimeout(r,espera));
+        if(owner!==SES.user_id+'|'+SES.company_id)return;
+        try{const r=await labMacLlamar('/rest/v1/labor_logs?select=id,archived_at,sent_group_at&id=eq.'+encodeURIComponent(id)+'&company_id=eq.'+encodeURIComponent(SES.company_id)+'&limit=1');
+          if(r.ok){const f=(await r.json())[0];if(!f||f.archived_at)break;}}catch(e){}
+      }
+      if(Date.now()-t0<2500)await new Promise(r=>setTimeout(r,2500-(Date.now()-t0)));
+      if(owner!==SES.user_id+'|'+SES.company_id)return;
+      if(document.getElementById('inboxList')&&typeof refreshInbox==='function')await refreshInbox();
+    }catch(e){}finally{LAB_MAC_RELEER.delete(id);}
+  }
+  function labMacEnviado(j){
+    labMacAviso(j.id,'ok','Enviado al grupo.');
+    void labMacReleerFila(j.id);
+    document.querySelectorAll('#asConversacion [data-report-id]').forEach(e=>{if(e.dataset.reportId===j.id)e.textContent='Enviado · transferencia completada';});
+  }
+  function labMacFallo(j,rec,callado){
+    const motivo=rec?(LAB_MAC_MOTIVOS[rec.motivo]||'la Mac no pudo terminarlo'):'';
+    const nada=!!(rec&&rec.nadaEnviado===true), otra=nada&&!LAB_MAC_SIN_OTRA.test(String(rec.motivo||''));
+    let fila,dicho;
+    if(nada&&!otra){fila='No salió: '+motivo+'.';dicho='No salió el labor log de '+j.nombre+': '+motivo+'.';}
+    else if(nada){fila='No salió: '+motivo+'. No se mandó nada al grupo.';dicho='No salió el labor log de '+j.nombre+': '+motivo+'. No se mandó nada al grupo.';}
+    else if(rec){fila='Se cortó: '+motivo+'. Puede que una parte sí haya salido; hay que revisar el grupo de Mensajes antes de repetirlo.';dicho='El labor log de '+j.nombre+' se cortó: '+motivo+'. Puede que una parte sí haya salido; revisa el grupo de Mensajes antes de repetirlo.';}
+    else{fila='La Mac lo paró sin decir por qué. Hay que revisar el grupo de Mensajes antes de repetirlo.';dicho='La Mac paró el labor log de '+j.nombre+' y no dijo por qué. Revisa el grupo de Mensajes antes de repetirlo.';}
+    labMacAviso(j.id,'mal',fila,otra?{jobId:j.jobId,nombre:j.nombre}:null);
+    if(!callado)asMostrarRespuesta(dicho);
+    if(otra&&!callado){
+      const log=document.getElementById('asConversacion');
+      if(log){const p=document.createElement('p');p.dataset.role='action';const b=document.createElement('button');b.type='button';b.className='labmac-otra';b.dataset.labmacOtra=j.jobId;b.textContent='Mandarlo otra vez';b.addEventListener('click',()=>labMacOtraVez(j.jobId,j.id,j.nombre));p.appendChild(b);log.appendChild(p);}
+    }
+    if(!callado&&!AS.enviando)asHablar(dicho,asSeguirOyendo);
+  }
+  // «Mandarlo otra vez»: UNA llamada (lumi_mac_reintentar). La nube solo deja si la Mac dijo que NO salió nada y no se ha mandado al grupo.
+  async function labMacOtraVez(jobId,reportId,nombre){
+    if(!jobId||LAB_MAC_PIDIENDO.has(jobId))return;
+    LAB_MAC_PIDIENDO.add(jobId);
+    document.querySelectorAll('[data-labmac-otra]').forEach(b=>{if(b.dataset.labmacOtra===jobId)b.remove();});
+    labMacAviso(reportId,'espera','Se lo pido otra vez a la Mac…');
+    try{
+      let r,j=null;
+      try{r=await labMacLlamar('/rest/v1/rpc/lumi_mac_reintentar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_job:jobId})});try{j=await r.json();}catch(e){}}
+      catch(e){r=null;}
+      if(Array.isArray(j))j=j[0];
+      if(!r||!r.ok||!j||j.id!==jobId){
+        const m=String((j&&(j.message||j.error))||'');
+        const t=!r?'No se pudo pedir otra vez (sin señal). No se mandó nada.':/may have been sent/i.test(m)?'No se puede mandar otra vez: puede que algo sí haya salido. Hay que revisar el grupo de Mensajes.':/already sent/i.test(m)?'Ese labor log ya se mandó al grupo.':/not in review/i.test(m)?'La Mac ya lo está mandando.':'No se pudo pedir otra vez. No se mandó nada.';
+        labMacAviso(reportId,'mal',t);asMostrarRespuesta(t);if(!AS.enviando)asHablar(t,asSeguirOyendo);return;
+      }
+      const m='Va. Se lo pedí otra vez a la Mac.';asMostrarRespuesta(m);if(!AS.enviando)asHablar(m,asSeguirOyendo);
+      void asSeguirEnvioMac([{estado:'mac_'+j.state,jobId:j.id,nombre:nombre}],[reportId]);
+    }finally{LAB_MAC_PIDIENDO.delete(jobId);}
+  }
+  window.__labMacOtraVezDe=function(reportId){const a=LAB_MAC_AVISOS.get(String(reportId));if(a&&a.otra)return labMacOtraVez(a.otra.jobId,String(reportId),a.otra.nombre);};
   // BEGIN LAB LOTE MAC (R541, 25-nov-2026)
   // El 25-nov el lote de 7 labor logs se quedó callado después del primero: la hoja del 2º nunca terminó de pintarse
   // (ver ccHojasDelReporte) y el for esperaba para siempre. Ahora: cada espera tiene límite; si un reporte falla se
@@ -97451,19 +97679,21 @@ function lumiIncompleteSpeechReply(text){
   async function labLoteMac(navC){
     const owner = SES.user_id + '|' + SES.company_id, ids = Array.isArray(navC.ids) ? navC.ids : [], enCola = [], okIds = [], fallas = [];
     const limite = (window.__labLoteLimiteMs > 0 ? window.__labLoteLimiteMs : LAB_LOTE_LIMITE_MS);
-    let parado = '';
+    let parado = '', revisar = null;
     for(let i = 0; i < ids.length; i++){
       if(owner !== SES.user_id + '|' + SES.company_id){ parado = 'Cambió la cuenta. Se detuvo el lote.'; break; }
       const nav = { id: ids[i], requireMac: true };
       let result;
       try{ result = await labConLimite(laborMandarHojas(nav), limite, 'ese reporte tardó demasiado'); }
       catch(e){ try{ if(typeof hideOverlay === 'function') hideOverlay(); }catch(x){} fallas.push(labLoteNombre(nav, i) + ' (' + labLoteMotivo(e) + ')'); try{ asBit('lote Mac: ' + labLoteNombre(nav, i) + ' falló: ' + labLoteMotivo(e)); }catch(x){} continue; }
-      if(result && (result.estado === 'mac_needs_review' || result.estado === 'mac_cancelled')){ parado = 'El de ' + labLoteNombre(nav, i) + (result.estado === 'mac_cancelled' ? ' está cancelado' : ' necesita revisión') + '. Se detuvo el resto del lote.'; break; }
+      if(result && (result.estado === 'mac_needs_review' || result.estado === 'mac_cancelled')){ parado = 'El de ' + labLoteNombre(nav, i) + (result.estado === 'mac_cancelled' ? ' está cancelado' : ' necesita revisión') + '. Se detuvo el resto del lote.'; if(result.estado === 'mac_needs_review' && result.jobId) revisar = { r: result, id: ids[i] }; break; }
       enCola.push(result); okIds.push(ids[i]);
     }
     const message = lumiLoteMacResumen({ total: ids.length, enCola: enCola.length, fallas: fallas, parado: parado });
     asMostrarRespuesta(message); asHablar(message, asSeguirOyendo);
-    if(enCola.length) asSeguirEnvioMac(enCola, okIds);
+    // (paso 4) el que se paró por "necesita revisión" también se sigue: dice por qué y, si no salió nada, ofrece «Mandarlo otra vez»
+    const seguir = revisar ? enCola.concat([revisar.r]) : enCola, seguirIds = revisar ? okIds.concat([revisar.id]) : okIds;
+    if(seguir.length) asSeguirEnvioMac(seguir, seguirIds);
     return { enCola: enCola.length, fallas: fallas.length, parado: parado };
   }
   // END LAB LOTE MAC
@@ -97904,7 +98134,7 @@ function lumiIncompleteSpeechReply(text){
       if(navC && navC.pantalla === 'mensajes'){ asHablar(j.dicho || j.texto || 'Listo.', function(){ asCerrar(); try{ window.__msgDesdeLumi(navC); }catch(e){} }); return; }
       if(navC && navC.pantalla === 'gastos_mandar'){ asHablar(j.dicho || j.texto || 'Listo.', function(){ asCerrar(); try{ window.__grdDesdeLumi(navC); }catch(e){ alert('No se pudieron mandar los recibos.'); } }); return; }
       if(navC && navC.pantalla === 'labor_logs_mac'){ await labLoteMac(navC); return; }
-      if(navC && navC.pantalla === 'labor_log_mandar'){ asHablar(j.dicho || j.texto || 'Listo.', function(){ asCerrar(); laborMandarHojas(navC).catch(function(e){ alert('No se pudo mandar el labor log.\n\n' + ((e && e.message) || e)); }); }); return; }
+      if(navC && navC.pantalla === 'labor_log_mandar'){ navC.reenviarConfirmado = true; asHablar(j.dicho || j.texto || 'Listo.', function(){ asCerrar(); laborMandarHojas(navC).catch(function(e){ alert('No se pudo mandar el labor log.\n\n' + ((e && e.message) || e)); }); }); return; }
       asHablar(j.dicho || j.texto || 'Listo.', function(){ if(navC){ asNavegar(navC); return; } asSeguirOyendo(); });
       return;
     }catch(e){
@@ -98041,7 +98271,11 @@ function lumiIncompleteSpeechReply(text){
     if(asEsAdios(texto) || /\b(cancela|cancelar|olvidalo|dejalo|mejor no|ya no|nada)\b/.test(low)){ AS.pregunta = null; const m = p.tipo === 'labor_mandar' ? 'Está bien. Queda en la pantalla, sin mandar.' : 'Está bien.'; asMostrarRespuesta(m); asHablar(m, asSeguirOyendo); return; }
     if(/^cmd_/.test(p.tipo)){ const rc = asCmdResponder(p, texto, low); if(rc !== false) return rc; }
     if(p.tipo === 'labor_grupo'){
-      if(asEsSi(low)){ AS.pregunta = null; const m = 'Va. Armo las hojas y abro Mensajes.'; asMostrarRespuesta(m); if(window.Cara){ try{ Cara.gesto('exito'); }catch(err){} } asHablar(m, function(){ asCerrar(); laborMandarHojas(p.nav).catch(function(e){ alert('No se pudo mandar el labor log.\n\n' + ((e && e.message) || e)); }); }); return; }
+      if(asEsSi(low)){ AS.pregunta = null;
+        // (revisión) primero se mira si la Mac está prendida (antes decía «Le digo a la Mac» con la Mac apagada en una página recién abierta)
+        const decir = function(mac){ const m = mac ? 'Va. Le digo a la Mac que lo mande.' : 'Va. Armo las hojas y abro Mensajes.'; asMostrarRespuesta(m); if(window.Cara){ try{ Cara.gesto('exito'); }catch(err){} } asHablar(m, function(){ asCerrar(); laborMandarHojas(p.nav).catch(function(e){ alert('No se pudo mandar el labor log.\n\n' + ((e && e.message) || e)); }); }); };
+        labConLimite(labMacPrendida(), 5000, 'sin respuesta').then(decir, function(){ decir(window.__labMacPrendida !== false && SES.role === 'manager'); });
+        return; }
       if(asEsNo(low)){ AS.pregunta = null; asMostrarRespuesta('Está bien.'); asHablar('Está bien.', asSeguirOyendo); return; }
       AS.pregunta = null; return asEnviar(texto);
     }
@@ -99216,87 +99450,66 @@ function lumiIncompleteSpeechReply(text){
     return out;
   }
   // nav = { id, lider, fecha, empresa, ya_mandado }. deps: para las pruebas (todo inyectable); en la app se usan las de verdad.
-function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.crypto}) {
- const hex = b => Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
- const sha = async b => hex(await cryptoAPI.subtle.digest('SHA-256',b));
- async function call(url,init={}) {
-  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
-  try{const r=await authFetch(url,{...init,signal:ctl.signal,headers:{...headers(),...init.headers}});if(!r.ok)throw Error('Mac queue HTTP '+r.status);return await r.json();}
-  finally{clearTimeout(timer);}
- }
- async function existing(reportId){
-  const rows=await call('/rest/v1/lumi_mac_jobs?select=id,state,report_id&company_id=eq.'+encodeURIComponent(companyId)+'&report_id=eq.'+encodeURIComponent(reportId)+'&destination=eq.labor_logs&limit=1');
-  return rows[0]||null;
- }
- return {
-  async enqueue(reportId,files){
-   if(!/^[a-f0-9-]{36}$/i.test(reportId)||!/^[a-f0-9-]{36}$/i.test(companyId))throw Error('Invalid report/account');
-   const prior=await existing(reportId);if(prior)return prior;
-   if(!Array.isArray(files)||files.length<1||files.length>30)throw Error('Invalid attachments');
-   const id=cryptoAPI.randomUUID(),attachments=[],bodies=[];let total=0;
-   for(const [i,file] of files.entries()){
-    const b=new Uint8Array(await file.blob.arrayBuffer());total+=b.length;
-    if(b.length<4||b.length>8388608||total>33554432||b[0]!==255||b[1]!==216||b.at(-2)!==255||b.at(-1)!==217)throw Error('Invalid JPEG or attachment size');
-    const digest=await sha(b);
-    attachments.push({sha256:digest,bytes:b.length,path:companyId+'/'+id+'/'+(i+1)+'-'+digest+'.jpg'});bodies.push(b);
-   }
-   const fingerprint=await sha(new TextEncoder().encode(attachments.map(a=>a.sha256).join('\n')));
-   for(let i=0;i<attachments.length;i++)await call('/storage/v1/object/lumi-mac/'+attachments[i].path,{method:'POST',headers:{'Content-Type':'image/jpeg','x-upsert':'false'},body:bodies[i]});
-   try{return await call('/rest/v1/rpc/lumi_mac_enqueue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_id:id,p_report:reportId,p_fingerprint:fingerprint,p_attachments:attachments})});}
-   catch(e){const saved=await existing(reportId);if(saved)return saved;throw e;}
-  },
-  async status(id){const rows=await call('/rest/v1/lumi_mac_jobs?select=id,state&company_id=eq.'+encodeURIComponent(companyId)+'&id=eq.'+encodeURIComponent(id));return rows[0]||null;}
- };
-}
-
-
-  // LUMI_MAC_TRANSPORT_V1: opt-in only, after pairing/testing the worker.
-  window.__lumiMacTransport = async function(input){
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
-    let rows;
+  // LUMI_MAC_PEDIR_V1 (paso 4, 2-dic-2026): con la Mac (grupo_labor_logs_mac prendido) y cuenta de manager, la página ya NO pinta las hojas,
+  // ni baja recibos, ni sube nada: le pide a la Mac (lumi_mac_pedir_labor) y la Mac las pinta con Lumi.app, baja los recibos y las manda
+  // a Mensajes. Antes (lumi_mac_enqueue) el teléfono pintaba y subía los JPG al bucket lumi-mac: ese camino ya no existe aquí.
+  async function laborPedirAlaMac(id, nav, deps){
+    const overlay = deps.overlay || function(t){ if(t){ if(typeof showOverlay === 'function') showOverlay(t); } else if(typeof hideOverlay === 'function') hideOverlay(); };
+    overlay('Le aviso a la Mac…');
     try{
-      const r = await authFetch('/rest/v1/asistente_ajustes?select=valor&clave=eq.grupo_labor_logs_mac&company_id=eq.' + encodeURIComponent(SES.company_id) + '&limit=1', {headers:cloudHeaders(),signal:ctl.signal});
-      if(!r.ok) throw new Error('No se pudo comprobar la conexión con la Mac. No se inició otro envío.');
-      rows = await r.json();
-    }finally{clearTimeout(timer);}
-    if(!rows[0] || rows[0].valor?.enabled !== true) return null;
-    if(SES.role !== 'manager') return null;   // (12-nov) quien no es manager de las dos manda a mano (Mensajes / compartir), como cuando la Mac esta apagada
-    const client = createLumiMacClient({authFetch,headers:cloudHeaders,companyId:SES.company_id});
-    const job = await client.enqueue(input.reportId,input.files);
-    const messages = {
-      queued:'Ya tengo el reporte listo para enviarlo. Está esperando su turno.',
-      claimed:'Estoy preparando el envío del reporte. No hace falta que lo repitas.',
-      submitted:'El reporte está en proceso de envío; todavía no tengo confirmación de entrega.',
-      needs_review:'El envío necesita revisión. No se reenviará automáticamente.',
-      cancelled:'El envío está cancelado.'
-    };
-    const message = messages[job.state];
-    if(!message) throw new Error('Estado de envío desconocido. Revisa antes de repetir.');
-    // (Bitácora, 28-nov-2026) En el lote (callado) no se dice «esperando su turno» por CADA reporte: el lote dice su resumen y luego
-    // «Listo, mandé N». Antes quedaban 2-7 burbujas iguales y, si algo se cortaba, la última palabra era «esperando su turno».
-    if(!input.callado){
-      if(typeof asMostrarRespuesta==='function') asMostrarRespuesta(message);
-      if(typeof asHablar==='function') asHablar(message);
-    }
-    return {estado:'mac_'+job.state,jobId:job.id,marcado:false};
-  };
+      // el labor log, solo para revisar (Restauración, no mandado) y decir CUÁL; sin payload: aquí no se pinta nada. La nube lo vuelve a revisar.
+      const row = await labConLimite((async function(){
+        const res = await authFetch('/rest/v1/labor_logs?select=id,crew_leader,log_date,work_kind,sent_group_at&id=eq.' + encodeURIComponent(id) + '&limit=1', { headers: cloudHeaders() });
+        if(!res.ok) throw new Error('HTTP ' + res.status);
+        return (await res.json())[0];
+      })(), 40000, 'no pude leer el labor log');
+      if(!row) throw new Error('ese labor log ya no está');
+      if(nav) nav.fila = { lider: String(row.crew_leader || ''), fecha: String(row.log_date || '').slice(0, 10) };
+      if(row.work_kind !== 'restauracion'){
+        const e = new Error(row.work_kind === 'mudanza' ? 'Ese reporte es de mudanza; esos no van al grupo. Está en Mudanzas recibidas.' : 'Ese reporte no dice de qué empresa es. No lo mandé al grupo.');
+        e.noVaAlGrupo = true; throw e;
+      }
+      // (final, R2) «¿La mando otra vez al grupo?» -> sí: SOLO Lumi lo trae (nav.ya_mandado del «sí», o la tarjeta confirmada).
+      // Grupo de la lista y el lote (requireMac) nunca: ahí lo ya mandado se sigue negando.
+      const reenviar = !!(row.sent_group_at && nav && !nav.requireMac && (nav.ya_mandado || nav.reenviarConfirmado));
+      if(row.sent_group_at && !reenviar) throw new Error('Ese labor log ya se mandó al grupo. No lo mandé otra vez.');
+      const job = await labConLimite(labMacPedir(id, reenviar), 60000, 'la Mac no contestó', true);
+      const nombre = labMacNombre(row), estado = 'mac_' + job.state;
+      // (final, R2, como R642) la Mac ya tenía un trabajo de ese labor log: la nube devuelve ESE (no crea otro) y no se manda otra vez.
+      if(reenviar && job.state !== 'queued'){
+        const t = job.state === 'submitted' ? 'Ese labor log ya lo había mandado la Mac al grupo. No lo mandé otra vez.'
+          : job.state === 'cancelled' ? 'El envío de ese labor log está cancelado. No lo mandé otra vez.'
+          : job.state === 'needs_review' ? 'La Mac ya tuvo ese labor log y quedó en revisión. No lo mandé otra vez; revisa el grupo de Mensajes.'
+          : 'La Mac ya lo está mandando. No lo mandé otra vez.';
+        try{ labMacAviso(id, job.state === 'submitted' ? 'ok' : 'mal', t); }catch(e){}
+        asMostrarRespuesta(t); asHablar(t);
+        return { estado: estado, jobId: job.id, marcado: false, nombre: nombre, yaLoTenia: true };
+      }
+      // (Bitácora, 28-nov-2026) En el lote (callado) no se dice el estado por CADA reporte: el lote dice su resumen y luego «Listo, mandé N».
+      if(!(nav && nav.requireMac)){
+        asMostrarRespuesta(LAB_MAC_MENSAJES[job.state]); asHablar(LAB_MAC_MENSAJES[job.state]);
+        // (Bitácora, 28-nov-2026) EL ENVÍO DE UNO TAMBIÉN SE CONFIRMA (el lote sigue con su propio seguimiento).
+        if(/^(?:queued|claimed|submitted|needs_review)$/.test(job.state) && !deps.sinSeguir){ try{ void asSeguirEnvioMac([{ estado: estado, jobId: job.id, nombre: nombre }], [id]); }catch(e){} }
+      }
+      return { estado: estado, jobId: job.id, marcado: false, nombre: nombre };
+    } finally { overlay(''); }
+  }
 
   async function laborMandarHojas(nav, deps){
     deps = deps || {};
-    if(nav && nav.requireMac && !deps.macTransport){
-      deps.macTransport = async function(input){
-        if(typeof window.__lumiMacTransport !== 'function') throw new Error('La conexión de la Mac no está instalada. No se envió nada.');
-        const result = await window.__lumiMacTransport(input);
-        if(!result) throw new Error('La conexión de la Mac no está activada. No se abrió el envío manual.');
-        return result;
-      };
-    }
     const id = String(nav && nav.id || ''); if(!id) throw new Error('falta el id del labor log');
     // (13-nov-2026, el dueño: "solo el manager") Al grupo los manda SOLO el manager (el de las dos empresas o el
     // de Restoration). La cuadrilla no, aunque el reporte sea suyo. El estudio halló dos reglas que se
     // contradecían: un camino dejaba a la cuadrilla mandar los suyos y otro decía "lo hace el manager".
     if(!deps.authFetch && typeof isManagerDe === 'function' && !isManagerDe('restauracion') && !(typeof window.asisTiene === 'function' && window.asisTiene('logs'))){   // (fr-45)
       const e = new Error('Los labor logs al grupo los manda el manager.'); e.noVaAlGrupo = true; throw e;
+    }
+    // (Paso 4, 2-dic-2026) UN SOLO CAMINO: con la Mac prendida y cuenta de manager, solo se le pide a la Mac (laborPedirAlaMac).
+    // A mano (Mensajes / compartir / bajar) SOLO cuando la Mac no puede: apagada (grupo_labor_logs_mac) o quien manda no es manager (12-nov).
+    // deps.macTransport = quien llama quiere las hojas pintadas aquí (Lumi.app las guarda en la Mac, paso 2): sigue abajo, sin preguntar.
+    if(!deps.macTransport){
+      if(await labConLimite(labMacPrendida(), 30000, 'no pude comprobar la conexión con la Mac', true)) return laborPedirAlaMac(id, nav, deps);
+      if(nav && nav.requireMac) throw new Error('La conexión de la Mac no está activada. No se abrió el envío manual.');
     }
     const overlay = deps.overlay || function(t){ if(t){ if(typeof showOverlay === 'function') showOverlay(t); } else if(typeof hideOverlay === 'function') hideOverlay(); };
     overlay('Preparando las hojas…');
@@ -99335,14 +99548,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       // (30 oct, el dueño: "no debería de llevar ese texto") el mensaje va SIN texto: solo la hoja (y los recibos). El título queda para la hoja de compartir.
       const titulo = 'Labor log ' + String(row.crew_leader || '') + ' · ' + String(row.log_date || '').slice(0, 10);
       const texto = '';
-      // Automatic Mac path: queued/uncertain is NEVER sent/archived and never falls back to a second send.
-      const macTransport = deps.macTransport || window.__lumiMacTransport;
-      if(macTransport){
-        const queued = await labConLimite(macTransport({reportId:id,files:archivos,callado:!!(nav && nav.requireMac)}), 240000, 'la cola de la Mac no contestó', true);
-        // (Bitácora, 28-nov-2026) EL ENVÍO DE UNO TAMBIÉN SE CONFIRMA. El botón Grupo de la lista y la tarjeta de una hoja dejaban
-        // «Está esperando su turno» como última palabra para siempre (28-nov 14:40: la Mac lo mandó en 7 s y nadie lo dijo).
-        // El lote (requireMac) sigue con su propio seguimiento.
-        if(queued && !(nav && nav.requireMac) && /^mac_(?:queued|claimed|submitted)$/.test(String(queued.estado || '')) && queued.jobId && !deps.sinSeguir){ try{ void asSeguirEnvioMac([queued], [id]); }catch(e){} }
+      // Quien pidió las hojas pintadas (Lumi.app): se le dan y aquí termina. Nunca cae a un segundo envío si no contesta.
+      if(deps.macTransport){
+        const queued = await labConLimite(deps.macTransport({reportId:id,files:archivos,callado:!!(nav && nav.requireMac)}), 240000, 'la cola de la Mac no contestó', true);
         if(queued) return Object.assign({hojas:imagenes.length,recibos:recibos.length},queued);
       }
       if(nav && nav.requireMac) throw new Error('La Mac no aceptó el reporte. No se abrió el envío manual.');
@@ -112020,10 +112228,12 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
         + (esMudanza ? '' : '<span role="button" tabindex="0" class="rdms-rb rdms-rb-g" data-rdms-rap="grupo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + RDMS_IC.grupo + '"/></svg><i>' + (en ? 'Group' : 'Grupo') + '</i></span>');
       f.appendChild(s); f.classList.add('rdms-con-rap');
     });
+    try{ if(typeof window.__labMacPintar === 'function') window.__labMacPintar(); }catch(e){}   // (paso 4) el aviso de la Mac en su fila
   }
   const rdmsEspera = ms => new Promise(r => setTimeout(r, ms));
   async function rdmsRapido(tipo, fila){
     const id = fila && fila.dataset.id; if(!id) return;
+    if(tipo === 'otra'){ try{ if(typeof window.__labMacOtraVezDe === 'function') await window.__labMacOtraVezDe(id); }catch(e){} return; }
     if(tipo === 'ver'){
       fila.click();                                            // lo abre (como siempre) y luego su Vista previa
       for(let i = 0; i < 20; i++){ await rdmsEspera(100); const c = document.getElementById('convResult'); if(c && !c.hidden && String(openLogId) === String(id)) break; }
