@@ -22958,7 +22958,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R634';
+  const APP_BUILD = '2026-12-02-R635';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -102806,7 +102806,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   //   turnos:[filas de trabajo_grupo, sin dirección], lugares:{card_id: {cliente, direccion, lat, lng}} (trabajo_despacho_lugar: solo lo
   //   que la nube deja ver), ofertas:{card_id: {cliente}} (lo que dice la oferta: cliente y ciudad, nunca la calle),
   //   tarjetas:[{id, cliente, direccion, lat, lng}] (NUEVO TRABAJO sin turnos: solo el manager),
-  //   geo(dir_key, direccion) -> {lat, lng} | null, mismaCasa(a, b), enSitio(renglon), casaDe(direccion) (R555, rdmtCasaParecida) }
+  //   geo(dir_key, direccion) -> {lat, lng} | null, mismaCasa(a, b), enSitio(renglon), casaDe(direccion) (R555, rdmtCasaParecida),
+  //   llDia: rdmtLlDiaDe (r19: los labor logs de ayer y de hoy, solo el manager), pausa: [ids de las cuentas en pausa] (r19c) }
   // -> { trabajos:[...], grupos:[{id, nombre, color, mio}], misGrupos:[id] }
   function rdmtCalcular(o){
     const hoy = String(o.hoy || ''), uid = o.uid || '', mgr = !!o.mgr, misma = o.mismaCasa, enSitio = o.enSitio, geo = o.geo || (() => null), casaDe = o.casaDe || (() => null);
@@ -102860,7 +102861,13 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     });
     idosLL.forEach(x => {
       const L = rdmtPersona(x.n, '', '', cuentas); if(!L || !L.id) return;
-      const f = String(x.fecha).slice(0, 10), h = /^(\d{1,2}):(\d{2})/.exec(String(x.h || '')), at = Date.parse(f + 'T' + (h ? h[1].padStart(2, '0') + ':' + h[2] : '12:00') + ':00') || 0;
+      const f0 = String(x.fecha).slice(0, 10), h = /^(\d{1,2}):(\d{2})/.exec(String(x.h || '')), hs = h ? h[1].padStart(2, '0') + ':' + h[2] : '';
+      // (r19c, ALTO 1 de Tamiz) el turno de HOY que sale a las 06:00 o antes y empezó más tarde (16:00–01:00) es la noche de AYER que la
+      // forma fechó hoy: su registro es de ayer (como si estuviera bien fechado), no un carrito de hoy en esa casa «16:00». (r19d) Solo con
+      // Desde de las 12:00 en adelante
+      const ho = /^(\d{1,2}):(\d{2})/.exec(String(x.o || '')), os = ho ? ho[1].padStart(2, '0') + ':' + ho[2] : '';
+      const f = f0 === hoy && hs && os && os <= RDMT_NOCHE_HH && os < hs && hs >= RDMT_NOCHE_DESDE ? rdmtDiaAntes(f0) : f0,   // (r19d) el de la mañana (08:00–05:00) se queda en hoy
+        at = Date.parse(f + 'T' + (hs || '12:00') + ':00') || 0;
       const r = { f, at, casa: x, lider: L, de: 'll', gente: conGente(L, rdmtCrewNombres(x.g), nm => rdmtPersona(nm, '', '', cuentas)) };
       regs.push(r); regDe.set(x, r);
     });
@@ -102869,7 +102876,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const regsPorK = new Map();
     const idosDe = rs => [].concat(...rs.map(r => r.gente.map(p => ({ id: p.id, n: p.n, f: r.f, at: r.at }))));
     // (r11) los puntos de hoy de cada quien (el manager: fr-38, la app los sube al abrir): {id: la cuenta, n, lat, lng, at, dir_key, direccion}
-    const ubisHoy = (mgr && Array.isArray(o.ubis) ? o.ubis : []).filter(u => u && u.id && !fuera.has(String(u.id)) && cliPuntoOk(u.lat, u.lng)).map(u => {
+    let ubisHoy = (mgr && Array.isArray(o.ubis) ? o.ubis : []).filter(u => u && u.id && !fuera.has(String(u.id)) && cliPuntoOk(u.lat, u.lng)).map(u => {   // (r19) let: rdmtJornada
       const c = cuentas.find(x => String(x.user_id) === String(u.id) && x.muestra);
       const ok = rdmtUbiCasaOk(u) || rdmtUbiLlegoOk(u), pr = u.prec != null ? u.prec : u.precision_m;   // (r12, MEDIO-2) la casa solo a 100 m y con ±100 m; (r12c) la llegada de «Ir», a 250 m
       return { id: String(u.id), n: (c && String(c.muestra)) || String(u.n || ''), lat: +u.lat, lng: +u.lng, at: +u.at || 0, dir_key: ok ? String(u.dir_key || '') : '', direccion: ok ? String(u.direccion || '') : '',
@@ -102888,7 +102895,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(!c.claves.includes(v.dir_key)) c.claves.push(v.dir_key);
       c.conteos.push(v);
     });
-    const trabajos = [];
+    const trabajos = [], quitadasHoy = [];   // (r19c, BAJO 8) quitadasHoy: las casas del pick up que salieron del mapa hoy (para la llegada)
     casas.forEach(c => {
       const n = c.conteos.length, ult = c.conteos[n - 1], llCasa = idosLL.filter(x => misma(x, c)), pkCasa = pickLL.filter(x => misma(x, c));
       let q = quedan(ult);
@@ -102906,7 +102913,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(pk){
         // pick up: sale del mapa una hora después de que lo mandaron; sin esa hora, el día siguiente. El que se escribió para más adelante se queda.
         if(pk.f < hoy) return;
-        if(pk.f === hoy && ahora && pk.at && ahora - pk.at >= HORA_PK) return;
+        if(pk.f === hoy && ahora && pk.at && ahora - pk.at >= HORA_PK){   // (r19c) estuvo en el mapa hoy: cuenta para la llegada
+          const q8 = rdmtPunto(geo(c.dir_key, c.direccion)); quitadasHoy.push({ dir_key: c.dir_key, direccion: c.direccion, lat: q8 ? q8.lat : null, lng: q8 ? q8.lng : null }); return; }
       }
       if(q <= 0){
         if(n < 2 || quedan(c.conteos[n - 2]) <= 0) return;
@@ -102984,8 +102992,8 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(!dir && !pt) return null;
       const c = { dir_key: rdmtNorm(dir), direccion: dir || '' }, t0 = Date.parse(llego || '') || 0, d0 = t0 ? diaLocal(t0) : '';
       const es = regs.filter(r => dir && (!d0 || r.f >= d0) && r.f <= hoy && misma(r.casa, c)).map(r => ({ at: r.at, n: r.lider.n }))
-        .concat(ubisHoy.filter(u => u.at >= t0 && ((dir && ubiEn(u, c)) || junto(u, pt))).map(u => ({ at: u.at, n: u.n }))).sort((a, b) => a.at - b.at);
-      return es[0] || null;
+        .concat(ubisHoy.filter(u => u.at >= t0 && ((dir && ubiEn(u, c)) || junto(u, pt))).map(u => ({ at: u.at, n: u.n, u }))).sort((a, b) => a.at - b.at);
+      return es.length ? es : null;   // (r19c, BAJO 7) la lista: después de rdmtJornada se queda lo primero que cuenta
     };
     // los trabajos NUEVOS (la tarjeta NUEVO TRABAJO y su turno)
     const porCard = new Map();
@@ -103073,6 +103081,27 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       return false;
     };
     const vis = trabajos.filter(visible);
+    // (r19, lo pidió el dueño) SOLO QUIEN ESTÁ TRABAJANDO: los puntos de cada quien desde que llegó (bodega o casa del mapa) (rdmtJornada).
+    // (r19b) Quien ya mandó su labor log de hoy: sus puntos hasta su salida se quedan para las casas (grupos, color, «Hoy fue»), pero su
+    // punto ya no se pinta: ni carrito, ni «está aquí», ni avisos de millas (ubisVivos, J.fin).
+    // (r19c) la llegada cuenta también la casa del pick up que salió del mapa hoy (BAJO 8); el nombre corto único del log (MEDIO 3)
+    // (r19d, MEDIO 1 de Tamiz) el nombre corto de un turno NO termina a quien hoy lleva su propio camión (su hoja, o un log suyo de líder)
+    // ni a quien va en la hoja o el log de OTRA cuadrilla (por su nombre completo o su alias): «Jose» (un temporal) en el log de Iván no es
+    // Jose Martinez si él trae su camión hoy. hoyEn: cuenta -> los líderes de las hojas y logs de hoy donde va ('*': ella lleva uno)
+    const real = nm => { const p = rdmtPersona(nm, '', '', cuentas); return p && p.id && String(p.id).indexOf('n:') !== 0 ? p : null; };
+    const hoyEn = new Map(), anota = (p, ls) => { if(!p || !p.id) return; const k = String(p.id), x = hoyEn.get(k) || new Set(); ls.forEach(y => x.add(y)); hoyEn.set(k, x); };
+    if(mgr){
+      regs.forEach(r => { if(r.de !== 'v' || r.f !== hoy) return; const ls = [r.lider, r.camion].filter(p => p && p.id).map(p => String(p.id));
+        [r.lider, r.camion].forEach(p => anota(p, ['*'])); (r.gente || []).concat(r.crew || []).forEach(p => anota(p, ls)); });
+      (Array.isArray(o.llDia) ? o.llDia : []).forEach(l => { if(!l || l.fecha !== hoy) return; const L = l.lider ? real(l.lider) : null; anota(L, ['*']);
+        (Array.isArray(l.turnos) ? l.turnos : []).forEach(t => rdmtCrewNombres(t && t.g).forEach(nm => anota(real(nm), L ? [String(L.id)] : ['?']))); });
+    }
+    const corto = (nm, L) => { const c = rdmtNombreCorto(nm, cuentas, o.pausa); if(!c || L === undefined) return c;   // sin L: el líder del log
+      const x = hoyEn.get(String(c.id)); return x && [...x].some(y => y === '*' || !L || y !== String(L.id)) ? null : c; };
+    const J = mgr ? rdmtJornada(ubisHoy, { hoy, ahora, bodega: o.bodega, casas: vis.concat(quitadasHoy), misma, ll: o.llDia,
+      quien: (nm, L) => real(nm) || corto(nm, L) })
+      : { ubis: [], fin: new Set(), hasta: new Map(), llega: () => false };
+    ubisHoy = J.ubis;
     // (r11) LOS GRUPOS DEL DÍA: sin grupos de Mensajes que reciban trabajos, en el mapa del manager un grupo = el LÍDER del día
     // (rdmtGruposDia). Cada casa es del grupo de lo último que pasó ahí (una visita o un turno: el grupo de su líder hoy; o el punto de
     // alguien de hoy); si el que fue no trabaja hoy, la casa queda sin grupo. Si hay grupos de Mensajes, mandan ellos, como siempre.
@@ -103084,6 +103113,16 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       GD = rdmtGruposDia(regsG, ubisHoy, hoy, o.mover);
       GD.enCasa = rdmtEnCasa(GD.en, regsG.filter(r => r.f === hoy), ubisHoy, misma, GD);   // (r12, MEDIO-3) la casa manda; (r12c) con cuidado (GD)
       rdmtUbisGrupo(ubisHoy, GD, c => vis.find(w => misma(w, c)) || null);   // (r12c, MEDIO-3) el grupo de cada punto, una vez
+      // (r19c, MEDIO 4 de Tamiz) EL AYUDANTE QUE SIGUE DESPUÉS DE QUE SU LÍDER TERMINÓ (él no sale en ningún log que ya terminó): se le
+      // sigue, pero sin enseñar su casa: en un camión cuyo líder ya terminó, desde la salida del líder solo cuentan los puntos de TRABAJO
+      // de quien sigue (la misma prueba que la llegada: a 250 m o menos de la bodega o de una casa del mapa de hoy). Por el grupo de cada
+      // punto (u.gid). Su camión sale en su último punto de trabajo (rdmtSeguir); su casa no sale nunca.
+      if(J.fin.size){
+        const corte = new Map();
+        GD.grupos.forEach(g => { const L = g.lider ? String(g.lider.id) : ''; if(!L || !J.fin.has(L)) return;
+          const h = J.hasta.get(L); corte.set(g.id, Number.isFinite(h) ? h : ubisHoy.reduce((m, u) => String(u.id) === L ? Math.max(m, +u.at || 0) : m, 0)); });
+        if(corte.size) ubisHoy = ubisHoy.filter(u => { const c = corte.get(u.gid); return c === undefined || J.fin.has(String(u.id)) || (+u.at || 0) <= c || J.llega(u); });
+      }
       vis.forEach(w => {
         if(w.tipo !== 'activo') return;
         const ult0 = (regsPorK.get(w.k) || []).filter(r => r.f <= hoy).sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : (a.at - b.at))).pop(), ult = ult0 ? camionDe.get(ult0) || ult0 : null;
@@ -103093,6 +103132,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       });
       colores = rdmtColoresEnOrden(GD.grupos.map(g => g.id));
     } else colores = rdmtColores(grupos.map(g => g.id));
+    const ubisVivos = ubisHoy.filter(u => !J.fin.has(String(u.id)));   // (r19b) dónde anda ahorita: solo quien no ha terminado
+    // (r19c, BAJO 7 de Tamiz) «Ya fue {n} · {h}» del trabajo nuevo: lo primero que pasó ahí, solo con los puntos que cuentan (desde que
+    // llegó hasta su salida; los de hoy). empezo trae la lista (las hojas y los puntos tal cual, antes de moverlos de casa); aquí se escoge.
+    { const vale = new Set(ubisHoy); trabajos.forEach(w => { if(!Array.isArray(w.empezo)) return; const e = w.empezo.find(x => !x.u || vale.has(x.u)); w.empezo = e ? { at: e.at, n: e.n } : null; }); }
     colores = rdmtColoresGuardar(colores, (lideres ? GD.grupos : grupos).map(g => g.id), o.colGuardados);   // (r16, fr-47) los que escogió el manager
     const gLista = lideres ? GD.grupos : grupos;
     // (r14) del grupo del día también quiénes van (Grupos de hoy) y «con» (el Líder escrito, en chiquito)
@@ -103101,13 +103144,26 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       .map(g => Object.assign({ id: g.id, nombre: g.nombre, color: colores[g.id], mio: misGrupos.includes(g.id) }, g.lider ? { lider: g.lider } : {}, gMas(g)));
     // (r8) todos los grupos que se conocen, con su color fijo: el color de las casas de otros grupos y «Más cerca»
     const gTodos = gLista.map(g => Object.assign({ id: g.id, nombre: g.nombre, color: colores[g.id], mio: misGrupos.includes(g.id) }, g.lider ? { lider: g.lider } : {}, gMas(g)));
+    // (r19) LOS CAMIONES QUE YA TERMINARON: el del día, cuando su líder (el camión que quedó, ya con lo movido en «Grupos de hoy») terminó;
+    // el de Mensajes (sin líder), cuando todos los suyos que salen en algo de hoy terminaron
+    // (r19c, BAJO 6 de Tamiz) y el del día también cuando todos los suyos que salen en algo de hoy (un punto que cuenta, una hoja o un
+    // turno de hoy) ya terminaron: sin ningún carrito (ni el de la bodega de su ruta). El ayudante que sigue lo saca rdmtSeguir (MEDIO 4).
+    const finG = new Set();
+    if(mgr && J.fin.size){
+      const hoyIds = new Set(); (lideres ? regsG : regs).filter(r => r.f === hoy).forEach(r => [r.lider].concat(r.gente || []).forEach(p => { if(p && p.id) hoyIds.add(String(p.id)); }));
+      ubisHoy.forEach(u => hoyIds.add(String(u.id)));
+      const todos = ids => { const ms = ids.filter(id => id && (hoyIds.has(id) || J.fin.has(id))); return ms.length > 0 && ms.every(id => J.fin.has(id)); };
+      if(lideres) GD.grupos.forEach(g => { const L = g.lider ? String(g.lider.id) : '';
+        if((L && J.fin.has(L)) || todos([L].concat((g.miembros || []).map(m => String(m.id))))) finG.add(g.id); });
+      else grupos.forEach(g => { if(todos(g.miembros.map(x => String(x.user_id || '')))) finG.add(g.id); });
+    }
     // (r11) DÓNDE VA CADA GRUPO HOY (solo el manager; V1 de Ruta): los puntos de hoy y lo guardado hoy, por grupo. Una casa con algo de
     // hoy de un grupo (su punto, una visita o un turno) ya fue hoy.
     let seguir = [];
     if(mgr){
       const de = lideres ? GD.de : new Map();
       if(!lideres) grupos.forEach(g => g.miembros.forEach(x => { if(x.user_id && !de.has(String(x.user_id))) de.set(String(x.user_id), g.id); }));
-      seguir = rdmtSeguir(gTodos, de, regsG.filter(r => r.f === hoy), ubisHoy, vis, misma, lideres ? GD.en : null, lideres ? GD.enCasa : null);   // (r12, MEDIO-3)
+      seguir = rdmtSeguir(gTodos, de, regsG.filter(r => r.f === hoy), ubisHoy, vis, misma, lideres ? GD.en : null, lideres ? GD.enCasa : null, finG, J.fin, J.llega);   // (r12, MEDIO-3) (r19) finG (r19b) J.fin (r19c) J.llega
       seguir.forEach(s => s.hechas.forEach(h => { const w = vis.find(t => t.k === h.k);
         if(w && w.tipo === 'activo' && !w.fue && (w.etapa !== 'pickup' || String(w.retiro) <= hoy)){ w.fue = true; w.vieja = false; }
         if(w && (!w.hoy || h.at > w.hoy.at)) w.hoy = { gid: s.gid, at: h.at }; }));   // si fueron dos grupos, el último
@@ -103123,7 +103179,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
     const casasHoy = lideres && GD ? regsG.filter(r => r.f === hoy).map(r => { const w = r.casa ? vis.find(t => misma(t, r.casa)) : null; return { r, w }; }) : [];
     const diaG = lideres && GD ? { antes: Object.fromEntries(GD.antes), hojas: casasHoy.filter(x => x.r.de === 'v').map(({ r, w }) => ({ id: String(r.lider.id), cliente: (w && w.cliente) || '', at: +r.at || 0, jefe: r.jefe ? String(r.jefe.n || '') : '' })),
       // (idea 2) dónde no cuadra alguien con su camión (rdmtGhAvisos)
-      avisos: rdmtGhAvisos(GD.grupos, GD.de, ubisHoy, casasHoy.filter(x => x.w && cliPuntoOk(x.w.lat, x.w.lng)).map(({ r, w }) => ({ id: String(r.lider.id), lat: +w.lat, lng: +w.lng, at: +r.at || 0 }))) } : null;
+      avisos: rdmtGhAvisos(GD.grupos.filter(g => !finG.has(g.id)) /* (r19) sin los camiones que ya terminaron */, GD.de, ubisVivos /* (r19b) ni quien ya terminó */, casasHoy.filter(x => x.w && cliPuntoOk(x.w.lat, x.w.lng)).map(({ r, w }) => ({ id: String(r.lider.id), lat: +w.lat, lng: +w.lng, at: +r.at || 0 }))) } : null;
     return { trabajos: vis, grupos: gVis, gruposTodos: gTodos, misGrupos, personas, lideres, seguir, dia: diaG, olvidadas: olvidadas.sort((a, b) => b.hace - a.hace) };
   }
   // los filtros: Todos / Solo hoy (lo que falta hoy y lo nuevo) / un grupo / una ciudad / (r8) qué se ve (f.sin). f.dia = hoy (AAAA-MM-DD)
@@ -103334,8 +103390,22 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const n = String((f && f.crew_leader) || '').trim(), fe = String((f && f.log_date) || '').slice(0, 10); if(!n || !fe) return;
       (Array.isArray(f.s) ? f.s : []).forEach(t => { const a = String((t && t.a) || '').trim(); if(!a) return;
         const x = { dir_key: rdmtNorm(a), direccion: a, fecha: fe, n };
-        if(conGente){ x.g = String((t && t.n) || '').slice(0, 300); x.h = String((t && t.f) || '').slice(0, 5); }
+        if(conGente){ x.g = String((t && t.n) || '').slice(0, 300); x.h = String((t && t.f) || '').slice(0, 5); x.o = String((t && t.o) || '').slice(0, 5); }   // (r19c) y su Hasta
         out.push(x); });
+    });
+    return out;
+  }
+  // (r19, 2-dic-2026) LOS LABOR LOGS DE LOS ÚLTIMOS DÍAS con TODOS sus turnos (con dirección o sin ella) y la hora de salida de cada uno:
+  // para saber quién ya terminó su día (rdmtJornada). Las mismas filas que rdmtIdosDe (la misma lectura: labor_logs o mapa_idos), solo
+  // log_date, crew_leader y los turnos (Desde, Hasta, nombres): ni tarifa ni dinero. Solo en la memoria. hoy: 'AAAA-MM-DD' (se quedan
+  // los de antier, ayer y hoy). -> [{ fecha, lider, turnos: [{ f: 'HH:MM', o: 'HH:MM', g: 'los nombres' }] }]
+  function rdmtLlDiaDe(filas, hoy){
+    const desde = rdmtDiaAntes(rdmtDiaAntes(hoy)), out = [];
+    const hh = v => { const m = /^(\d{1,2}):(\d{2})/.exec(String(v == null ? '' : v).trim()); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
+    (Array.isArray(filas) ? filas : []).forEach(x => {
+      const fe = String((x && x.log_date) || '').slice(0, 10); if(!/^\d{4}-\d{2}-\d{2}$/.test(fe) || (desde && fe < desde)) return;
+      out.push({ fecha: fe, lider: String((x && x.crew_leader) || '').trim(),
+        turnos: (Array.isArray(x.s) ? x.s : []).filter(t => t && typeof t === 'object').map(t => ({ f: hh(t.f), o: hh(t.o), g: String(t.n == null ? '' : t.n).slice(0, 300) })) });
     });
     return out;
   }
@@ -103851,6 +103921,115 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       for(let i = 0; i < l.length; i++) if(l.some(x => x - l[i] >= RDMT_VISITA_MIN && x - l[i] <= RDMT_VISITA_MAX)){ pon(k, l[i]); break; } });
     return out;
   }
+  // (r19, 2-dic-2026, lo pidió el dueño) EN EL MAPA DEL MANAGER SALE SOLO QUIEN ESTÁ TRABAJANDO. Por persona y por día (el de este
+  // teléfono, Nueva York, como todo el mapa):
+  //   · EMPIEZA con su primer punto de hoy (con ±100 m o menos) a RDMT_LLEGA_M o menos de la BODEGA o de una CASA del mapa (o con su casa
+  //     del teléfono igual a una del mapa): «Bodega o casa». Antes de eso (su casa en la mañana) sus puntos no cuentan para nada.
+  //   · TERMINA con un labor log de HOY donde sale (el líder o un nombre de un turno), en cuanto pasa la hora de salida (Hasta) de su último
+  //     turno ahí (sin Hasta: luego luego). Desde ahí ya no sale (ni su carrito, ni «está aquí», ni avisos de millas), hasta mañana («hasta
+  //     el siguiente día»): aunque siga con otro camión o salga en otro log (dos logs en un día: el primero manda; borde conocido).
+  //   · (r19b) LAS CASAS NO PIERDEN NADA: sus puntos desde que llegó hasta su salida (la más tarde de sus logs de hoy, ese minuto incluido;
+  //     un log sin Hasta: sin tope) se quedan en ubis para las casas (color, «Hoy fue», casas hechas). Los de después de la salida, no.
+  //   · LA NOCHE: un turno de un log de AYER que termina hoy (pasó la medianoche, o es de la madrugada siguiente: rdmtTurnosMin), o un
+  //     turno de un log de HOY que sale a las 06:00 o antes (la noche partida «00:00–03:00», o la noche de ayer que la forma fechó hoy
+  //     «16:00–01:00»), no termina el día: su día empieza hasta RDMT_NOCHE_MAS después de esa salida (sus puntos de la casa de noche y de
+  //     su casa después no cuentan). El log de ayer que no pasó la medianoche (el que se manda hoy en la mañana) no hace nada.
+  //   · (r19d) El turno de HOY con Desde antes de las 12:00 y Hasta antes que Desde («08:00–05:00») NO es una noche: es el AM/PM mal
+  //     puesto; va sin Hasta (termina luego luego, como un log sin Hasta) y se queda en hoy.
+  //   · (r19c) Solo los puntos de HOY.
+  // ubis: los puntos de hoy [{id, at, lat, lng, prec, dir_key, direccion}] (ubisHoy); o = { hoy, ahora (ms), bodega: {lat, lng},
+  //   casas: las del mapa de hoy [{lat, lng, dir_key, direccion}], misma(a, b), ll: rdmtLlDiaDe,
+  //   quien(nombre, lider) -> {id} | null (lider: la cuenta del líder de ese log, o null; sin él: es el líder del log) }
+  // -> { ubis: los que se quedan (en el mismo orden; los de quien ya terminó, solo hasta su salida), fin: Set(las cuentas que ya terminaron
+  //      hoy: su punto ya no se pinta), hasta: Map(cuenta -> la salida más tarde de sus logs de hoy, ms; Infinity = un log sin Hasta),
+  //      llega(punto): ¿es un punto de trabajo? (la prueba de la llegada) }
+  var RDMT_LLEGA_M = 250, RDMT_NOCHE_HH = '06:00', RDMT_NOCHE_MAS = 2 * 3600e3, RDMT_NOCHE_DESDE = '12:00';   // (r19d) la noche: Desde de las 12:00 en adelante
+  // (r19c, MEDIO 2 de Tamiz) los turnos de un log en minutos desde las 00:00 de su fecha, con la regla de laborTurnosEnLinea: el que pasa
+  // la medianoche (Hasta antes que Desde) termina al día siguiente (+1440), y el que va DESPUÉS en la lista de uno que la pasó, empieza
+  // antes que ese y a más tardar 3 h después de que ese terminó, es de la madrugada siguiente (+1440 los dos): «16:00–00:30» y luego
+  // «00:30–03:00» = el segundo es de 00:30 a 03:00 del día siguiente.
+  // (r19d, MEDIO 2 de Tamiz) Solo para el mapa: el que acaba justo a las 00:00 también la pasó (>= 1440): «19:00–00:00» y luego
+  // «00:00–03:00» = el segundo es de la madrugada siguiente. La regla de la paga (laborTurnosEnLinea) no se toca.
+  // turnos: [{f, o}] ('HH:MM') -> [{ ini, fin } | null (sin Hasta)], en el mismo orden (ini null: sin Desde)
+  function rdmtTurnosMin(turnos){
+    const m = h => { const x = /^(\d{2}):(\d{2})$/.exec(String(h || '')); return x ? +x[1] * 60 + +x[2] : null; };
+    const out = (Array.isArray(turnos) ? turnos : []).map(t => { const a = m(t && t.f), b = m(t && t.o); if(b === null) return null;
+      return a === null ? { ini: null, fin: b } : { ini: a, fin: b < a ? b + 1440 : b }; });
+    out.forEach((T, i) => { if(!T || T.ini === null) return;
+      if(out.slice(0, i).some(P => P && P.ini !== null && P.fin >= 1440 && T.ini < P.ini && T.ini <= (P.fin - 1440) + 180)){ T.ini += 1440; T.fin += 1440; } });
+    return out;
+  }
+  function rdmtJornada(ubis, o){
+    o = o || {};
+    const hoy = String(o.hoy || ''), ayer = rdmtDiaAntes(hoy), ahora = +o.ahora > 0 ? +o.ahora : Infinity, quien = typeof o.quien === 'function' ? o.quien : () => null;
+    const p2 = n => String(n).padStart(2, '0'), dia = t => { const x = new Date(t); return x.getFullYear() + '-' + p2(x.getMonth() + 1) + '-' + p2(x.getDate()); };
+    // las 00:00 del día f ('AAAA-MM-DD') más min minutos, en ms (la hora de este teléfono); y 'HH:MM' -> minutos
+    const en = (f, min) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(f || '')); return m && Number.isFinite(min) ? new Date(+m[1], +m[2] - 1, +m[3], 0, min).getTime() : NaN; };
+    const reloj = h => { const x = /^(\d{2}):(\d{2})$/.exec(String(h || '')); return x ? +x[1] * 60 + +x[2] : NaN; };
+    const empuja = new Map(), fin = new Set(), hasta = new Map(), tarde = (id, t) => { if(Number.isFinite(t)) empuja.set(id, Math.max(empuja.get(id) || 0, t)); };
+    (o.ll || []).forEach(l => {
+      if(!l || !hoy || (l.fecha !== hoy && l.fecha !== ayer)) return;
+      // (r19d, BAJO 4 de Tamiz) HOY: Desde antes de las 12:00 y Hasta antes que Desde («08:00–05:00») no es una noche, es el AM/PM mal
+      // puesto: ese turno va sin Hasta (termina luego luego, como un log sin Hasta) y se queda en hoy
+      const ts = (Array.isArray(l.turnos) ? l.turnos : []).map(t => { const a = reloj(t && t.f), b = reloj(t && t.o);
+        return l.fecha === hoy && a < reloj(RDMT_NOCHE_DESDE) && b < a ? Object.assign({}, t, { o: '' }) : t; });
+      const M = rdmtTurnosMin(ts);   // (r19c) cada turno con su día (MEDIO 2)
+      const L = l.lider ? quien(l.lider) : null, porP = new Map();   // cuenta -> los turnos suyos en este log (sus índices; el líder va en todos)
+      const pon = (p, i) => { if(!p || !p.id) return; const k = String(p.id), x = porP.get(k) || []; if(i >= 0) x.push(i); porP.set(k, x); };
+      if(L) pon(L, -1);
+      ts.forEach((t, i) => { if(L) pon(L, i); rdmtCrewNombres(t && t.g).forEach(nm => { const p = quien(nm, L || null); if(p && (!L || String(p.id) !== String(L.id))) pon(p, i); }); });
+      porP.forEach((is, id) => {
+        let E = null, hay = false;   // E: cuándo sale de su último turno de DÍA de este log (ms); hay: algún turno suyo dice la hora de salida
+        is.forEach(i => { const t = ts[i], m = M[i]; if(!t || !m) return; hay = true;
+          // la noche de ayer: el turno (o el de la madrugada siguiente, MEDIO 2) que termina HOY solo corre el empiezo
+          if(l.fecha === ayer){ const e = en(ayer, m.fin); if(dia(e) === hoy) tarde(id, e + RDMT_NOCHE_MAS); return; }
+          // (r19c, ALTO 1 de Tamiz) HOY: el turno que sale a las 06:00 o antes («16:00–01:00» es la noche de ayer que la forma fechó hoy;
+          // «00:00–03:00», la noche partida), termina HOY a esa hora: solo corre el empiezo, nunca termina el día. (r19d) Con Hasta antes que
+          // Desde, solo si Desde es de las 12:00 en adelante: el de la mañana («08:00–05:00») ya va sin Hasta (arriba)
+          if(t.o <= RDMT_NOCHE_HH){ tarde(id, en(hoy, reloj(t.o)) + RDMT_NOCHE_MAS); return; }
+          const e = en(hoy, m.fin); if(Number.isFinite(e) && (E === null || e > E)) E = e; });
+        if(l.fecha === ayer || (hay && E === null)) return;   // ayer, o solo turnos de noche: no termina nada
+        hasta.set(id, Math.max(hasta.has(id) ? hasta.get(id) : -Infinity, E === null ? Infinity : E));   // (r19b) hasta cuándo cuentan sus puntos para las casas
+        if(E === null || (dia(E) === hoy && ahora >= E)) fin.add(id);   // terminó su día (sin Hasta: luego luego; el turno que acaba mañana todavía no)
+      });
+    });
+    const B = rdmtPunto(o.bodega), casas = (o.casas || []).filter(w => w && cliPuntoOk(w.lat, w.lng)), todas = (o.casas || []).filter(Boolean);
+    const metros = (u, p) => (rdmtMillas({ lat: +u.lat, lng: +u.lng }, { lat: +p.lat, lng: +p.lng }) || 0) * 1609.344;
+    // ¿llegó a trabajar? (con ±100 m o menos, a RDMT_LLEGA_M o menos de la bodega o de una casa del mapa, o su casa del teléfono es una del mapa)
+    const llega = u => {
+      const pr = u.prec != null ? +u.prec : (u.precision_m != null ? +u.precision_m : NaN);
+      if(!(Number.isFinite(pr) && pr >= 0 && pr <= RDMT_UBI_CASA_M) || !cliPuntoOk(u.lat, u.lng)) return false;
+      if(B && metros(u, B) <= RDMT_LLEGA_M) return true;
+      if(casas.some(w => metros(u, w) <= RDMT_LLEGA_M)) return true;
+      return !!(u.dir_key || u.direccion) && typeof o.misma === 'function' && todas.some(w => o.misma(w, { dir_key: u.dir_key || '', direccion: u.direccion || '' }));
+    };
+    const por = new Map(), quedan = new Set();
+    // (r19c, BAJO 5 de Tamiz) solo los puntos de HOY (el día de este teléfono): los de ayer que siguen ahí después de la medianoche, o los
+    // que subieron tarde sin señal, no cuentan
+    (ubis || []).forEach(u => { if(!u || !u.id || dia(+u.at || 0) !== hoy) return; const k = String(u.id), l = por.get(k) || []; l.push(u); por.set(k, l); });
+    por.forEach((l, id) => {
+      const desde = empuja.get(id) || 0, ls = l.slice().sort((a, b) => (+a.at || 0) - (+b.at || 0));
+      const i = ls.findIndex(u => (+u.at || 0) >= desde && llega(u)); if(i < 0) return;
+      const tope = fin.has(id) ? hasta.get(id) + 60e3 : Infinity;   // (r19b) quien ya terminó: hasta su salida (ese minuto incluido)
+      ls.slice(i).forEach(u => { if((+u.at || 0) < tope) quedan.add(u); });
+    });
+    return { ubis: (ubis || []).filter(u => quedan.has(u)), fin, hasta, llega };   // (r19c) llega: la misma prueba, para el ayudante (MEDIO 4)
+  }
+  // (r19c, MEDIO 3 de Tamiz) EL NOMBRE CORTO EN EL LABOR LOG: «Kevin» o «Kevin P» (el primer nombre, o el primer nombre y la inicial del
+  // apellido; sin acentos ni mayúsculas) que no cae en ninguna cuenta por su nombre ni su alias cae en la cuenta de profiles ACTIVA (no
+  // quitada, no en pausa) a la que le queda, solo si es UNA sola. Con duda (dos Kevin), en nadie. Solo para saber quién terminó su día.
+  // cuentas: las de rdmtCalcular (cuentan solo las de profiles: perfil); pausa: ids en pausa -> { id, n } | null
+  // (r19d) rdmtCalcular además no lo usa para quien hoy lleva su camión o va con otra cuadrilla (MEDIO 1 de Tamiz)
+  function rdmtNombreCorto(nombre, cuentas, pausa){
+    const n = rdmtNorm(nombre).split(' ').filter(Boolean), pz = new Set(Array.isArray(pausa) ? pausa.map(String) : []);
+    if(!n.length || n.length > 2 || (n.length === 2 && n[1].length !== 1)) return null;
+    const ids = new Map();
+    (cuentas || []).forEach(x => { if(!x || !x.user_id || !x.perfil || pz.has(String(x.user_id))) return;
+      const m = rdmtNorm(x.nombre).split(' ').filter(Boolean); if(m[0] !== n[0] || (n.length === 2 && !m.slice(1).some(w => w[0] === n[1]))) return;
+      if(!ids.has(String(x.user_id))) ids.set(String(x.user_id), String(x.muestra || x.nombre || '')); });
+    if(ids.size !== 1) return null;
+    const [id, mu] = [...ids][0]; return { id, n: mu || String(nombre || '') };
+  }
   // (r11) DÓNDE VA CADA GRUPO HOY (el mapa del manager, V1 de Ruta). Cada cosa de hoy de alguien del grupo: su punto al abrir la app (con
   // la casa a 250 m o menos que encontró el teléfono) o una visita / un turno de labor log guardado hoy, con su casa del mapa (misma).
   // «Hecha» = una casa con algo de hoy del grupo. El carrito: lo último del grupo que tiene punto (salta de punto en punto, sin calles).
@@ -103858,7 +104037,11 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // -> [{ gid, carro: {lat, lng, at, k} | null, hechas: [{k, at}] (en el orden en que llegaron), aqui: {k, llego} | null }] (solo los que hicieron algo)
   // (r12) en(id, at): el grupo de esa persona a esa hora (rdmtGruposDia, MEDIO-3); sin él, `de`. Cada grupo dice también quiénes van hoy (van).
   // (r12, MEDIO-3) enCasa(id, at, casa): el grupo de un punto en una casa (rdmtEnCasa: la casa manda)
-  function rdmtSeguir(grupos, de, regsHoy, ubisHoy, trabajos, misma, en, enCasa){
+  // (r19) fin: Set de los grupos que ya terminaron (su líder mandó el labor log de hoy): sin carrito y sin «está aquí»; sus casas de hoy se quedan
+  // (r19b) finP: Set de las PERSONAS que ya terminaron: sus puntos (hasta su salida) cuentan para las casas hechas, nunca para el carrito
+  // (r19c, MEDIO 4) el grupo terminado con un ayudante que sigue (él no salió en ningún log): su carrito, solo con los puntos de él
+  // trabaja(punto): ¿es un punto de trabajo? (rdmtJornada: llega); en un grupo terminado, el carrito solo va en uno de esos
+  function rdmtSeguir(grupos, de, regsHoy, ubisHoy, trabajos, misma, en, enCasa, fin, finP, trabaja){
     const ev = new Map(), lider = new Map(), gDe = (id, at) => (typeof en === 'function' ? en(id, at) : null) || de.get(id);
     (grupos || []).forEach(g => { if(g && g.id){ ev.set(g.id, []); if(g.lider && g.lider.id) lider.set(g.id, String(g.lider.id)); } });
     const casa = c => c ? (trabajos || []).find(w => misma(w, c)) || null : null;
@@ -103875,7 +104058,9 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       const gid = u.gidOk ? u.gid : ((w && typeof enCasa === 'function' ? enCasa(u.id, u.at, w) : null) || gDe(u.id, u.at)); if(!gid || !ev.has(gid)) return;
       const num = x => (x === null || x === undefined || x === '' || !Number.isFinite(+x)) ? NaN : +x;
       ev.get(gid).push({ at: +u.at || 0, k: w ? w.k : '', lat: +u.lat, lng: +u.lng, q: String(u.id), gente: [{ id: String(u.id), n: String(u.n || '') }],
-        pt: true, m: num(u.metros), p: num(u.prec != null ? u.prec : u.precision_m), llego: u.llego === true });
+        pt: true, m: num(u.metros), p: num(u.prec != null ? u.prec : u.precision_m), llego: u.llego === true,
+        ya: !!(finP && typeof finP.has === 'function' && finP.has(String(u.id))),   // (r19b) ya terminó: no mueve el carrito
+        tr: !(fin && typeof fin.has === 'function' && fin.has(gid)) || typeof trabaja !== 'function' || !!trabaja(u) });   // (r19c) en un grupo terminado: ¿punto de trabajo?
     });
     const out = [];
     // (r12d) primero las visitas de cada grupo: el mandado de un ayudante se mide contra las de los OTROS grupos
@@ -103889,11 +104074,12 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       // Solo con líder (los grupos de Mensajes, como antes). La llegada de «Ir» nunca es mandado: ya es visita de su grupo (rdmtVisitas)
       const mandado = e => !!L && e.pt && e.q !== L && !!e.k && !vk.has(e.k) && [...vks].some(([g, v]) => g !== gid && v.has(e.k))
         && es.filter(x => x.pt && x.q === e.q && x.k === e.k).length === 1;
-      let ic = -1; es.forEach((e, i) => { if(cliPuntoOk(e.lat, e.lng) && !mandado(e)) ic = i; });
+      const enFin = !!(fin && typeof fin.has === 'function' && fin.has(gid));   // (r19c) terminado: solo el punto de quien sigue (MEDIO 4)
+      let ic = -1; es.forEach((e, i) => { if(cliPuntoOk(e.lat, e.lng) && !mandado(e) && !e.ya && (!enFin || (e.pt && e.tr))) ic = i; });   // (r19b) ni el punto de quien ya terminó
       // (r12c, MEDIO-3 de Tamiz; antes BAJO-2 con 20 min) el carrito va con el LÍDER: el punto de otro del grupo lo mueve solo si el líder
       // no tiene nada en la hora de antes (el grupo partido: uno a la bodega; Kevin en la calle mientras Tomás sigue en B)
       // … salvo que el otro esté en una casa que el grupo de verdad visitó DESPUÉS de lo último del líder (dos puntos ahí: el grupo se fue para allá)
-      if(ic >= 0 && L && es[ic].q !== L){ let il = -1; es.forEach((e, i) => { if(i <= ic && e.q === L && cliPuntoOk(e.lat, e.lng)) il = i; });
+      if(ic >= 0 && L && es[ic].q !== L){ let il = -1; es.forEach((e, i) => { if(i <= ic && e.q === L && !e.ya && (!enFin || (e.pt && e.tr)) && cliPuntoOk(e.lat, e.lng)) il = i; });   // (r19b) !e.ya (r19c) enFin
         const alla = il >= 0 && es[ic].k && vk.has(es[ic].k) && vk.get(es[ic].k) > es[il].at;
         if(il >= 0 && !alla && es[ic].at - es[il].at <= 60 * 60000) ic = il; }
       const c = ic >= 0 ? es[ic] : null;
@@ -103901,7 +104087,10 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       if(c && c.k && vk.has(c.k)){ let i = ic, llego = c.at; while(i > 0 && es[i - 1].k === c.k){ i--; llego = es[i].at; } aqui = { k: c.k, llego: Math.max(llego, Math.min(c.at, vk.get(c.k))) }; }
       const van = []; es.forEach(e => (e.gente || []).forEach(p => { if(!van.some(x => x.id === p.id)) van.push(p); }));
       // (r14, «Grupos del día») sinPunto: nadie del grupo mandó punto hoy: el carrito va en la casa de su última hoja, con la orilla de rayas
-      if(c || hechas.length) out.push({ gid, carro: c ? { lat: c.lat, lng: c.lng, at: c.at, k: c.k } : null, hechas, aqui, van, sinPunto: !es.some(e => e.pt) });
+      // (r19) el camión que ya terminó va en la lista aunque no tenga casas (así su ruta no pone un carrito «sin punto hoy» en la bodega)
+      // (r19b) sinPunto: el punto de quien ya terminó no cuenta (el carrito de su grupo, si sale de una hoja, va de rayas como sin punto)
+      if(enFin && !c) out.push({ gid, carro: null, hechas, aqui: null, van, sinPunto: !es.some(e => e.pt && !e.ya), fin: true });
+      else if(c || hechas.length) out.push({ gid, carro: c ? { lat: c.lat, lng: c.lng, at: c.at, k: c.k } : null, hechas, aqui, van, sinPunto: !es.some(e => e.pt && !e.ya) });
     });
     return out;
   }
@@ -103953,7 +104142,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
                  modo: '', bodega: null, bodegaNueva: null, bodegaSolo: false, bodMarca: null, bodNueva: null, yoMarca: null,
                  nRutas: 0, rutaGrupo: {}, rutaSel: -1, armar: [], armarHist: [], pie: null, lineas: [], firmaK: '',
                  // (r6 ronda 2) el color de los puntos (por ruta o grupo / por persona), la leyenda y quién fue según los labor logs (solo en la memoria)
-                 colorPor: 'ruta', leyenda: true, idos: [], idosAt: 0, pickLL: [], pickAt: 0, pickOk: null,   // (R614) los pick up de los labor logs (fr-43; para todos)
+                 colorPor: 'ruta', leyenda: true, idos: [], idosAt: 0, llDia: [], pickLL: [], pickAt: 0, pickOk: null,   // (r19) llDia: rdmtLlDiaDe   // (R614) los pick up de los labor logs (fr-43; para todos)
                  // (r7) los nombres de cada cuenta del equipo (rdmtPerfilesDe: la cuenta y su alias; solo el manager; solo en la memoria)
                  perfiles: null, perfilesAt: 0, perfilesCo: '', pausa: [],   // (r13b) pausa: los ids de las cuentas en pausa
                  // (r6 ronda 3) la barra A: la hoja chica abierta (filtros / color / notas / mandar / grupo / nota) y lo de mandar;
@@ -104037,7 +104226,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
           const d0 = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
           const rl = (typeof rdmtAsis === 'function' && rdmtAsis()) ? await authFetch('/rest/v1/rpc/mapa_idos', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_desde: d0 }) })
             : await authFetch('/rest/v1/labor_logs?select=log_date,crew_leader,s:payload->s&work_kind=eq.restauracion&log_date=gte.' + d0 + '&order=log_date.desc&limit=1000', { headers: cloudHeaders() });
-          if(rl.ok){ RDMT.idos = rdmtIdosDe(await rl.json(), true); RDMT.idosAt = Date.now(); }   // (r11) con los nombres del turno
+          if(rl.ok){ const filas = await rl.json(); RDMT.idos = rdmtIdosDe(filas, true); RDMT.llDia = rdmtLlDiaDe(filas, todayStr()); RDMT.idosAt = Date.now(); }   // (r11) con los nombres del turno; (r19) y quién terminó su día
         }catch(e){}
       }
       if(perfilesVa) await perfilesVa;
@@ -104254,7 +104443,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
       return rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: RDMT.grupos || [],
         turnos: RDMT.turnos || [], lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(), geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
         colGuardados: RDMT.colG || null, idos: RDMT.idos || [], pickLL: RDMT.pickLL || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtMandadasOk(todayStr()), rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
-        ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe, mover: rdmtSoyJefe() ? rdmtMoverHoy() : null });   // (r11) (r14: lo movido hoy en Grupos de hoy)
+        ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe, mover: rdmtSoyJefe() ? rdmtMoverHoy() : null, llDia: rdmtSoyJefe() ? (RDMT.llDia || []) : null, pausa: rdmtSoyJefe() ? (RDMT.pausa || null) : null });   // (r11) (r14: lo movido hoy en Grupos de hoy) (r19: quién terminó su día; r19c: las cuentas en pausa)
     }catch(e){ console.warn('rdmtDatos', e); return { trabajos: [], grupos: [], misGrupos: [], personas: [], seguir: [], olvidadas: [] }; }
   }
 
@@ -106585,7 +106774,7 @@ function createLumiMacClient({authFetch,headers,companyId,cryptoAPI=globalThis.c
   // no lleva la hora), las casas de hoy con su hora (tocar una la abre) y quiénes van hoy con el grupo.
   function rdmtCarroHtml(gid, d){
     const g = rdmtGrupoDe(d, gid), s = ((d && d.seguir) || []).find(x => x.gid === gid) || null;
-    if(!g) return '<p class="rdmt-vacio">' + esc(rdmtT('Este grupo ya no está en el mapa.')) + '</p>';
+    if(!g || (s && s.fin)) return '<p class="rdmt-vacio">' + esc(rdmtT('Este grupo ya no está en el mapa.')) + '</p>';   // (r19) o ya terminó (su labor log de hoy)
     // (r14, «Grupos del día») sin punto hoy no se sabe si sigue ahí: no dice «Está en…» (la nota de abajo dice por qué el carro va ahí)
     const porK = new Map(((d && d.trabajos) || []).map(w => [w.k, w])), wq = s && s.aqui && !s.sinPunto ? porK.get(s.aqui.k) : null;
     const linea = t => '<p class="rdmt-v1c' + (wq ? ' aqui' : '') + '" style="--c:' + g.color + '">' + rdmtSvg(RDMT_V1.carro, rdmtTrazo(g.color)) + '<span>' + esc(t) + '</span></p>';
