@@ -14591,6 +14591,9 @@ html body.rdms-labor #convRows .lj-conv{color:#ffc24d;}
 html body #convRows .lj-conv .lj-pin{margin-top:1px;}
 html body #shiftsContainer .field.lj-revisar .sc{box-shadow:0 0 0 2px #ffb020, 0 0 14px rgba(255,176,32,.35); border-radius:12px;}
 </style>
+<style id="msgBarraFondo">
+html body.rd-msgs .msg-root:not(.teclado) .msg-lista:has(> .msg-tabs:not([hidden]))::after{content:""; position:absolute; left:0; right:0; bottom:0; z-index:4; pointer-events:none; height:calc(max(8px, calc(env(safe-area-inset-bottom, 0px) - 14px)) + 84px); background:linear-gradient(180deg, rgba(255,255,255,0) 0, #fff 14px);}
+</style>
 </head>
 <body>
 
@@ -23211,7 +23214,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-02-R664';
+  const APP_BUILD = '2026-12-03-R665';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -116314,9 +116317,10 @@ function lumiIncompleteSpeechReply(text){
   const msgGrupoMio = g => !!g && !!SES && (g.creado_por === SES.user_id || (g.miembros || []).some(x => x && x.user_id === SES.user_id)
     || ((!g.tipo || g.tipo === 'equipo') && typeof window.asisTiene === 'function' && window.asisTiene('mapa')));   // (fr-44) el asistente: de los grupos de equipo la nube le da solo las rutas y los trabajos
   // (fr-17) en un grupo se ve desde que uno entró ("que solo vea de ahí en adelante"); lo que uno mandó, siempre
+  const msgSoyDelGrupo = g => !!g && (g.miembros || []).some(x => x && SES && x.user_id === SES.user_id);   // (3-dic) sin ser miembro no es mi plática (Office y el mapa)
   const msgDesdeEnGrupo = g => { const yo = g && (g.miembros || []).find(x => x && x.user_id === SES.user_id); return yo && yo.agregado_at ? String(yo.agregado_at) : ''; };
   const msgMeToca = m => !!m && !!SES && (m.de_user_id === SES.user_id || m.para_user_id === SES.user_id || !!m.para_todos
-    || (!!m.para_grupo_id && MSG.grupos.some(g => g.id === m.para_grupo_id && (!msgDesdeEnGrupo(g) || new Date(m.created_at) >= new Date(msgDesdeEnGrupo(g))))));
+    || (!!m.para_grupo_id && MSG.grupos.some(g => g.id === m.para_grupo_id && msgSoyDelGrupo(g) && (!msgDesdeEnGrupo(g) || new Date(m.created_at) >= new Date(msgDesdeEnGrupo(g))))));
   window.__lumiWorkspaceSnapshot=async()=>{
    const owner=SES.user_id+'|'+SES.company_id;if(SES.role!=='manager')throw Error('Manager required');
    await msgCargarGrupos();
@@ -116989,13 +116993,14 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const db = await mmlAbrir(); if(!db || !o) return null;
     const v = await new Promise(ok => { try{ const rq = db.transaction('m').objectStore('m').get(o + '#' + path); rq.onsuccess = () => ok(rq.result || null); rq.onerror = () => ok(null); }catch(e){ ok(null); } });
     if(!v || !(v.b instanceof Blob) || mmlOwner() !== o) return null;
-    const u = URL.createObjectURL(v.b); MML.urls.set(k, u);
+    const u = URL.createObjectURL(v.b); MML.urls.set(k, u); (MML.blobPath || (MML.blobPath = new Map())).set(u, path);   // (3-dic) para el respaldo si no abre
     try{ db.transaction('m', 'readwrite').objectStore('m').put(Object.assign({}, v, { t: Date.now() }), o + '#' + path); }catch(e){}   // se usó: se queda más tiempo
     return u;
   }
   // se guarda en segundo plano (no cambia lo que se ve)
   async function mmlGuardar(path, url){
     const o = mmlOwner(); if(!o || !path || MML.bajando.has(path) || !/^https:\/\//.test(url)) return;
+    if(MML.malos && MML.malos.has(path)) return;   // (3-dic) su copia no abrió en este teléfono: ya no se guarda
     const ll = await mmlLlaves(); if(!ll || ll.has(path)) return;
     MML.bajando.add(path);
     try{
@@ -117047,8 +117052,9 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   // (R642) primero el teléfono; si no está, como siempre (la firmada) y se guarda
   const msgFotoUrl = path => {
     path = String(path || ''); const o = mmlOwner(); if(!o || !path) return msgPrivateMedia.url(path);
-    const hit = MML.urls.get(o + '|' + path); if(hit) return hit;
-    if(MML.owner === o && MML.llaves && MML.llaves.has(path)){
+    const malo = !!(MML.malos && MML.malos.has(path));   // (3-dic) la copia del teléfono no abrió: directo a la firmada
+    const hit = malo ? null : MML.urls.get(o + '|' + path); if(hit) return hit;
+    if(!malo && MML.owner === o && MML.llaves && MML.llaves.has(path)){
       const ph = msgPrivateMedia.placeholder(path);
       if(!MML.leyendo.has(path)){ MML.leyendo.add(path); mmlLocal(path).then(u => { MML.leyendo.delete(path); if(u) msgMediaCambiar(ph, u); else { MML.llaves && MML.llaves.delete(path); msgMediaCambiar(ph, msgPrivateMedia.url(path)); } }); }
       return ph;
@@ -117056,6 +117062,20 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     if(MML.owner !== o || !MML.llaves) mmlLlaves();
     return msgPrivateMedia.url(path);
   };
+  // (3-dic-2026) EL RESPALDO DE LAS FOTOS GUARDADAS EN EL TELÉFONO: si una imagen blob: de la copia (mmlLocal) da error (WKWebView a veces no
+  // puede leer un Blob de IndexedDB), se olvida esa copia y se pone la firmada de la nube; así la foto de perfil no se queda en la letra.
+  document.addEventListener('error', e => {
+    try{
+      const im = e.target; if(!im || im.tagName !== 'IMG') return;
+      const src = im.getAttribute('src') || ''; if(!src.startsWith('blob:') || !MML.blobPath || !MML.blobPath.has(src)) return;
+      const path = MML.blobPath.get(src), o = mmlOwner(); e.stopPropagation();   // que no se quite la foto de perfil: se cambia por la firmada
+      (MML.malos || (MML.malos = new Set())).add(path); MML.blobPath.delete(src); MML.urls.delete(o + '|' + path); if(MML.llaves) MML.llaves.delete(path);
+      try{ URL.revokeObjectURL(src); }catch(e2){}
+      mmlAbrir().then(db => { try{ if(db) db.transaction('m', 'readwrite').objectStore('m').delete(o + '#' + path); }catch(e3){} });
+      const nu = msgPrivateMedia.url(path);
+      document.querySelectorAll('[src],[data-msg-foto]').forEach(el => { ['src', 'data-msg-foto'].forEach(a => { if(el.getAttribute(a) === src) el.setAttribute(a, nu); }); });
+    }catch(er){}
+  }, true);
   // abrir un audio o un documento: si está en el teléfono, de ahí
   { const res0 = msgPrivateMedia.resolve;
     msgPrivateMedia.resolve = async v => { v = String(v || ''); if(/^blob:/.test(v)) return v;
