@@ -23246,7 +23246,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R681';
+  const APP_BUILD = '2026-12-03-R682';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -116662,6 +116662,7 @@ function lumiIncompleteSpeechReply(text){
     const res = { ok: true, json: async () => { const j = await res0.json(); if(!Array.isArray(j)) throw new Error('no-list'); otro(); return j; } };
     const crudos = res.ok ? await res.json() : [];
     MSG.lista = crudos.filter(msgMeToca);
+    try{ colaMezclar(); colaCargar(); }catch(e){}   // (3-dic) la cola sin señal
     // (fr-44, 1-dic) EL ASISTENTE CON EL MAPA: las rutas que el dueño mandó DIRECTO a cada persona (y los trabajos y avisos de ruta) no
     // son "para él" y msgMeToca las quita; sin ellas su mapa creía que esas casas faltaban por mandar y armaba otras rutas. Van aparte
     // (MSG.mapaExtra): solo el mapa las lee (rdmtMsgsMapa); en sus pláticas no salen. La nube solo le da estas (fr-44 mensajes_ver_mapa).
@@ -117160,6 +117161,96 @@ function lumiIncompleteSpeechReply(text){
         if(tg.closest('.bo-listo') || tg.classList.contains('bo-velo')){ if(Date.now() - largoAt < 700) return; bolHojaCerrar(); try{ msgPintarGente(); }catch(x){} return; }
       } }, true);
   })();
+  // ===================== (3-dic-2026) LA COLA SIN SEÑAL (el dueño: «sigue con la cola sin señal en mensajes») =====================
+  // Sin señal (sótano, camino) el mensaje no se pierde ni regresa a la caja: entra a la plática con su relojito y se guarda en el teléfono
+  // (IndexedDB 'fr-msg-cola', por cuenta; sobrevive aunque se cierre la app). Sale solo, en el orden en que se escribió, cuando vuelve la
+  // señal, al abrir la app o al volver a ella. Cada mensaje lleva su id puesto por el teléfono: si la nube ya lo tenía (se mandó pero no
+  // llegó la respuesta) contesta «ya existe» (409) y se da por mandado: nunca sale dos veces. Arriba, una pastillita «Sin señal · N por salir».
+  // Texto, avisos (En camino/Llegué…), stickers, ubicación, peticiones, anuncios y fotos. Si la nube lo rechaza 3 veces: «No salió».
+  const COLA = { filas: [], db: null, cargada: '', cargando: null, mandando: false, timer: null };
+  const colaDueno = () => { try{ return (typeof signedIn === 'function' && signedIn() && SES && SES.user_id) ? 'u:' + SES.user_id + '|' + SES.company_id : ''; }catch(e){ return ''; } };
+  function colaUuid(){ try{ if(window.crypto && crypto.randomUUID) return crypto.randomUUID(); }catch(e){}
+    const h = [...crypto.getRandomValues(new Uint8Array(16))]; h[6] = (h[6] & 15) | 64; h[8] = (h[8] & 63) | 128; const x = h.map(b => b.toString(16).padStart(2, '0')).join('');
+    return x.slice(0, 8) + '-' + x.slice(8, 12) + '-' + x.slice(12, 16) + '-' + x.slice(16, 20) + '-' + x.slice(20); }
+  const colaEsRed = e => !!e && (e.name === 'TypeError' || e.name === 'AbortError' || e.name === 'TimeoutError' || /Failed to fetch|NetworkError|Load failed|network connection|internet/i.test(String(e.message || ''))
+    || /^HTTP (5\d\d|408|429)$/.test(String(e.message || '')) || (typeof navigator !== 'undefined' && navigator.onLine === false));
+  function colaAbrir(){ if(COLA.db) return Promise.resolve(COLA.db);
+    return new Promise(ok => { try{ const r = indexedDB.open('fr-msg-cola', 1); r.onupgradeneeded = () => r.result.createObjectStore('c'); r.onsuccess = () => { COLA.db = r.result; ok(COLA.db); }; r.onerror = () => ok(null); }catch(e){ ok(null); } }); }
+  async function colaPut(f){ const db = await colaAbrir(); if(db) await new Promise(ok => { try{ const tx = db.transaction('c', 'readwrite'); tx.objectStore('c').put(f, f.dueno + '#' + f.id); tx.oncomplete = ok; tx.onerror = ok; tx.onabort = ok; }catch(e){ ok(); } }); }
+  async function colaQuitar(f){ COLA.filas = COLA.filas.filter(x => x.id !== f.id); const db = await colaAbrir(); if(db) await new Promise(ok => { try{ const tx = db.transaction('c', 'readwrite'); tx.objectStore('c').delete(f.dueno + '#' + f.id); tx.oncomplete = ok; tx.onerror = ok; tx.onabort = ok; }catch(e){ ok(); } }); }
+  // la fila que se ve en la plática (mía, con relojito)
+  function colaVista(f){
+    const k = f.key, x = f.extra || {};
+    return { id: f.id, company_id: SES && SES.company_id, de_user_id: SES && SES.user_id, de_casual_id: null, de_nombre: String((SES && (SES.full_name || SES.name)) || 'Yo'),
+      para_user_id: k.startsWith('c:') ? k.slice(2) : null, para_casual_id: k.startsWith('t:') ? k.slice(2) : null, para_grupo_id: k.startsWith('g:') ? k.slice(2) : null, para_todos: k === 'todos',
+      para_nombre: f.paraNombre || '', casa: x.casa || null, texto: f.texto, responde_a: x.responde_a || null, tipo: x.tipo || null, peticion: x.peticion || null, monto: x.monto != null ? x.monto : null,
+      adjuntos: f.foto ? [{ tipo: 'imagen', local: f.foto.data, ancho: f.foto.ancho, alto: f.foto.alto }] : (Array.isArray(x.adjuntos) ? x.adjuntos : []),
+      created_at: f.creado, _pendiente: true, _cola: true };
+  }
+  function colaMezclar(){ if(!Array.isArray(MSG.lista)) return; for(const f of COLA.filas) if(f.dueno === colaDueno() && !MSG.lista.some(m => m && m.id === f.id)) MSG.lista.unshift(colaVista(f)); }
+  async function colaNueva(key, texto, extra, foto){
+    const o = colaDueno(); if(!o) return null;
+    const x = Object.assign({}, extra || {}); delete x.para; delete x.__deCola; const id = x.id || colaUuid(); delete x.id;
+    const f = { id, dueno: o, key, texto: String(texto || ''), extra: x, foto: foto || null, paraNombre: (typeof msgNombre === 'function' ? msgNombre(key) : ''), creado: new Date().toISOString(), intentos: 0 };
+    COLA.filas.push(f); await colaPut(f); colaPintar(); colaProgramar();
+    return colaVista(f);
+  }
+  // una foto que no se pudo subir: se guarda como data:image (el iPhone a veces no lee un Blob de IndexedDB)
+  async function colaNuevaFoto(key, texto, extra, adj){
+    const data = await new Promise(ok => { try{ const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => ok(''); fr.readAsDataURL(adj.blob); }catch(e){ ok(''); } });
+    if(!data) throw new Error('foto');
+    return colaNueva(key, texto, extra, { data, ancho: adj.ancho, alto: adj.alto });
+  }
+  async function colaCargar(){
+    const o = colaDueno(); if(!o) return; if(COLA.cargada === o) return; if(COLA.cargando) return COLA.cargando;
+    COLA.cargando = (async () => { const db = await colaAbrir(); const xs = [];
+      if(db) await new Promise(ok => { try{ const rq = db.transaction('c').objectStore('c').openCursor(); rq.onsuccess = () => { const c = rq.result; if(!c){ ok(); return; } if(String(c.key).startsWith(o + '#') && c.value && c.value.id) xs.push(c.value); c.continue(); }; rq.onerror = () => ok(); }catch(e){ ok(); } });
+      xs.sort((a, b) => String(a.creado).localeCompare(String(b.creado)));
+      if(colaDueno() === o){ const ya = new Set(COLA.filas.map(f => f.id)); COLA.filas = COLA.filas.filter(f => f.dueno === o).concat(xs.filter(f => !ya.has(f.id))); COLA.cargada = o; }
+      COLA.cargando = null; if(xs.length){ colaMezclar(); try{ if(MSG.con) msgPintarChat(); else msgPintarGente(); }catch(e){} } colaPintar(); if(xs.length) colaMandar(); })();   // sin nada guardado no se repinta nada
+    return COLA.cargando;
+  }
+  async function colaMandar(){
+    if(COLA.mandando || !COLA.filas.length) return; const o = colaDueno(); if(!o) return;
+    if(typeof navigator !== 'undefined' && navigator.onLine === false){ colaPintar(); colaProgramar(); return; }
+    COLA.mandando = true; colaPintar(); let cambio = false;
+    try{
+      for(const f of COLA.filas.filter(x => x.dueno === o).slice()){
+        try{
+          let adjuntos = Array.isArray(f.extra.adjuntos) ? f.extra.adjuntos : [];
+          if(f.foto){ const blob = await (await fetch(f.foto.data)).blob(); adjuntos = [await msgSubirFoto(blob)]; }
+          const fila = await msgEnviar(f.texto, Object.assign({}, f.extra, { para: f.key, id: f.id, adjuntos, __deCola: true }));
+          await colaQuitar(f); cambio = true;
+          const i = MSG.lista.findIndex(m => m && m.id === f.id);
+          if(fila && fila.id){ if(i >= 0) MSG.lista[i] = fila; else MSG.lista.unshift(fila); }
+          else if(i >= 0){ delete MSG.lista[i]._pendiente; delete MSG.lista[i]._cola; }
+        }catch(e){
+          if(colaEsRed(e)) break;   // todavía sin señal: se queda, en orden
+          f.intentos = (f.intentos || 0) + 1; cambio = true;
+          if(f.intentos >= 3){ await colaQuitar(f); const m = MSG.lista.find(x => x && x.id === f.id); if(m){ m._pendiente = false; m._cola = false; m._noSalio = true; } }
+          else await colaPut(f);
+        }
+      }
+    }finally{
+      COLA.mandando = false;
+      if(cambio){ try{ if(MSG.con) msgPintarChat(); else msgPintarGente(); msgPintarTiles(); }catch(e){} }
+      colaPintar(); colaProgramar();
+    }
+  }
+  function colaProgramar(){ clearTimeout(COLA.timer); if(COLA.filas.some(f => f.dueno === colaDueno())) COLA.timer = setTimeout(colaMandar, 15000); }
+  // la pastillita de arriba: «Sin señal · 2 por salir» / «Mandando 2…»
+  function colaPintar(){
+    const root = MSG.root; if(!root) return; let p = root.querySelector('.cola-pastilla');
+    const n = COLA.filas.filter(f => f.dueno === colaDueno()).length, sin = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if(!n && !sin){ if(p) p.hidden = true; return; }
+    if(!p){ root.insertAdjacentHTML('beforeend', '<div class="cola-pastilla" role="status" aria-live="polite"></div>'); p = root.querySelector('.cola-pastilla'); }
+    const en = typeof idiEn === 'function' && idiEn();
+    const t = sin ? (en ? 'No signal' : 'Sin señal') + (n ? ' · ' + n + (en ? ' to send' : ' por salir') : '') : (en ? 'Sending ' + n + '…' : 'Mandando ' + n + '…');
+    if(p.textContent !== t) p.textContent = t; p.hidden = false; p.classList.toggle('sin', sin);
+  }
+  window.addEventListener('online', () => { colaPintar(); setTimeout(colaMandar, 800); });
+  window.addEventListener('offline', colaPintar);
+  document.addEventListener('visibilitychange', () => { if(!document.hidden) setTimeout(() => { colaCargar(); colaMandar(); }, 600); });
   function msgFilaHtml(f, u){
     if(msgEsLumiKey(f.key)) f = Object.assign({}, f, { name: 'Lumi' });   // (3-dic) la plática con Lumi
     const pin = msgFijMia(f.key), pinOf = msgFijOficina(f.key), grupo = msgEsGrupo(f.key);   // (Ancla) fijada arriba: el pin; la de la oficina, el pin con candado. (5-nov) el dueño: como WhatsApp, un MENSAJE fijado ya no le pone pin a la fila
@@ -117186,6 +117277,7 @@ function lumiIncompleteSpeechReply(text){
   // las palomitas como WhatsApp: relojito (saliendo), una gris (mandado), dos grises (ya le llegó), dos azules (leído; solo en pláticas de dos)
   function msgTicks(m){
     if(m._fallo) return '<button type="button" class="msg-tk msg-reint" data-msg-reint="' + esc(m.id) + '">' + (idiEn() ? 'Not sent · Retry' : 'No salió · Reintentar') + '</button>';   // (R651)
+    if(m._noSalio) return '<span class="msg-tk cola-no">' + (idiEn() ? 'Not sent' : 'No salió') + '</span>';   // (3-dic) la cola
     if(m._pendiente) return '<span class="msg-tk pend" aria-label="Mandando">' + MSG_ICO.reloj + '</span>';
     const leido = !m.para_todos && !m.para_grupo_id && !!m.leido_at, llego = leido || !!m.entregado_at;
     return '<span class="msg-tk' + (leido ? ' leido' : '') + '" aria-label="' + (leido ? 'Leído' : (llego ? 'Entregado' : 'Enviado')) + '">' + (llego ? MSG_ICO.check2 : MSG_ICO.check) + '</span>';
@@ -117558,7 +117650,12 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     if(extra.responde_a) row.responde_a = extra.responde_a;          // (fr-11) solo si hay: sin el SQL, un mensaje normal sigue saliendo
     if(extra.adjuntos && extra.adjuntos.length) row.adjuntos = extra.adjuntos;
     if(extra.tipo){ row.tipo = extra.tipo; if(extra.peticion) row.peticion = extra.peticion; if(extra.monto != null) row.monto = extra.monto; }   // (fr-14)
-    let res = await authFetch('/rest/v1/mensajes', { method: 'POST', headers: Object.assign(cloudHeaders(), { Prefer: 'return=representation' }), body: JSON.stringify(row) });
+    row.id = extra.id || colaUuid();   // (3-dic, la cola) el id lo pone el teléfono: así nunca sale dos veces
+    if(!extra.__deCola && typeof navigator !== 'undefined' && navigator.onLine === false) return await colaNueva(key, texto, Object.assign({}, extra, { id: row.id }));   // sin señal: a la cola de una vez
+    let res; try{ res = await authFetch('/rest/v1/mensajes', { method: 'POST', headers: Object.assign(cloudHeaders(), { Prefer: 'return=representation' }), body: JSON.stringify(row) }); }
+    catch(e){ if(!extra.__deCola && colaEsRed(e)) return await colaNueva(key, texto, Object.assign({}, extra, { id: row.id })); throw e; }
+    if(res.status === 409 && extra.__deCola) return Object.assign({}, row, { created_at: new Date().toISOString() });   // ya estaba: se mandó pero no llegó la respuesta
+    if(!extra.__deCola && res.status >= 500) return await colaNueva(key, texto, Object.assign({}, extra, { id: row.id }));
     // (R149) la nube solo deja escribir en un grupo a sus miembros: el que lo creó y ya no está dentro se vuelve a meter y se manda otra vez
     if((res.status === 401 || res.status === 403) && row.para_grupo_id){
       const g = msgGrupoDe(key), dentro = g && (g.miembros || []).some(x => x && x.user_id === SES.user_id);
@@ -118552,7 +118649,8 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   function msgPetVisto(){ try{ localStorage.setItem('msgPetVisto', String(Date.now())); }catch(e){} }
   async function msgOficina(){
     if(MSG.oficina && MSG.oficina.length && Date.now() - MSG.oficinaAt < 10 * 60000) return MSG.oficina;
-    const r = msgEsCasual() ? await msgRpcCasual('casual_oficina') : await authPost('/rest/v1/rpc/mensajes_oficina', {}, SES.access_token);
+    let r; try{ r = msgEsCasual() ? await msgRpcCasual('casual_oficina') : await authPost('/rest/v1/rpc/mensajes_oficina', {}, SES.access_token); try{ localStorage.setItem('msgOficina:' + (SES && SES.company_id || ''), JSON.stringify(r || [])); }catch(e){} }
+    catch(e){ let c = null; try{ c = JSON.parse(localStorage.getItem('msgOficina:' + (SES && SES.company_id || '')) || 'null'); }catch(x){} if(!Array.isArray(c) || !c.length) throw e; r = c; }   // (3-dic) sin señal: la oficina de la última vez
     MSG.oficina = (Array.isArray(r) ? r : []).filter(x => x && x.id); MSG.oficinaAt = Date.now(); return MSG.oficina;
   }
   function msgPetAviso(txt){
@@ -118688,7 +118786,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const fila = await msgEnviar(texto, { para: 'c:' + of[0].id, tipo: 'peticion', peticion: tipo, monto, casa, adjuntos });
       if(fila && !MSG.lista.some(x => x.id === fila.id)) MSG.lista.unshift(fila);
       MSG.pedir = null; msgPetFotoQuitar(); if(!MSG.con) msgPintarGente();
-      msgPetAviso('Se mandó a la oficina.');   // solo cuando de verdad salió (la fila ya está en Mis peticiones)
+      msgPetAviso(fila && fila._cola ? (idiEn() ? 'No signal: it will be sent when the signal comes back.' : 'Sin señal: sale sola cuando vuelva la señal.') : 'Se mandó a la oficina.');   // (3-dic) la cola   // solo cuando de verdad salió (la fila ya está en Mis peticiones)
     }catch(e){ msgPetAviso('No se pudo mandar. Revise su internet.'); }
     finally{ btn.disabled = false; }
   }
@@ -119601,8 +119699,9 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const box = root.querySelector('.msg-burbujas'); if(box) box.scrollTop = box.scrollHeight;
     let noG = false;   // (R160) "no estás en este grupo"
     try{
-      const adjuntos = adj ? [adj.video ? await msgSubirVideo(adj) : await msgSubirFoto(adj.blob)] : [];
-      const fila = await msgEnviar(texto, { casa, responde_a: responde, adjuntos });
+      let adjuntos = [], enCola = null;
+      if(adj){ try{ adjuntos = [adj.video ? await msgSubirVideo(adj) : await msgSubirFoto(adj.blob)]; }catch(e2){ if(!adj.video && colaEsRed(e2)) enCola = await colaNuevaFoto(key, texto, { casa, responde_a: responde }, adj); else throw e2; } }   // (3-dic) sin señal: la foto a la cola
+      const fila = enCola || await msgEnviar(texto, { casa, responde_a: responde, adjuntos });
       if(fila && !MSG.lista.some(x => x.id === fila.id)) MSG.lista.unshift(fila);
       if(adj){ try{ URL.revokeObjectURL(adj.url); }catch(e){} }
       if(MSG.avisoVolvi){ MSG.avisoVolvi = false; aviso.textContent = idiEn() ? 'This group had nobody in it: you are back in. Add your people in Members.' : 'Este grupo se había quedado sin nadie: ya te volví a poner. Agrega a tu gente en Miembros.'; }   // (R149)
@@ -119988,6 +120087,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   function msgCacheAplicar(c){
     MSG.yo = c.yo || null; MSG.miFoto = c.miFoto || ''; MSG.gente = Array.isArray(c.gente) ? c.gente : []; MSG.grupos = Array.isArray(c.grupos) ? c.grupos.filter(g => !msgGrupoRadio(g)) : []; MSG.gruposOk = !!c.gruposOk;
     MSG.lista = c.lista; const pe = new Set(c.petsExtra || []); MSG.petsExtra = c.lista.filter(m => pe.has(m.id));
+    try{ colaMezclar(); setTimeout(() => { try{ colaCargar(); }catch(e){} }, 0); }catch(e){}   // (3-dic) la cola sin señal
     MSG.lecturas = new Set(c.lecturas || []); MSG.lecturasOk = !!c.lecturasOk;
     MSG.fijados = new Set(c.fijados || []); MSG.fijadosOk = !!c.fijadosOk; MSG.fijadosAt = 0;
     MSG.reacciones = new Map(Array.isArray(c.reacciones) ? c.reacciones : []); MSG.reaccionesOk = !!c.reaccionesOk;
@@ -120403,6 +120503,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   try{ msgCachePurgar(); }catch(e){}
   async function msgEntrar(root, abrirCon){
     if(!root) return; MSG.root = root;
+    setTimeout(() => { try{ colaPintar(); colaCargar(); }catch(e){} }, 0); setTimeout(() => { try{ if(!msgEsCasual() && typeof msgOficina === 'function') msgOficina().catch(() => {}); }catch(e){} }, 4000);   // (3-dic) la cola sin señal (y la oficina guardada para pedir sin señal)
     if(!root.querySelector('.msg-lista')){
       root.innerHTML = MSG_HTML;
       { const lg = root.querySelector('.msg-logo img'), ic = document.querySelector('#authPick .ws-cubo'); if(lg){ if(ic && ic.src) lg.src = ic.src; else lg.closest('.msg-logo').classList.add('sin-img'); } }   // (WorkMessage) el ícono de la app
@@ -122892,5 +122993,11 @@ html body .msg-root .msg-miembros.k10-gi .msg-grupo-eliminar{min-height:52px; pa
 <style id="msgBolitasEsq">.msg-root .msg-bolita.bo-esq .bo-c{background:#eceef1; animation:boEsq 1.2s ease-in-out infinite} .msg-root .msg-bolita.bo-esq .bo-n{width:44px; height:10px; margin:2px auto 0; border-radius:5px; background:#eceef1}
 @keyframes boEsq{50%{opacity:.55}} @media (prefers-reduced-motion:reduce){.msg-root .msg-bolita.bo-esq .bo-c{animation:none}}
 html body.amg-msgs .msg-root .msg-bolita.bo-esq .bo-c, html body.amg-msgs .msg-root .msg-bolita.bo-esq .bo-n{background:#2a2720}</style>
+<style id="msgCola">
+.msg-root .cola-pastilla{position:absolute; left:50%; transform:translateX(-50%); bottom:calc(max(8px, calc(env(safe-area-inset-bottom, 0px) - 14px)) + 84px); z-index:44; padding:5px 12px; border-radius:14px; background:#3b4656; color:#fff; font:600 13px/1.2 system-ui, -apple-system, sans-serif; box-shadow:0 2px 10px rgba(0,0,0,.18); pointer-events:none; white-space:nowrap}
+.msg-root .cola-pastilla.sin{background:#6b7280} .msg-root .cola-pastilla[hidden]{display:none}
+.msg-root.en-chat .cola-pastilla{bottom:auto; top:calc(env(safe-area-inset-top, 0px) + 66px)}
+.msg-root .msg-tk.cola-no{color:#d93025; font-weight:700; font-size:11.5px}
+</style>
 </body>
 </html>
