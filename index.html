@@ -23338,7 +23338,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R691';
+  const APP_BUILD = '2026-12-03-R692';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -117741,7 +117741,10 @@ function lumiIncompleteSpeechReply(text){
   const RCX_NO = [['carro', '🚗', 'Sin carro', 'No car'], ['tiempo', '⏱️', 'No me da tiempo', 'No time'], ['lejos', '📍', 'Muy lejos', 'Too far'],
     ['enfermo', '🤒', 'Estoy enfermo', 'I\'m sick'], ['tardo', '🏠', 'La otra casa tardó', 'Last house ran long'], ['otro', '✍️', 'Otro', 'Other']];
   const RCX_IDEA = [['primero', 'Mejor ir primero aquí', 'Better go here first'], ['material', 'Falta material', 'Missing materials'], ['equipo', 'Falta equipo', 'Missing equipment'], ['otro', 'Otra cosa', 'Something else']];
-  const RCX_EQ = [[/dehum|deshum|dehu\b/i, '💧', 'deshum.', 'dehu'], [/air ?mover|\bfans?\b|ventil/i, '🌀', 'ventil.', 'fans'], [/scrubber|hepa|purif/i, '💨', 'purif.', 'scrubbers'], [/heater|calent/i, '🔥', 'calent.', 'heaters']];
+  // (revisión) solo las máquinas, en este orden; las bandejas de goteo, postes, zippers, botes y ductos no son equipo que se recoge aparte
+  const RCX_EQ = [[/dehum|deshum|dehu\b/i, '💧', 'deshum.', 'dehu'], [/air ?mover|\bfans?\b|ventil/i, '🌀', 'ventil.', 'fans'], [/scrubber|hepa|purif/i, '💨', 'HEPA', 'HEPA'],
+    [/dry ?mat|tapete/i, '🟫', 'tapetes', 'dry mats'], [/heater|calent/i, '🔥', 'calent.', 'heaters'], [/generat/i, '⚡', 'generador', 'generator'], [/ozon/i, '🫧', 'ozono', 'ozone']];
+  const RCX_NO_EQ = /drip|bandeja|goteo|zip|trash|bote|duct/i;
   const rcxEs = (es, en) => (typeof msgEstEs === 'function' ? msgEstEs(es, en) : es);
   const rcxAdj = (m, t) => m && !m.borrado_at && Array.isArray(m.adjuntos) ? (m.adjuntos.find(z => z && z.tipo === t) || null) : null;
   const rcxNom = p => String((p && (p.cliente || (typeof rdmtCalle === 'function' ? rdmtCalle(p.direccion) : p.direccion))) || '?');
@@ -117760,7 +117763,8 @@ function lumiIncompleteSpeechReply(text){
   function rcxW(p){ const w = rcxCasa(p); return w && cliPuntoOk(w.lat, w.lng) ? w : Object.assign({}, p, { tipo: p && p.dia ? 'activo' : '', etapa: (p && p.et) || '' }); }
   function rcxEqHtml(p){
     const w = rcxCasa(p), eq = w && Array.isArray(w.eq) ? w.eq : (Array.isArray(p.eq) ? p.eq : []), et = (w && w.etapa) || p.et || '';
-    const out = eq.slice(0, 4).map(x => { const q = RCX_EQ.find(r => r[0].test(x[0])); return '<span>' + (q ? q[1] + ' ' + (+x[1]) + ' ' + esc(rcxEs(q[2], q[3])) : esc((+x[1]) + ' ' + x[0])) + '</span>'; });
+    const suma = RCX_EQ.map(() => 0); eq.forEach(x => { if(!x || RCX_NO_EQ.test(String(x[0]))) return; const i = RCX_EQ.findIndex(r => r[0].test(String(x[0]))); if(i >= 0) suma[i] += +x[1] || 0; });
+    const out = RCX_EQ.map((q, i) => suma[i] > 0 ? '<span>' + q[1] + ' ' + suma[i] + ' ' + esc(rcxEs(q[2], q[3])) + '</span>' : '').filter(Boolean);
     if(et === 'pickup') out.push('<span class="pk">📦 ' + esc(rcxEs('Recoger todo', 'Pick up all')) + '</span>');
     else if(et === 'parcial') out.push('<span class="pk">📦 ' + esc(rcxEs('Recoger una parte', 'Partial pick up')) + '</span>');
     return out.length ? '<span class="rcx-eq" data-no-idioma>' + out.join('') + '</span>' : '';
@@ -117812,15 +117816,21 @@ function lumiIncompleteSpeechReply(text){
       : l.accion === 'reprog' ? rcxEs('📅 Para el ', '📅 Moved to ') + String(l.dia_txt || '') : rcxEs('👍 El manager ya lo vio', '👍 The manager saw it');
   }
   // ---- EN LA TARJETA RUTA DE HOY (rdmtRutaCardHtml llama a estas) ----
-  function rcxTocable(m, a){ try{ return !!m && !!m.id && !m._cola && !!a && String(a.fecha) === rcxHoy(); }catch(e){ return false; } }
+  function rcxDeHoy(m, a){ try{ return !!m && !!m.id && !!a && String(a.fecha) === rcxHoy(); }catch(e){ return false; } }
+  // (revisión) la tarjeta vieja (en esa plática llegó otra ruta de hoy más nueva) ya no se toca: se avisa desde la de ahora
+  function rcxVieja(m, a){
+    try{ const V = RCX.vj || (RCX.vj = new Map()), y = V.get(m.id); if(y && Date.now() - y.t < 1500) return y.v;
+      const v = typeof rdmtRutaCardSigue === 'function' ? !!rdmtRutaCardSigue(m, a).vieja : false; V.set(m.id, { v, t: Date.now() }); return v; }catch(e){ return false; }
+  }
+  function rcxTocable(m, a){ return rcxDeHoy(m, a) && !m._cola && !rcxVieja(m, a); }
   function rcxFilaCls(m, a, p){
-    if(!rcxTocable(m, a)) return '';
-    const E = rcxEstadoDe(p.k, rcxPar(m), null, m.id); return ' rcx-tap' + (E.no && !E.noL ? ' rcx-no' : '');
+    if(!rcxDeHoy(m, a)) return '';
+    const E = rcxEstadoDe(p.k, rcxPar(m), null, m.id); return (rcxTocable(m, a) ? ' rcx-tap' : '') + (E.no && !E.noL ? ' rcx-no' : '');
   }
   function rcxFilaAttr(m, a, i){ return rcxTocable(m, a) ? ' data-rcx-p="' + i + '" role="button" tabindex="0"' : ''; }
   function rcxFilaExtra(m, a, p){
     let h = ''; try{ h = rcxEqHtml(p); }catch(e){}
-    if(!rcxTocable(m, a)) return h;
+    if(!rcxDeHoy(m, a)) return h;
     const E = rcxEstadoDe(p.k, rcxPar(m), null, m.id), yo = x => msgKeyDe(x.m) === MSG.yo, quien = x => yo(x) ? '' : rcxCorto(x.m.de_nombre || '') + ' · ';
     if(E.no) h += '<span class="rcx-fl ' + (E.noL ? 'ok' : 'no') + '">' + (E.noL ? esc(rcxListoTxt(E.noL)) : '🚩 ' + esc(quien(E.no) + (yo(E.no) ? rcxEs('No puedo ir', 'I can\'t go') : rcxEs('No puede ir', 'Can\'t go')) + (rcxMotivo(E.no.a) ? ' · ' + rcxMotivo(E.no.a) : ''))) + '</span>';
     if(E.gente) h += '<span class="rcx-fl ' + (E.genteL ? 'ok' : 'am') + '">' + (E.genteL ? esc(rcxListoTxt(E.genteL)) : '👥 ' + esc(quien(E.gente) + rcxEs('Pide +', 'Needs +') + (+E.gente.a.n || 1) + ' ' + rcxEs(+E.gente.a.n === 1 ? 'persona' : 'personas', +E.gente.a.n === 1 ? 'person' : 'people'))) + '</span>';
@@ -117847,9 +117857,12 @@ function lumiIncompleteSpeechReply(text){
     const p = { k: a.k, eq: a.eq, et: a.et, cliente: a.cliente, direccion: a.direccion };
     let h = '<div class="rcx-av' + (yo ? ' mia' : '') + (fin ? ' listo' : '') + '" data-msg-id="' + esc(m.id) + '"><div class="rcx-av-h"><span class="rcx-ic ' + cl + '">' + ic + '</span><span class="rcx-av-t"><b>' + (yo ? esc(t) : t) + '<span data-no-idioma>' + nom + '</span></b><small>' + sub.join(' · ') + '</small>' + rcxEqHtml(p) + '</span></div>';
     if(L) h += '<div class="rcx-av-ok">' + esc(rcxListoTxt(L)) + ' <small>' + esc(rcxHora(L.m)) + '</small></div>';
-    else if(yo) h += '<div class="rcx-av-esp">' + esc(rcxEs('Le llegó al manager', 'The manager got it')) + '</div>';
+    else if(yo) h += m._noSalio ? '<div class="rcx-av-esp mal">' + esc(rcxEs('No salió', 'Not sent')) + '</div>'   // (revisión) en la cola sin señal no dice que ya llegó
+      : (m._cola || m._pendiente) ? '<div class="rcx-av-esp">⏳ ' + esc(rcxEs('Sale cuando vuelva la señal', 'Sends when the signal is back')) + '</div>'
+      : '<div class="rcx-av-esp">' + esc(rcxEs('Le llegó al manager', 'The manager got it')) + '</div>';
     if(!rcxFinal(q, L) && !yo && hoy && rdmtSoyJefe() && !m._cola){
-      const id = esc(m.id), tel = rcxTelDe(msgKeyDe(m)), b = (acc, txt, azul) => '<button type="button" class="' + (azul ? 'a' : '') + '" data-rcx-acc="' + acc + '" data-rcx-av="' + id + '">' + esc(txt) + '</button>';
+      const visto = !!(L && L.l.accion === 'visto') || (RCX.vistoVa && RCX.vistoVa.has(String(m.id)));   // (revisión) «Entendido» una vez
+      const id = esc(m.id), tel = rcxTelDe(msgKeyDe(m)), b = (acc, txt, azul) => acc === 'visto' && visto ? '' : '<button type="button" class="' + (azul ? 'a' : '') + '" data-rcx-acc="' + acc + '" data-rcx-av="' + id + '">' + esc(txt) + '</button>';
       const llamar = tel ? '<a href="tel:' + esc(tel) + '">' + esc(rcxEs('📞 Llamarle', '📞 Call')) + '</a>' : b('visto', rcxEs('👍 Entendido', '👍 Got it'));
       const mapa = typeof rdmtTarjetaSinVerMapa === 'function' && rdmtTarjetaSinVerMapa() ? '' : b('mapa', rcxEs('🗺️ Ver en el mapa', '🗺️ See on map'));
       let bs = '';
@@ -117944,7 +117957,7 @@ function lumiIncompleteSpeechReply(text){
         + '<div class="rcx-dias">' + ds.map(x => '<button type="button" class="' + (dia === x[0] ? 'on' : '') + '" data-rcx-dia="' + x[0] + '"' + va + '>' + esc(x[1]) + '</button>').join('')
         + '<label class="' + (dia && dia !== d1 && dia !== d2 ? 'on' : '') + '"><span>' + esc(dia && dia !== d1 && dia !== d2 ? rcxDiaTxt(dia) : rcxEs('Elegir día', 'Pick a day')) + '</span><input type="date" data-rcx-fecha min="' + d1 + '" value="' + esc(dia) + '"' + va + '></label></div>'
         + '<p class="rcx-nota">' + esc(rcxEs('Hoy sale de la ruta. En el mapa queda «Reprogramada» y mañana aparece sola en las rutas sugeridas.', 'It leaves today\'s route. The map shows «Rescheduled» and tomorrow it shows up in the suggested routes.')) + '</p>'
-        + (ct && dia ? '<a class="rcx-op rcx-sms" href="' + esc(rcxSms(ct, rcxSmsDia(p, rcxDiaTxtEn(dia)))) + '"><span class="rcx-oi" style="background:#f2f3f5">💬</span><span><b>' + esc(rcxEs('Avisarle al cliente', 'Text the client')) + '</b><small>' + esc(rcxEs('Lo ves antes de mandarlo', 'You see it before sending')) + '</small></span><i>›</i></a>' : '')
+        + (ct ? '<a class="rcx-op rcx-sms" data-rcx-sms' + (dia ? '' : ' hidden') + ' href="' + esc(dia ? rcxSms(ct, rcxSmsDia(p, rcxDiaTxtEn(dia))) : '#') + '"><span class="rcx-oi" style="background:#f2f3f5">💬</span><span><b>' + esc(rcxEs('Avisarle al cliente', 'Text the client')) + '</b><small>' + esc(rcxEs('Lo ves antes de mandarlo', 'You see it before sending')) + '</small></span><i>›</i></a>' : '')
         + res + manda('📅 ' + esc(dia ? rcxEs('Reprogramar para ', 'Reschedule for ') + txt : rcxEs('Escoge el día', 'Pick the day')), !!dia) + cancelar;
     }
     throw new Error('modo');
@@ -117957,10 +117970,10 @@ function lumiIncompleteSpeechReply(text){
   function rcxSale(H){ const rm = H.rm ? rcxMsg(H.rm) : null, av = H.av ? rcxMsg(H.av) : null; return rm ? rdmtDestDeMsg(rm) : av ? rcxPara(av) : ''; }
   function rcxGenteDe(H){
     const sale = rcxSale(H), av = H.av ? rcxMsg(H.av) : null, deAv = av ? msgKeyDe(av) : '';
-    let E = []; try{ E = rdmtEnviadas(rdmtMsgsMapa(), rcxHoy(), rdmtRutaDeJefe); }catch(e){}
+    const E = rcxRutasHoy();
     const nR = k => { const e = E.find(x => x.key === k); return e ? (e.paradas || []).length : 0; };
     const ps = rdmtDestGente().map(x => ({ key: x.t + ':' + x.id, nombre: x.nombre, t: x.t, id: x.id })), gs = rdmtDestGrupos().map(x => ({ key: 'g:' + x.id, nombre: x.nombre, t: 'g', id: x.id }));
-    return ps.concat(gs).filter(x => x.key !== MSG.yo && (H.modo === 'ayuda' || (x.key !== sale && x.key !== deAv)))
+    return ps.concat(gs).filter(x => x.key !== MSG.yo && x.key !== sale && x.key !== deAv)
       .map(x => Object.assign(x, { est: typeof msgEstSubHtml === 'function' && x.t !== 'g' ? msgEstSubHtml(x.key) : '', ruta: nR(x.key) }));
   }
   // ---- ABRIR: tocar una casa de la tarjeta; o un botón del aviso ----
@@ -117968,15 +117981,17 @@ function lumiIncompleteSpeechReply(text){
     const a = rcxAdj(m, 'ruta'), p = a && (a.paradas || [])[+i]; if(!p) return;
     const jefe = rdmtSoyJefe();
     if(!jefe && msgMio(m)) return;   // la cuadrilla no avisa sobre una ruta que ella misma mandó (pasada)
-    RCX.hoja = { modo: jefe ? 'jefe' : 'menu', rm: m.id, k: p.k, n: +i + 1, sel: '', nota: '', res: '' }; RCX.va = false; rcxPintar();
+    if(RCX.va) return;   // (revisión) mientras sale otra cosa no se abre otra hoja
+    RCX.hoja = { modo: jefe ? 'jefe' : 'menu', rm: m.id, k: p.k, p: Object.assign({}, p), n: +i + 1, sel: '', nota: '', res: '' }; rcxPintar();
   }
   function rcxAbrirAviso(acc, avId){
-    const av = rcxMsg(avId), a = rcxAdj(av, 'ruta_aviso'); if(!a) return;
+    const av = rcxMsg(avId), a = rcxAdj(av, 'ruta_aviso'); if(!a || RCX.va) return;
     const rm = rcxMsg(a.ruta) || rcxRutaMsgDe(a, av);
     const p = { k: a.k, cliente: a.cliente, direccion: a.direccion, eq: a.eq, et: a.et, lat: a.lat, lng: a.lng, dia: a.dia };
-    if(acc === 'visto') return rcxListo(av, a, { accion: 'visto' }, '👍 ' + rcxEs('Entendido', 'Got it'));
+    if(acc === 'visto'){ const V = RCX.vistoVa || (RCX.vistoVa = new Set()); if(V.has(String(avId))) return; V.add(String(avId)); try{ msgPintarChat(); }catch(e){}
+      return rcxListo(av, a, { accion: 'visto' }, '👍 ' + rcxEs('Entendido', 'Got it')).then(f => { if(!f) V.delete(String(avId)); try{ msgPintarChat(); }catch(e){} }); }
     if(acc === 'mapa') return rcxVerMapa(rm, a.k);
-    RCX.hoja = { modo: acc, rm: rm ? rm.id : '', k: a.k, p, av: avId, sel: '', nota: '', res: '', para: '', dia: '' }; RCX.va = false; rcxPintar();
+    RCX.hoja = { modo: acc, rm: rm ? rm.id : '', k: a.k, p, av: avId, sel: '', nota: '', res: '', para: '', dia: '' }; rcxPintar();
   }
   // si la tarjeta de la ruta ya no está en lo leído: la ruta de hoy de esa plática (de quien avisó)
   function rcxRutaMsgDe(a, av){
@@ -117996,10 +118011,11 @@ function lumiIncompleteSpeechReply(text){
     RCX.idx = null; try{ if(typeof RDMT === 'object') RDMT.firma = ''; }catch(e){} try{ msgPintarChat(); }catch(e){}
   }
   // ---- LA CUADRILLA AVISA (un mensaje en esa misma plática) ----
-  async function rcxAvisar(){
+  function rcxGrupoCerrado(key){ try{ const g = msgGrupoDe(key); return !!(g && typeof k10Capa === 'function' && k10Capa('solo_encargado') && k10Opc(g).solo_encargado && !k10SoyJefe(g) && !(typeof msgSoyOficina === 'function' && msgSoyOficina())); }catch(e){ return false; } }
+  async function rcxAvisar(que){
     const H = RCX.hoja; if(!H || RCX.va) return;
-    const rm = rcxMsg(H.rm), ra = rcxAdj(rm, 'ruta'), p = rcxParada(ra, H.k); if(!rm || !p) return;
-    const nom = rcxNom(p), nota = String(H.nota || '').replace(/\s+/g, ' ').trim().slice(0, 140), q = H.modo;
+    const rm = rcxMsg(H.rm), ra = rcxAdj(rm, 'ruta'), p = rcxParada(ra, H.k) || H.p; if(!rm || !p) return;
+    const nom = rcxNom(p), nota = String(H.nota || '').replace(/\s+/g, ' ').trim().slice(0, 140), q = que || H.modo;   // (revisión) «Sí puedo ir» se manda desde el menú (sin modo propio)
     const a = { tipo: 'ruta_aviso', v: 1, que: q, fecha: rcxHoy(), ruta: String(rm.id), k: String(p.k), cliente: String(p.cliente || ''), direccion: String(p.direccion || '') };
     ['lat', 'lng', 'dia', 'et'].forEach(x => { if(p[x] != null && p[x] !== '') a[x] = p[x]; }); if(Array.isArray(p.eq) && p.eq.length) a.eq = p.eq.slice(0, 8);
     let tx = '';
@@ -118012,22 +118028,30 @@ function lumiIncompleteSpeechReply(text){
     if(nota && q !== 'tarde' && q !== 'ya'){ a.nota = nota; tx += (q === 'idea' && (!a.idea || a.idea === 'otro') ? '' : ' · ') + nota; }
     RCX.va = true; H.res = ''; rcxPintar();
     try{
-      let fila;
-      try{ fila = await msgEnviar(tx, { para: rcxPara(rm), adjuntos: [a] }); }
-      catch(e1){   // el grupo con «Solo el encargado escribe» no deja: el aviso le llega directo a quien mandó la ruta
-        const de = rm.de_user_id ? 'c:' + rm.de_user_id : '';
-        if(!rm.para_grupo_id || !de || de === MSG.yo || e1.noMiembro || !/HTTP 4\d\d/.test(String(e1 && e1.message))) throw e1;
-        fila = await msgEnviar(tx, { para: de, adjuntos: [a] });
-      }
+      let fila; const de = rm.de_user_id ? 'c:' + rm.de_user_id : '', directo = !!rm.para_grupo_id && !!de && de !== MSG.yo;
+      // el grupo con «Solo el encargado escribe» no deja: el aviso le llega directo a quien mandó la ruta (si ya se sabe, desde el principio:
+      // así tampoco se queda en la cola sin señal para que la nube lo rechace después)
+      if(directo && rcxGrupoCerrado('g:' + rm.para_grupo_id)) fila = await msgEnviar(tx, { para: de, adjuntos: [a] });
+      else { try{ fila = await msgEnviar(tx, { para: rcxPara(rm), adjuntos: [a] }); }
+        catch(e1){ if(!directo || e1.noMiembro || (typeof colaEsRed === 'function' && colaEsRed(e1))) throw e1; fila = await msgEnviar(tx, { para: de, adjuntos: [a] }); } }
       RCX.va = false; rcxCerrar(); rcxMeter(fila); try{ localStorage.setItem('rcxUso', '1'); }catch(e){}
     }catch(e){
-      RCX.va = false; if(RCX.hoja !== H) return;
+      RCX.va = false; if(RCX.hoja !== H){ try{ alert(rcxEs('No salió el aviso. Revise su internet y vuelva a tocar.', 'The notice wasn\'t sent. Check your internet and tap again.')); }catch(x){} return; }
       H.res = e && e.noMiembro ? rcxEs('Ya no estás en esa plática.', 'You are no longer in that chat.') : rcxEs('No salió. Revise su internet y vuelva a tocar.', 'It wasn\'t sent. Check your internet and tap again.'); rcxPintar();
     }
   }
   // ---- EL MANAGER ----
   // la ruta de hoy de un destino (la más nueva que mandó un manager) -> { key, id, paradas } | null
-  function rcxRutaDe(key){ try{ return rdmtEnviadas(rdmtMsgsMapa(), rcxHoy(), rdmtRutaDeJefe).find(e => e.key === key) || null; }catch(e){ return null; } }
+  // (revisión) sin abrir el mapa, la nube todavía no dijo cuáles mandó OTRO manager: cuentan todas las rutas menos las que pasó la cuadrilla
+  // (si no, a la persona le llegaba una ruta nueva con una sola casa que reemplazaba la suya)
+  const rcxRutaOk = m => { try{ return rdmtRutaDeJefe(m) || !((rcxAdj(m, 'ruta') || {}).pasada); }catch(e){ return false; } };
+  function rcxRutasHoy(){ try{ return rdmtEnviadas(rdmtMsgsMapa(), rcxHoy(), rcxRutaOk); }catch(e){ return []; } }
+  function rcxRutaDe(key){ return rcxRutasHoy().find(e => e.key === key) || null; }
+  // (revisión) la misma ruta mandada a la vez a varios (el grupo y su líder): de todos sale la casa
+  function rcxSalen(key){
+    const E = rcxRutasHoy(), e0 = E.find(e => e.key === key); if(!e0) return key ? [key] : [];
+    const f = rdmtRutaFirma(e0.paradas); return [key].concat(E.filter(e => e.key !== key && f && rdmtRutaFirma(e.paradas) === f && Math.abs((+e.at || 0) - (+e0.at || 0)) < 10 * 60000).map(e => e.key));
+  }
   const rcxDst = key => { const o = rdmtDestObj(key); return !o ? null : o.t === 'g' ? o.id : o; };
   // la casa entra a la ruta de hoy de key (donde quede más de camino; si no tiene ruta, una ruta nueva con esa casa)
   async function rcxMeterEn(key, p){
@@ -118043,7 +118067,9 @@ function lumiIncompleteSpeechReply(text){
     const ws = e.paradas.filter(q => q && String(q.k) !== String(p.k)).map(rcxW);
     if(!ws.length){
       const m = rcxMsg(e.id); if(!m) return { ok: false, motivo: 'red' }; const at = new Date().toISOString();
-      try{ const x = await authFetch('/rest/v1/mensajes?id=eq.' + encodeURIComponent(m.id), { method: 'PATCH', headers: cloudHeaders(), body: JSON.stringify({ borrado_at: at, texto: '', adjuntos: [] }) }); if(!x.ok) return { ok: false, motivo: 'red' }; }catch(er){ return { ok: false, motivo: 'red' }; }
+      if(String(m.de_user_id || '') !== String((SES && SES.user_id) || '')) return { ok: false, motivo: 'ajena' };   // (revisión) como «Quitar la ruta» del mapa: solo la mía
+      try{ const x = await authFetch('/rest/v1/mensajes?id=eq.' + encodeURIComponent(m.id) + '&select=id', { method: 'PATCH', headers: Object.assign(cloudHeaders(), { Prefer: 'return=representation' }), body: JSON.stringify({ borrado_at: at, texto: '', adjuntos: [] }) });
+        if(!x.ok) return { ok: false, motivo: 'red' }; const y = await x.json().catch(() => null); if(!Array.isArray(y) || !y.length) return { ok: false, motivo: 'ajena' }; }catch(er){ return { ok: false, motivo: 'red' }; }
       Object.assign(m, { borrado_at: at, texto: '', adjuntos: [] }); try{ await msgEnviar(rdmtT('Se quitó tu ruta de hoy.'), { para: key }); }catch(er){}
       return { ok: true };
     }
@@ -118056,26 +118082,32 @@ function lumiIncompleteSpeechReply(text){
     try{ const f = await msgEnviar(tx, { para: rcxPara(av), adjuntos: [adj] }); rcxMeter(f); return f; }catch(e){ try{ alert(rcxEs('No salió. Revise su internet y vuelva a tocar.', 'It wasn\'t sent. Check your internet and tap again.')); }catch(x){} return null; }
   }
   const rcxMal = r => !r ? rcxEs('No salió. Revise su internet y vuelva a tocar.', 'It wasn\'t sent. Check your internet and tap again.')
+    : r.motivo === 'ajena' ? rcxEs('Esa ruta la mandó otro manager: cámbiala desde el mapa.', 'Another manager sent that route: change it from the map.')
+    : r.motivo === 'sin_casa' ? rcxEs('Esta casa no se puede reprogramar desde aquí: hazlo en el mapa.', 'This house can\'t be rescheduled from here: do it on the map.')
     : r.motivo === 'nota' ? rcxEs('Salió de la ruta de hoy, pero no se guardó «Reprogramada» en el mapa. Revise su internet y vuelva a tocar.', 'It left today\'s route, but «Rescheduled» wasn\'t saved on the map. Check your internet and tap again.')
     : r.motivo === 'no_miembro' ? rcxEs('No estás en ese grupo de Mensajes.', 'You are not in that Messages group.') : r.motivo === 'solo_manager' ? rcxEs('Solo el manager.', 'Manager only.')
     : (r.motivo === 'sin_persona' || r.motivo === 'sin_grupo') ? rcxEs('Esa persona ya no está en Mensajes.', 'That person is no longer in Messages.') : rcxEs('No salió. Revise su internet y vuelva a tocar.', 'It wasn\'t sent. Check your internet and tap again.');
   async function rcxJefeMandar(){
     const H = RCX.hoja; if(!H || RCX.va || !rdmtSoyJefe()) return;
-    const rm = rcxMsg(H.rm), ra = rcxAdj(rm, 'ruta'), p = rcxParada(ra, H.k) || H.p, av = H.av ? rcxMsg(H.av) : null, aa = rcxAdj(av, 'ruta_aviso'); if(!p) return;
+    const rm = rcxMsg(H.rm), ra = rcxAdj(rm, 'ruta'), p = rcxParada(ra, H.k) || H.p; if(!p) return;
     const sale = rcxSale(H), nom = rcxNom(p);
+    let av = H.av ? rcxMsg(H.av) : null, aa = rcxAdj(av, 'ruta_aviso');
+    if(!aa){ try{ const E = rcxEstadoDe(p.k, '', null), x = H.modo === 'ayuda' ? (E.gente && !E.genteL ? E.gente : null) : (E.no && !E.noL ? E.no : null); if(x){ av = x.m; aa = x.a; } }catch(e){} }   // (revisión) tocando la casa
+    const w0 = rcxCasa(p), dk = (w0 && w0.dir_key) || (/^c:/.test(String(p.k)) ? String(p.k).slice(2) : '');
+    if(H.modo === 'reprog' && !dk){ H.res = rcxMal({ motivo: 'sin_casa' }); return rcxPintar(); }
     RCX.va = true; H.res = ''; rcxPintar();
     let r = null;
     try{
       if(H.modo === 'otro' || H.modo === 'ayuda'){
         const x = rcxGenteDe(H).find(y => y.key === H.para); if(!x) throw 0;
         r = await rcxMeterEn(x.key, p);   // primero entra a la nueva: la casa nunca se queda sin nadie
-        if(r && r.ok && H.modo === 'otro' && sale) r = await rcxSacarDe(sale, p, rcxCorto(x.nombre) || x.nombre);
+        if(r && r.ok && H.modo === 'otro' && sale) for(const k of rcxSalen(sale)){ if(k === x.key) continue; r = await rcxSacarDe(k, p, rcxCorto(x.nombre) || x.nombre); if(!r || !r.ok) break; }
         if(r && r.ok && aa) await rcxListo(av, aa, { accion: H.modo, para_nombre: x.nombre, para: x.key }, H.modo === 'otro' ? '↪️ ' + rcxCorto(x.nombre) + ' va a ' + nom + '. Gracias por avisar.' : '👥 ' + rcxCorto(x.nombre) + ' va a ayudar en ' + nom + '.');
       } else if(H.modo === 'reprog'){
         if(!H.dia) throw 0;
-        r = sale ? await rcxSacarDe(sale, p, '') : { ok: true };
+        r = { ok: true }; if(sale) for(const k of rcxSalen(sale)){ r = await rcxSacarDe(k, p, ''); if(!r || !r.ok) break; }
         if(r && r.ok){
-          const w = rcxCasa(p), dk = (w && w.dir_key) || (/^c:/.test(String(p.k)) ? String(p.k).slice(2) : ''), txt = rcxDiaTxt(H.dia);
+          const w = w0, txt = rcxDiaTxt(H.dia);
           if(dk && typeof rdmtNotaSubir === 'function' && typeof rdmtNpTexto === 'function'){
             const n = await rdmtNotaSubir({ id: rdmtUuid(), dir_key: dk, direccion: (w && w.direccion) || p.direccion || '', clase: 'nopudo', texto: rdmtNpTexto('otro', 'Reprogramada · ' + rcxDiaTxtEs(H.dia)) });
             if(n && n.ok){ try{ RDMT.notas = (RDMT.notas || []).filter(z => z.id !== n.fila.id).concat([n.fila]); RDMT.firma = ''; }catch(e){} }
@@ -118108,7 +118140,7 @@ function lumiIncompleteSpeechReply(text){
       const H = RCX.hoja; if(!H) return;
       if((b = t.closest('[data-rcx-modo]'))){ e.preventDefault(); const md = b.dataset.rcxModo;
         if(md === 'mapa') return rcxVerMapa(rcxMsg(H.rm), H.k);
-        if(md === 'ya'){ H.modo = 'ya'; return rcxAvisar(); }
+        if(md === 'ya') return rcxAvisar('ya');
         Object.assign(H, { modo: md, sel: '', nota: '', res: '', para: '', dia: '', q: '' }); return rcxPintar(); }
       if((b = t.closest('[data-rcx-sel]'))){ e.preventDefault(); H.sel = b.dataset.rcxSel; H.res = ''; rcxPintar(); if(H.sel === 'otro'){ const i = RCX.el.querySelector('[data-rcx-in="nota"]'); if(i) try{ i.focus(); }catch(er){} } return; }
       if((b = t.closest('[data-rcx-para]'))){ e.preventDefault(); H.para = b.dataset.rcxPara; H.res = ''; rcxPintar(); return; }
@@ -118125,10 +118157,19 @@ function lumiIncompleteSpeechReply(text){
     if(i.matches('[data-rcx-in="nota"]')){ RCX.hoja.nota = i.value; const b = RCX.el.querySelector('[data-rcx-mandar]'), H = RCX.hoja, n = String(i.value || '').trim();
       if(b && !RCX.va){ const ok = H.modo === 'noir' ? !!H.sel && (H.sel !== 'otro' || !!n) : H.modo === 'idea' ? (!!H.sel && H.sel !== 'otro') || !!n : H.modo === 'gente' ? !!H.sel : true; b.disabled = !ok; } }
     if(i.matches('[data-rcx-in="q"]')){ RCX.hoja.q = i.value; const q = String(i.value || '').trim().toLowerCase(); RCX.el.querySelectorAll('[data-rcx-para]').forEach(b => { b.hidden = !!q && !String(b.textContent || '').toLowerCase().includes(q); }); }
-    if(i.matches('[data-rcx-fecha]')){ const v = String(i.value || ''); if(/^\d{4}-\d{2}-\d{2}$/.test(v) && v >= rcxDia(1)){ RCX.hoja.dia = v; RCX.hoja.res = ''; rcxPintar(); } }
+    if(i.matches('[data-rcx-fecha]')) rcxFecha(i);
   }, true);
-  document.addEventListener('change', e => { const i = e.target; if(!i || !i.matches || !RCX.el || !RCX.el.contains(i) || !RCX.hoja || !i.matches('[data-rcx-fecha]')) return;
-    const v = String(i.value || ''); if(/^\d{4}-\d{2}-\d{2}$/.test(v) && v >= rcxDia(1) && v !== RCX.hoja.dia){ RCX.hoja.dia = v; RCX.hoja.res = ''; rcxPintar(); } }, true);
+  // (revisión) el día escogido en el calendario: con el calendario abierto solo se cambia lo que dice (pintar la hoja lo cerraba); al soltarlo, la hoja entera
+  function rcxFecha(i){
+    const H = RCX.hoja, v = String(i.value || ''); if(!H || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v < rcxDia(1)) return;
+    H.dia = v; H.res = ''; const el = RCX.el; if(!el) return;
+    if(document.activeElement !== i){ rcxPintar(); return; }
+    el.querySelectorAll('[data-rcx-dia]').forEach(b => b.classList.toggle('on', b.dataset.rcxDia === v));
+    const lb = el.querySelector('.rcx-dias label'), otro = v !== rcxDia(1) && v !== rcxDia(2); if(lb){ lb.classList.toggle('on', otro); const sp = lb.querySelector('span'); if(sp) sp.textContent = otro ? rcxDiaTxt(v) : rcxEs('Elegir día', 'Pick a day'); }
+    const b = el.querySelector('[data-rcx-mandar]'); if(b && !RCX.va){ b.disabled = false; b.textContent = '📅 ' + rcxEs('Reprogramar para ', 'Reschedule for ') + rcxDiaTxt(v); }
+    const sm = el.querySelector('[data-rcx-sms]'); if(sm){ const p = rcxParada(rcxAdj(rcxMsg(H.rm), 'ruta'), H.k) || H.p, ct = p ? rcxClienteTel(p) : ''; if(ct){ sm.href = rcxSms(ct, rcxSmsDia(p, rcxDiaTxtEn(v))); sm.hidden = false; } }
+  }
+  document.addEventListener('change', e => { const i = e.target; if(i && i.matches && RCX.el && RCX.el.contains(i) && i.matches('[data-rcx-fecha]')) rcxFecha(i); }, true);
   document.addEventListener('keydown', e => { if(!RCX.el) return; if(e.key === 'Escape' && !RCX.va) rcxCerrar(); else if(e.key === 'Enter' && e.target && e.target.matches && e.target.matches('[data-rcx-in="nota"]')){ e.preventDefault(); try{ e.target.blur(); }catch(x){} } }, true);
   // la casa con el teclado (Enter o espacio sobre la fila)
   document.addEventListener('keydown', e => { const f = e.target; if(!f || !f.matches || !f.matches('[data-rcx-p]') || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); f.click(); }, true);
@@ -123948,6 +123989,10 @@ html body.amg-msgs .msg-root .msg-bolita.bo-esq .bo-c, html body.amg-msgs .msg-r
 .rcx-dias .on{border-color:#1f6fe5; background:#eaf2ff; color:#1f5fd6}
 .rcx-dias input[type=date]{position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; border:0}
 .rcx-nota{font:500 12.5px/1.4 "Avenir Next", var(--sf), -apple-system, system-ui, sans-serif; color:#6b7280; margin:2px 2px 6px} .rcx-vacio{color:#6b7280; padding:12px 2px; font:500 14px/1.3 "Avenir Next", var(--sf), -apple-system, system-ui, sans-serif}
+</style>
+<style id="rutaConectada2">
+.rcx-hoja .rcx-op[hidden], .rcx-hoja .rcx-fila[hidden]{display:none}
+.rcx-av-esp.mal{color:#d93025; font-weight:700}
 </style>
 </body>
 </html>
