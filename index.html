@@ -23216,7 +23216,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R677';
+  const APP_BUILD = '2026-12-03-R678';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -116254,6 +116254,7 @@ function lumiIncompleteSpeechReply(text){
     + '<h1 class="msg-tit">Mensajes</h1>'
     + '<p class="msg-aviso-lista" role="status"></p>'
     + '<div class="msg-buscar"><span class="msg-lupa" aria-hidden="true">' + MSG_ICO.lupa + '</span><input type="search" class="msg-buscar-in" placeholder="Buscar" autocomplete="off" aria-label="Buscar"></div>'
+    + '<div class="msg-bolitas" hidden role="list" aria-label="Principales"></div>'   // (3-dic) las bolitas
     + '<div class="msg-filtros"><button type="button" class="msg-filtro on" data-msg-filtro="todos">Todos</button><button type="button" class="msg-filtro" data-msg-filtro="sinleer">Sin leer</button><button type="button" class="msg-filtro" data-msg-filtro="grupos">Grupos</button></div>'
     + '<div class="msg-nuevo" hidden><div class="msg-panel-cab"><button type="button" class="msg-panel-atras" aria-label="Atrás">' + MSG_ICO.atras + '</button><span class="msg-nuevo-t">Nuevo chat</span></div><div class="msg-reenv" hidden><div class="msg-reenv-c"><small>Reenviar a</small><b class="msg-reenv-n"></b><span class="msg-reenv-x"></span></div><button type="button" class="msg-reenv-env" aria-label="Enviar">' + MSG_ICO.enviar + '</button></div><div class="msg-fila msg-fila-nuevo-grupo" data-msg-nuevo-grupo hidden><span class="msg-av msg-av-grupo">' + MSG_ICO.grupo + '</span><div class="msg-fila-c"><div class="msg-fila-1"><span class="msg-n">Nuevo grupo</span></div></div></div><p class="msg-nuevo-sec">Tu equipo</p><div class="msg-contactos"></div></div>'
     + '<div class="msg-grupo-nuevo" hidden><div class="msg-panel-cab"><button type="button" class="msg-panel-atras" aria-label="Atrás">' + MSG_ICO.atras + '</button><span class="msg-panel-titulo">Nuevo grupo</span></div><div class="field"><label>Nombre del grupo</label><input type="text" class="msg-grupo-nombre" maxlength="60" autocomplete="off" placeholder="Escriba el nombre del grupo"></div><div class="msg-grupo-q">¿Quiénes van en el grupo?</div><div class="msg-grupo-gente"></div><div class="msg-grupo-btns"><button type="button" class="btn btn-outline msg-grupo-cancelar">Cancelar</button><button type="button" class="btn btn-ink msg-grupo-crear">Crear grupo</button></div><p class="clockhint msg-grupo-aviso"></p></div>'
@@ -116812,10 +116813,11 @@ function lumiIncompleteSpeechReply(text){
     let blob = null; try{ blob = await fotoRecortar(file); }catch(e){ msgAvisoLista('No se pudo leer la foto.'); return; }
     if(!blob) return;                                                       // (5-nov) Cancelar en el recorte: no se sube nada
     if(!cloudOn()){ msgAvisoLista('No se pudo poner la foto. Revise su internet.'); return; }
-    const local = URL.createObjectURL(blob), g = para === 'yo' ? null : msgGrupoDe(para);
+    const local = await new Promise(ok => { try{ const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => ok(URL.createObjectURL(blob)); fr.readAsDataURL(blob); }catch(e){ ok(URL.createObjectURL(blob)); } }), g = para === 'yo' ? null : msgGrupoDe(para);   // (3-dic) data: siempre abre en el iPhone
     if(g) g.fotoLocal = local; else MSG.miFotoLocal = local;              // se ve al instante; si la nube no la toma, vuelve la de antes
     msgRepintarFotos();
-    try{ await msgGuardarFoto(para, (await msgSubirArchivo(blob, 'jpg', 'image/jpeg')).path); }
+    try{ const pth = (await msgSubirArchivo(blob, 'jpg', 'image/jpeg')).path; await msgGuardarFoto(para, pth);
+      try{ if(typeof MSG_AVP === 'object' && pth && /^data:image\//.test(local)){ MSG_AVP.mapa.set(pth, local); const o = avpDueno(); const db = await avpAbrir(); if(db && o) db.transaction('a', 'readwrite').objectStore('a').put(local, o + '#' + pth); } }catch(e){} }   // (3-dic) pegada desde ya
     catch(e){ msgAvisoLista('No se pudo poner la foto. Revise su internet.'); }
     finally{ if(g) g.fotoLocal = null; else MSG.miFotoLocal = null; msgRepintarFotos(); setTimeout(() => { try{ URL.revokeObjectURL(local); }catch(e){} }, 60000); }
   }
@@ -116907,6 +116909,74 @@ function lumiIncompleteSpeechReply(text){
   }
   // un color por persona en los grupos (el mismo que su foto, más claro), como WhatsApp
   function msgColorDe(nombre){ let h = 0; for(const ch of String(nombre || '')) h = (h * 31 + ch.charCodeAt(0)) % 360; return document.body && document.body.classList.contains('rd-msgs') ? 'hsl(' + h + ',70%,34%)' : 'hsl(' + h + ',70%,68%)'; }   // (3-dic) en RD (blanco) el mismo color pero oscuro: se lee
+  // (3-dic) para ordenar la lista: el último mensaje; un grupo sin mensajes, desde que entré (el recién creado sale arriba)
+  function msgFilaFecha(key, u){ if(u && u.ult) return String(u.ult.created_at || ''); try{ const g = String(key).startsWith('g:') && msgGrupoDe(key); const yo = g && (g.miembros || []).find(x => x && SES && x.user_id === SES.user_id); return yo && yo.agregado_at ? String(yo.agregado_at) : ''; }catch(e){ return ''; } }
+  // ===================== (3-dic-2026) LAS BOLITAS: los grupos principales arriba de Chats (diseño A, I_bolitas_propuesta.png) =====================
+  // Una fila horizontal de bolitas (foto + nombre abajo) arriba de Todos / Sin leer / Grupos; la de mensajes nuevos con aro azul y número.
+  // Tocar = entra a esa plática. Dejar apretada = «Mis bolitas» (ordenar arrastrando, quitar con ⊖, agregar). En la hoja de un chat:
+  // «Poner arriba en las bolitas». Se guardan en este teléfono por cuenta; sin escoger, salen el grupo principal, Líderes y los más recientes.
+  const BOL_MAX = 8;
+  const bolLlave = () => 'msgBolitas:' + (typeof avpDueno === 'function' ? avpDueno() : (SES && SES.user_id) || '');
+  const bolEs = (es, en) => (typeof idiEn === 'function' && idiEn()) ? en : es;
+  function bolExiste(k){ if(k === 'todos') return !msgEsCasual(); if(String(k).startsWith('g:')){ const g = msgGrupoDe(k); return !!g && (typeof msgGrupoEnLista !== 'function' || msgGrupoEnLista(g)) && !(typeof msgGrupoRadio === 'function' && msgGrupoRadio(g)); }
+    return (MSG.gente || []).some(p => (p.kind + ':' + p.id) === k); }
+  function bolGuardadas(){ try{ const v = JSON.parse(localStorage.getItem(bolLlave()) || 'null'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : null; }catch(e){ return null; } }
+  function bolGuardar(ks){ try{ localStorage.setItem(bolLlave(), JSON.stringify(ks.slice(0, BOL_MAX))); }catch(e){} }
+  function msgBolitasLista(){
+    const g = bolGuardadas(); if(g) return g.filter(bolExiste).slice(0, BOL_MAX);
+    const gs = (MSG.grupos || []).filter(x => x && bolExiste('g:' + x.id)), ks = [];
+    gs.filter(x => x.tipo === 'principal').forEach(x => ks.push('g:' + x.id));
+    gs.filter(x => /l[ií]der/i.test(String(x.nombre || ''))).forEach(x => { if(!ks.includes('g:' + x.id)) ks.push('g:' + x.id); });
+    const fecha = x => { try{ return typeof msgFilaFecha === 'function' ? msgFilaFecha('g:' + x.id, null) : ''; }catch(e){ return ''; } };
+    gs.slice().sort((a, b) => String(fecha(b)).localeCompare(String(fecha(a)))).forEach(x => { if(ks.length < 5 && !ks.includes('g:' + x.id)) ks.push('g:' + x.id); });
+    return ks.slice(0, 5);
+  }
+  function msgBolitaPoner(k, si){ let ks = msgBolitasLista(); ks = ks.filter(x => x !== k); if(si) ks.push(k); bolGuardar(ks); try{ msgPintarGente(); }catch(e){} }
+  function msgBolitasPintar(por){
+    const root = MSG.root; if(!root) return; const box = root.querySelector('.msg-bolitas'); if(!box) return;
+    const fil = root.querySelector('.msg-filtros'), q = String(MSG.buscar || '').trim();
+    const ks = (MSG.filtro === 'todos' && !q && !(typeof msgArchVista === 'function' && msgArchVista())) ? msgBolitasLista() : [];
+    const h = ks.map(k => { const n = msgNombreChat(k), u = por && por.get(k), sin = u ? (u.sinLeer || 0) : 0;
+      return '<button type="button" class="msg-bolita" data-bolita="' + esc(k) + '" role="listitem"><span class="bo-c' + (sin ? ' nuevo' : '') + '">' + msgAvatar(k, n)
+        + (sin ? '<span class="bo-num">' + (sin > 99 ? '99+' : sin) + '</span>' : '') + '</span><span class="bo-n" data-no-idioma>' + esc(n) + '</span></button>'; }).join('');
+    if(box.__h !== h){ box.__h = h; box.innerHTML = h; }
+    box.hidden = !ks.length || !fil || fil.hidden;
+  }
+  // «Mis bolitas»: ordenar, quitar, agregar
+  function bolHojaAbrir(){
+    const root = MSG.root; if(!root) return; bolHojaCerrar();
+    const v = document.createElement('div'); v.className = 'bo-velo'; v.innerHTML = '<div class="bo-hoja" role="dialog" aria-label="' + esc(bolEs('Mis bolitas', 'My bubbles')) + '"><div class="bo-ag"></div><h3>' + esc(bolEs('Mis bolitas', 'My bubbles')) + '</h3><div class="bo-filas"></div><div class="bo-mas"></div><button type="button" class="bo-listo">' + esc(bolEs('Listo', 'Done')) + '</button></div>';
+    root.appendChild(v); MSG.bolAgregar = false; bolHojaPintar();
+  }
+  function bolHojaCerrar(){ const v = MSG.root && MSG.root.querySelector('.bo-velo'); if(v) v.remove(); }
+  function bolHojaPintar(){
+    const v = MSG.root && MSG.root.querySelector('.bo-velo'); if(!v) return; const ks = msgBolitasLista();
+    v.querySelector('.bo-filas').innerHTML = ks.map(k => '<div class="bo-fila" data-bo="' + esc(k) + '"><button type="button" class="bo-quitar" aria-label="' + esc(bolEs('Quitar', 'Remove')) + '">⊖</button>' + msgAvatar(k, msgNombreChat(k)) + '<b data-no-idioma>' + esc(msgNombreChat(k)) + '</b><span class="bo-mover" aria-label="' + esc(bolEs('Mover', 'Move')) + '">≡</span></div>').join('')
+      || '<p class="bo-vacio">' + esc(bolEs('Todavía no hay bolitas.', 'No bubbles yet.')) + '</p>';
+    const mas = v.querySelector('.bo-mas');
+    if(!MSG.bolAgregar){ mas.innerHTML = ks.length < BOL_MAX ? '<button type="button" class="bo-agregar">＋ ' + esc(bolEs('Agregar otro grupo o persona', 'Add another group or person')) + '</button>' : ''; return; }
+    const cand = ['todos'].concat((MSG.grupos || []).map(g => 'g:' + g.id), (MSG.gente || []).map(p => p.kind + ':' + p.id)).filter(k => bolExiste(k) && !ks.includes(k));
+    mas.innerHTML = '<div class="bo-cand">' + cand.map(k => '<button type="button" class="bo-c1" data-bo-mas="' + esc(k) + '">' + msgAvatar(k, msgNombreChat(k)) + '<b data-no-idioma>' + esc(msgNombreChat(k)) + '</b><i>＋</i></button>').join('') + '</div>';
+  }
+  (function(){
+    let t = null, x0 = 0, y0 = 0, largoAt = 0, arr = null;
+    document.addEventListener('pointerdown', e => { const b = e.target.closest && e.target.closest('.msg-bolita'); if(!b) return; x0 = e.clientX; y0 = e.clientY; clearTimeout(t);
+      t = setTimeout(() => { largoAt = Date.now(); try{ navigator.vibrate && navigator.vibrate(10); }catch(x){} bolHojaAbrir(); }, 500); }, true);
+    document.addEventListener('pointermove', e => { if(t && (Math.abs(e.clientX - x0) > 8 || Math.abs(e.clientY - y0) > 8)){ clearTimeout(t); t = null; }
+      if(arr){ e.preventDefault(); const filas = [...arr.box.querySelectorAll('.bo-fila')]; const i = filas.findIndex(f => { const r = f.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+        const ks = msgBolitasLista(), de = ks.indexOf(arr.k); let a = i < 0 ? ks.length - 1 : i; if(a > de) a--; if(a !== de && de >= 0){ ks.splice(de, 1); ks.splice(a, 0, arr.k); bolGuardar(ks); bolHojaPintar(); arr.box = MSG.root.querySelector('.bo-filas'); const f = arr.box.querySelector('[data-bo="' + CSS.escape(arr.k) + '"]'); if(f) f.classList.add('moviendo'); } } }, { capture: true, passive: false });
+    document.addEventListener('pointerup', () => { clearTimeout(t); t = null; if(arr){ arr = null; const m = MSG.root && MSG.root.querySelector('.bo-fila.moviendo'); if(m) m.classList.remove('moviendo'); try{ msgPintarGente(); }catch(x){} } }, true);
+    document.addEventListener('pointercancel', () => { clearTimeout(t); t = null; arr = null; }, true);
+    document.addEventListener('pointerdown', e => { const h = e.target.closest && e.target.closest('.bo-mover'); if(!h) return; e.preventDefault(); const f = h.closest('.bo-fila'); arr = { k: f.dataset.bo, box: f.parentElement }; f.classList.add('moviendo'); }, true);
+    document.addEventListener('click', e => { const tg = e.target; if(!tg || !tg.closest || !MSG.root || !MSG.root.contains(tg)) return; let b;
+      if((b = tg.closest('.msg-bolita'))){ e.preventDefault(); e.stopPropagation(); if(Date.now() - largoAt < 700) return; msgAbrir(b.dataset.bolita); return; }
+      if(tg.closest('.bo-velo')){
+        if((b = tg.closest('.bo-quitar'))){ const k = b.closest('.bo-fila').dataset.bo; bolGuardar(msgBolitasLista().filter(x => x !== k)); bolHojaPintar(); return; }
+        if(tg.closest('.bo-agregar')){ MSG.bolAgregar = true; bolHojaPintar(); return; }
+        if((b = tg.closest('[data-bo-mas]'))){ const ks = msgBolitasLista(); if(ks.length < BOL_MAX){ ks.push(b.dataset.boMas); bolGuardar(ks); } MSG.bolAgregar = false; bolHojaPintar(); return; }
+        if(tg.closest('.bo-listo') || tg.classList.contains('bo-velo')){ if(Date.now() - largoAt < 700) return; bolHojaCerrar(); try{ msgPintarGente(); }catch(x){} return; }
+      } }, true);
+  })();
   function msgFilaHtml(f, u){
     if(msgEsLumiKey(f.key)) f = Object.assign({}, f, { name: 'Lumi' });   // (3-dic) la plática con Lumi
     const pin = msgFijMia(f.key), pinOf = msgFijOficina(f.key), grupo = msgEsGrupo(f.key);   // (Ancla) fijada arriba: el pin; la de la oficina, el pin con candado. (5-nov) el dueño: como WhatsApp, un MENSAJE fijado ya no le pone pin a la fila
@@ -116979,7 +117049,7 @@ function lumiIncompleteSpeechReply(text){
     filas = filas.filter(f => por.has(f.key) || !msgBorradaSinFijar(f.key));   // (R103) eliminado para mí: fuera hasta que llegue algo nuevo (o hasta que lo fije)
     // (Ancla) arriba lo que fijó la oficina, luego lo que fijé yo (hasta 3), luego lo más reciente. (5-nov) el dueño: como WhatsApp, el
     // mensaje fijado ya no sube la plática (sigue arriba ADENTRO de la plática)
-    filas.sort((a, b) => { const ua = por.get(a.key), ub = por.get(b.key); return (msgFijRango(fo, a.key) - msgFijRango(fo, b.key)) || String(ub ? ub.ult.created_at : '').localeCompare(String(ua ? ua.ult.created_at : '')) || a.name.localeCompare(b.name); });
+    filas.sort((a, b) => { const ua = por.get(a.key), ub = por.get(b.key); return (msgFijRango(fo, a.key) - msgFijRango(fo, b.key)) || msgFilaFecha(b.key, ub).localeCompare(msgFilaFecha(a.key, ua)) || a.name.localeCompare(b.name); });
     const q = String(MSG.buscar || '').trim().toLowerCase(); if(q){ const qs = msgSinAcentos(q); filas = filas.filter(f => msgSinAcentos(f.name).includes(qs)); }   // (16-nov) "raul" encuentra a "Raúl"
     // (R103) como WhatsApp: los archivados van en su lista (la fila "Archivados" arriba); al buscar salen también
     const arch = msgArchVista(), archivadas = filas.filter(f => msgArchivada(f.key));
@@ -116990,6 +117060,7 @@ function lumiIncompleteSpeechReply(text){
       if(MSG.filtro === 'grupos') filas = filas.filter(f => msgEsGrupo(f.key));
     }
     root.querySelectorAll('.msg-filtro').forEach(b => b.classList.toggle('on', b.dataset.msgFiltro === MSG.filtro));
+    try{ msgBolitasPintar(por); }catch(e){}   // (3-dic) las bolitas
     const archFila = (!arch && !q && MSG.filtro === 'todos' && archivadas.length) ? msgArchFilaHtml(archivadas, por) : '';
     const cab = arch ? '<div class="msg-panel-cab msg-arch-cab"><button type="button" class="msg-panel-atras" aria-label="Atrás">' + MSG_ICO.atras + '</button><span class="msg-panel-titulo">Archivados</span></div>' : '';
     if(MSG.deslizado && !filas.some(f => f.key === MSG.deslizado)) MSG.deslizado = null;
@@ -117477,6 +117548,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const nb = q('.msg-nuevo-btn'); nb.classList.toggle('apagado', !que); if(que) nb.setAttribute('aria-label', que);
     q('.msg-buscar').hidden = !!MSG.grupoNuevo || (!tapa && p === 'peticiones') || arch;
     q('.msg-filtros').hidden = tapa || p !== 'chats' || arch;
+    { const bo = q('.msg-bolitas'); if(bo && (tapa || p !== 'chats' || arch)) bo.hidden = true; }   // (3-dic) las bolitas solo en Chats
     q('.msg-gente').hidden = tapa || p !== 'chats';
     ['grupos', 'llamadas', 'peticiones'].forEach(x => { q('.msg-p-' + x).hidden = tapa || p !== x; });
     if(tapa) return;
@@ -117520,7 +117592,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     let filas = ((msgEsCasual() && !por.has('todos')) ? [] : [{ key: 'todos', name: 'Todo el equipo' }]).concat(MSG.grupos.filter(msgGrupoEnLista).map(g => ({ key: 'g:' + g.id, name: g.nombre })));
     if(q){ const qs = msgSinAcentos(q); filas = filas.filter(f => msgSinAcentos(f.name).includes(qs)); }
     const fo = msgFijOrden();   // (Ancla) los fijados (la oficina, luego los míos) primero, debajo de "Nuevo grupo"
-    filas.sort((a, b) => { const ua = por.get(a.key), ub = por.get(b.key); return (msgFijRango(fo, a.key) - msgFijRango(fo, b.key)) || String(ub ? ub.ult.created_at : '').localeCompare(String(ua ? ua.ult.created_at : '')) || a.name.localeCompare(b.name); });
+    filas.sort((a, b) => { const ua = por.get(a.key), ub = por.get(b.key); return (msgFijRango(fo, a.key) - msgFijRango(fo, b.key)) || msgFilaFecha(b.key, ub).localeCompare(msgFilaFecha(a.key, ua)) || a.name.localeCompare(b.name); });
     const crear = !msgEsCasual() && MSG.gruposOk && !q;
     box.innerHTML = (crear ? '<div class="msg-fila msg-fila-crear" data-msg-nuevo-grupo><span class="msg-av msg-av-crear">' + MSG_ICO.tabGrupos + '</span><div class="msg-fila-c"><div class="msg-fila-1"><span class="msg-n">Nuevo grupo</span></div><div class="msg-fila-2"><span class="msg-s">Con la gente que usted escoja</span></div></div></div>' : '')
       + (filas.length ? filas.map(f => msgFilaHtml(f, por.get(f.key))).join('') : '<p class="hint">' + (q ? 'Nadie se llama así.' : 'Todavía no hay grupos.') + '</p>');
@@ -119442,6 +119514,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       + '<button type="button" class="msg-hoja-op peligro" data-msg-hc="confirmar">' + MSG_ICO.basura + '<span>Eliminar chat</span></button>';
     else if(tipo === 'limite') html += '<p class="msg-hc-q">Solo puedes fijar 3. Quita uno primero.</p>';   // (Ancla) el tope de WhatsApp
     else {
+      { const enB = msgBolitasLista().includes(key); if(enB || msgBolitasLista().length < BOL_MAX) html += '<button type="button" class="msg-hoja-op" data-msg-hc="bolita"><span class="bo-estrella" aria-hidden="true">' + (enB ? '☆' : '⭐') + '</span><span>' + esc(enB ? bolEs('Quitar de las bolitas', 'Remove from bubbles') : bolEs('Poner arriba en las bolitas', 'Put in the top bubbles')) + '</span></button>'; }   // (3-dic)
       html += msgFijOpsHtml(key);   // (Ancla) Fijar arriba / Quitar de arriba (y, la oficina, Fijar para todos); en Grupos (tipo 'grupo') solo eso
       if(tipo === 'acciones' && !msgFijOficina(key)) html += '<button type="button" class="msg-hoja-op" data-msg-hc="archivar">' + MSG_ICO.archivar + '<span>' + (arch ? 'Desarchivar' : 'Archivar') + '</span></button>'
         + '<button type="button" class="msg-hoja-op peligro" data-msg-hc="borrar">' + MSG_ICO.basura + '<span>Eliminar chat</span></button>';
@@ -119465,6 +119538,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     else if(o === 'confirmar'){ msgHcCerrar(); msgBorrarChat(hc.key); }
     else if(o === 'fijar'){ const k = hc.key, ya = msgFijMia(k); if(!ya && !msgFijPuede(k)){ msgHcAbrir('limite', k); return true; } msgHcCerrar(); msgFijPoner(k, !ya); }   // (Ancla)
     else if(o === 'oficina'){ msgHcCerrar(); msgFijOficinaPoner(hc.key, !msgFijOficina(hc.key)); }
+    else if(o === 'bolita'){ msgHcCerrar(); msgBolitaPoner(hc.key, !msgBolitasLista().includes(hc.key)); }   // (3-dic)
     return true;
   }
   function msgArchivar(key, a){
@@ -121954,6 +122028,34 @@ html body.rd-msgs .msg-root .voy-chips button{flex:1 0 auto !important; min-widt
 <style id="msgSinSeleccion">
 .msg-root .msg-acc-caja, .msg-root .msg-acc-caja *, .msg-root .msg-emojis, .msg-root .msg-emojis *, .msg-root .msg-reac, .msg-root .msg-reac *{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
 @media (hover: none){ .msg-root .msg-b, .msg-root .msg-b *{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none} }
+</style>
+<style id="msgHojaAlFrente">.msg-root .msg-hoja{z-index:45}</style>
+<style id="msgBolitas">
+.msg-root .msg-bolitas{display:flex; gap:14px; padding:2px 16px 12px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch}
+.msg-root .msg-bolitas::-webkit-scrollbar{display:none} .msg-root .msg-bolitas[hidden]{display:none}
+.msg-root .msg-bolita{flex:none; width:66px; padding:0; border:0; background:none; text-align:center; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
+.msg-root .msg-bolita .bo-c{position:relative; display:block; width:64px; height:64px; margin:0 auto 5px; padding:2px; border-radius:50%; border:2.5px solid transparent}
+.msg-root .msg-bolita .bo-c.nuevo{border-color:#1f6fe5}
+.msg-root .msg-bolita .bo-c .msg-av{width:100% !important; height:100% !important; font-size:22px; margin:0}
+.msg-root .msg-bolita .bo-num{position:absolute; top:-4px; right:-4px; min-width:22px; height:22px; padding:0 6px; border-radius:11px; background:#1f6fe5; color:#fff; font:700 12px/22px system-ui, sans-serif; border:2px solid #fff}
+.msg-root .msg-bolita .bo-n{display:block; font:600 12px/1.25 system-ui, -apple-system, sans-serif; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.msg-root .msg-bolita:active .bo-c{transform:scale(.95)}
+.msg-root .bo-velo{position:absolute; inset:0; z-index:46; background:rgba(15,20,30,.32); display:flex; align-items:flex-end}
+.msg-root .bo-hoja{width:100%; max-height:84%; overflow:auto; background:#fff; color:#14202e; border-radius:22px 22px 0 0; padding:10px 14px calc(16px + env(safe-area-inset-bottom, 0px)); box-shadow:0 -8px 30px rgba(0,0,0,.14)}
+.msg-root .bo-ag{width:40px; height:5px; border-radius:3px; background:#d6d9de; margin:0 auto 10px}
+.msg-root .bo-hoja h3{margin:0 0 6px; text-align:center; font:700 17px system-ui, sans-serif}
+.msg-root .bo-fila{display:flex; align-items:center; gap:12px; min-height:60px; padding:6px 4px; border-bottom:1px solid #f1f2f4; background:#fff; touch-action:none}
+.msg-root .bo-fila.moviendo{background:#eef4ff; box-shadow:0 4px 14px rgba(0,0,0,.12); border-radius:12px}
+.msg-root .bo-fila .msg-av{width:44px; height:44px; flex:none} .msg-root .bo-fila b{flex:1; min-width:0; font:600 16px system-ui, sans-serif; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.msg-root .bo-quitar{width:44px; height:44px; flex:none; border:0; background:none; color:#e3242b; font-size:22px; padding:0}
+.msg-root .bo-mover{width:44px; height:44px; flex:none; display:grid; place-items:center; color:#9aa1ab; font-size:22px; cursor:grab; touch-action:none}
+.msg-root .bo-agregar{display:block; width:100%; min-height:48px; border:0; background:none; text-align:left; color:#1f6fe5; font:600 16px system-ui, sans-serif; padding:0 6px}
+.msg-root .bo-cand{display:flex; flex-direction:column; max-height:260px; overflow:auto; border-top:1px solid #f1f2f4}
+.msg-root .bo-c1{display:flex; align-items:center; gap:12px; min-height:52px; border:0; border-bottom:1px solid #f4f5f7; background:none; text-align:left; padding:4px 6px; color:inherit}
+.msg-root .bo-c1 .msg-av{width:36px; height:36px; flex:none} .msg-root .bo-c1 b{flex:1; min-width:0; font:500 15px system-ui, sans-serif; white-space:nowrap; overflow:hidden; text-overflow:ellipsis} .msg-root .bo-c1 i{font-style:normal; color:#1f6fe5; font-size:20px}
+.msg-root .bo-vacio{color:#6b7280; text-align:center; margin:14px 0}
+.msg-root .bo-listo{display:block; width:100%; height:50px; margin-top:12px; border:0; border-radius:14px; background:#1f6fe5; color:#fff; font:700 17px system-ui, sans-serif}
+html body.amg-msgs .msg-root .bo-hoja, html body.amg-msgs .msg-root .bo-fila{background:#16140d; color:#fff} html body.amg-msgs .msg-root .msg-bolita .bo-num{border-color:#000}
 </style>
 </body>
 </html>
