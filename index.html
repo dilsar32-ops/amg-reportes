@@ -23246,7 +23246,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R680';
+  const APP_BUILD = '2026-12-03-R681';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -73000,7 +73000,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   function renderTeamList(){
     const box = $('#teamEntries'); if(!box) return;
-    $('#personCard').hidden = true; $('#teamCard').hidden = false;
+    // (R681) la lista de la cuadrilla solo se enseña en la vista Crew: si llega tarde (carga de showTab) estando en Temporales
+    // o Por confirmar, se pinta escondida y no tapa la ficha del temporal.
+    $('#personCard').hidden = true; $('#teamCard').hidden = mgrHoursView !== 'crew';
     if(typeof pintarSalidas === 'function') pintarSalidas();   // el boton de abajo vuelve a decir a donde sale
     if(!TEAM_LISTO){ if(TEAM_ERROR) box.innerHTML = TEAM_ERROR; else pintarCargandoEquipo(box); return; }   // (R503) todavia no llega: no es "nadie"
     const list = teamPaidView ? null : teamSinPagar(teamRows, TEAM_GIVEN, TEAM_PROFILES, teamHidden(), teamGastosTotales());
@@ -118472,14 +118474,25 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     }catch(e){}
   }
   // "Ver su tabla" (manager): la ficha de esa persona en Horas del equipo (openPerson), cargando el equipo si hace falta
-  async function msgPetVerTabla(uid){
+  // (R681, 3-dic-2026) Antes iba con showTab('reloj') solo: sin la carpeta de Manager en el camino la app quedaba en modo cuadrilla
+  // y salía el formulario para poner horas, no su tabla. Ahora entra por la MISMA puerta de Pagos que el hub y Lumi (abrirPagos),
+  // y el temporal (de_casual_id) abre su ficha de temporal.
+  async function msgPetVerTabla(uid, temp){
     if(!uid || !msgSoyOficina()) return;
     const velo = document.getElementById('doorMsgVelo'); if(velo && !velo.hidden) velo.hidden = true;
     try{
       if(typeof gate !== 'undefined' && gate && !gate.classList.contains('done') && typeof doorTap === 'function') await doorTap('manager');
-      if(typeof showTab === 'function') showTab('reloj');
-      if(typeof teamRows !== 'undefined' && !teamRows.length && typeof loadTeamEntries === 'function') await loadTeamEntries();
-      if(typeof openPerson === 'function'){ openPerson(uid); if(typeof renderPerson === 'function') renderPerson(); if(typeof loadPersonPayments === 'function') loadPersonPayments(uid); }
+      if(typeof abrirPagos === 'function') abrirPagos(temp ? 'temporales' : 'crew', 'manager'); else if(typeof showTab === 'function') showTab('reloj');
+      if(temp){
+        if(typeof loadCasualTeam === 'function') await loadCasualTeam();
+        if(typeof openCasualPerson === 'function') openCasualPerson(uid);
+      }else{
+        if(typeof loadTeamEntries === 'function') await loadTeamEntries();
+        if(typeof openPerson === 'function') openPerson(uid);
+      }
+      // la ficha se abre ARRIBA (lo que le debo), no donde se quedó la pantalla de Horas
+      const arriba = () => { const mn = document.querySelector('main'); if(mn) mn.scrollTop = 0; };
+      arriba(); setTimeout(arriba, 400);
     }catch(e){}
   }
   // el saldo de un trabajador según la app del manager (lo mismo que su ficha: horas sin pagar × tarifa + gastos aprobados − pagos y adelantos)
@@ -118503,10 +118516,17 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     }
     return out;
   }
+  // (R681) el saldo de un temporal según la app: lo mismo que su ficha (casualBalanceOf: lo trabajado menos lo que se le dio)
+  function msgPetSaldoTemp(cid){
+    if(!cid || typeof casualBalanceOf !== 'function' || typeof casualWorkers === 'undefined') return null;
+    if(!casualWorkers.length){ if(!MSG.tempPedido && typeof loadCasualTeam === 'function'){ MSG.tempPedido = true; Promise.resolve(loadCasualTeam()).then(() => { if(MSG.root && !MSG.con) msgPintarGente(); }).catch(() => {}); } return null; }
+    const b = casualBalanceOf(cid);
+    return { horas: Math.round((b.openMins || 0) / 60 * 100) / 100, saldo: b.rate === null ? null : b.balance, sinTarifa: !!(b.unpriced || b.sinPrecio > 0) };
+  }
   // el renglón "Saldo según la app" de la tarjeta de un Pago (manager): cuadra o no con lo pedido (un labor log nuevo cambia el saldo)
   function msgPetCuadraHtml(m){
-    if(m.peticion !== 'pago' || !m.de_user_id) return '';
-    const s = msgPetSaldoDe(m.de_user_id), en = idiEn();
+    if(m.peticion !== 'pago' || !(m.de_user_id || m.de_casual_id)) return '';
+    const s = m.de_user_id ? msgPetSaldoDe(m.de_user_id) : msgPetSaldoTemp(m.de_casual_id), en = idiEn();   // (R681) también el temporal
     if(!s || s.saldo == null) return '<div class="msg-pet-cuadra">' + (en ? 'Balance per the app: …' : 'Saldo según la app: …') + '</div>';
     const pedido = m.monto != null ? +m.monto : null, cuadra = pedido != null && Math.abs(s.saldo - pedido) < 0.5;
     return '<div class="msg-pet-cuadra">' + (en ? 'Balance per the app' : 'Saldo según la app') + ': <b>' + msgDinero(s.saldo) + '</b> · ' + msgHorasTxt(s.horas) + (pedido != null ? ' · ' + (en ? 'Requested' : 'Pedido') + ' ' + msgDinero(pedido) : '') + '</div>'
@@ -118553,7 +118573,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     if(msgPetDinero(m) && msgPetCiclo()){
       const est = msgPetEstadoVisto(m);
       return (m.peticion === 'pago' ? msgPetCuadraHtml(m) : '') + '<div class="msg-pet-acc">'
-        + (m.peticion === 'pago' && m.de_user_id ? '<button type="button" class="msg-pet-tabla" data-msg-pet-tabla="' + esc(m.de_user_id) + '">' + (en ? 'See his table' : 'Ver su tabla') + '</button>' : '')
+        + (m.peticion === 'pago' && (m.de_user_id || m.de_casual_id) ? '<button type="button" class="msg-pet-tabla" data-msg-pet-tabla="' + esc(m.de_user_id || m.de_casual_id) + '"' + (m.de_user_id ? '' : ' data-msg-pet-temp="1"') + '>' + (en ? 'See his table' : 'Ver su tabla') + '</button>' : '')   // (R681) también el temporal
         + (est === 'en_espera' ? '' : b('msg-pet-espera', 'en_espera', en ? 'Waiting' : 'En espera'))
         + b('msg-pet-si', 'enviada', en ? 'Sent' : 'Enviado') + '</div>';
     }
@@ -120419,7 +120439,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
           if(pe.dataset.msgEstado === 'enviada'){ const m0 = MSG.lista.find(x => x.id === pe.dataset.msgPetId); if(m0 && msgCajaAbrir(m0)) return; }
           msgPetEstado(pe.dataset.msgPetId, pe.dataset.msgEstado); return; }
         const pr = e.target.closest('[data-msg-pet-resp]'); if(pr){ e.stopPropagation(); msgPetResponder(pr.dataset.msgPetId, pr.dataset.msgPetResp); return; }   // (Albañil) Sí, lo recibí / No lo he recibido
-        const pt = e.target.closest('[data-msg-pet-tabla]'); if(pt){ e.stopPropagation(); msgPetVerTabla(pt.dataset.msgPetTabla); return; }
+        const pt = e.target.closest('[data-msg-pet-tabla]'); if(pt){ e.stopPropagation(); msgPetVerTabla(pt.dataset.msgPetTabla, pt.dataset.msgPetTemp === '1'); return; }
         if(e.target.closest('.msg-pet-horas')){ msgIrAMisHoras(); return; }
         const pd = e.target.closest('[data-msg-pedir]'); if(pd){
           tecSoltar();   // (1-nov-2026, su queja) cambiar de tipo no deja el teclado arriba; se abre solo al tocar un campo
