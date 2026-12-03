@@ -23214,7 +23214,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R672';
+  const APP_BUILD = '2026-12-03-R673';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -106717,6 +106717,37 @@ function lumiIncompleteSpeechReply(text){
   }
   // LA VENTANA «RUTAS» DEL MANAGER (en rdmtPintar): las rutas mandadas hoy y las que faltan por mandar, sus rayas y números en el mapa,
   // arriba el trabajo nuevo y quien anda fuera de su ruta; abajo, sus paradas (como antes) y lo que no va en ninguna ruta.
+  // (R673) EL DUEÑO DE CADA CASA DE HOY (la que no va en una ruta mandada): quien tomó el trabajo nuevo, o el último que fue (visita o
+  // labor log) si fue en los últimos 2 días. -> id de la persona | ''
+  function rdmtDuenoDe(w, hoy){
+    if(!w) return '';
+    if(w.tipo === 'nuevo' && w.va && w.va.user_id) return String(w.va.user_id);
+    const g = (w.gente || [])[0]; if(!g || !g.id || !g.f) return '';
+    const dd = (Date.parse(String(hoy) + 'T12:00:00') - Date.parse(String(g.f).slice(0, 10) + 'T12:00:00')) / 864e5;
+    return dd >= 0 && dd <= 2 ? String(g.id) : '';
+  }
+  // a su ruta de hoy (la mandada a esa persona, donde quede más de camino) o una ruta suya nueva, de la bodega, la más cercana primero
+  function rdmtAuto(RE, d, ts, hoy){
+    const en = new Set(); RE.forEach(r => (r.ws || []).forEach(w => en.add(w.k)));
+    const fuera = (RDMT.plan && RDMT.plan.fuera) || {}, por = new Map();
+    rdmtDeHoy(ts, hoy).forEach(w => {
+      if(en.has(w.k) || fuera[w.k] || (RDMT.np && RDMT.np.has && RDMT.np.has(w.k))) return;
+      const id = rdmtDuenoDe(w, hoy); if(!id) return;
+      if(!por.has(id)) por.set(id, []); por.get(id).push(w);
+    });
+    const pers = new Map(((d && d.personas) || []).map(p => [String(p.id), p]));
+    por.forEach((ws, id) => {
+      const key = 'c:' + id, r = RE.find(x => x && (x.key === key || (x.otros || []).includes(key)));
+      if(r){ ws.forEach(w => { const x = rdmtMejorLugar(r.rem || [], r.desde || RDMT.bodega, w); const i = x ? x.i : (r.rem || []).length;
+        const pos = i < (r.rem || []).length ? r.ws.indexOf(r.rem[i]) : r.ws.length; r.rem.splice(i, 0, w); r.ws.splice(pos < 0 ? r.ws.length : pos, 0, w); });
+        r.auto = (r.auto || 0) + ws.length; r.mi = rdmtLargo(RDMT.bodega, r.ws); return; }
+      const p = pers.get(id), g0 = (ws[0].gente || []).find(x => x && String(x.id) === id);
+      const nombre = (p && p.n) || (g0 && g0.n) || (ws[0].va && ws[0].va.quien_nombre) || '';
+      const ord = rdmtRuta(RDMT.bodega, ws), t = Date.now();
+      RE.push({ key, id: 'auto:' + id, at: t, at0: t, de: '', deId: '', nombre, paradas: [], cambio: null, firma: '', otros: [], nombres: [], gid: rdmtGidDe(d, key),
+        ws: ord, rem: ord.slice(), desde: rdmtDesdeDe(d, rdmtGidDe(d, key), RDMT.bodega), enviada: 'auto:' + id, auto: ord.length, sola: true, mi: rdmtLargo(RDMT.bodega, ord) });
+    });
+  }
   function rdmtRutasArmar(d, ts, hoy, V, L){
     const lista = (typeof MSG !== 'undefined' && MSG) ? (typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : MSG.lista) : [], RE = [];   // (fr-44) con las rutas directas que ve el asistente
     rdmtEnviadas(lista, hoy, rdmtRutaDeJefe).forEach(e => {
@@ -106730,6 +106761,7 @@ function lumiIncompleteSpeechReply(text){
       Object.assign(e, { ws, rem: ws.filter(w => !rdmtHecha(w, s)), desde: rdmtDesdeDe(d, e.gid, RDMT.bodega), enviada: e.id, mi: rdmtLargo(RDMT.bodega, ws) }); });
     if(typeof rdmtFrOrden === 'function') rdmtFrOrden(RE, d);   // (2-dic) lo hecho primero, luego donde está, luego lo que falta
     rdmtPasesAplicar(RE, rdmtPasadas(lista, hoy), d);   // (parte B) CASA PASADA / RUTA PASADA
+    try{ rdmtAuto(RE, d, ts, hoy); }catch(e){ try{ console.warn('rdmtAuto', e); }catch(x){} }   // (R673) cada casa con su dueño, sola
     const P = rdmtPlan(d, ts, hoy, RE), R = P.R; RDMT.R = R; RDMT.sugN = P.N; RDMT.sugMax = P.nMax;
     const PV = R.filter(r => !r.enviada && r.ws.length), RT = RE.concat(PV);
     const col = {}; (d.grupos || []).forEach(g => { if(g && g.id) col[g.id] = g.color; });
@@ -110800,12 +110832,13 @@ function lumiIncompleteSpeechReply(text){
     if(!ve){ if(el) el.hidden = true; root.classList.remove('con-quien'); return; }
     if(!el){ el = document.createElement('div'); el.className = 'rdmt-quien'; root.appendChild(el);
       el.addEventListener('click', e => { const b = e.target.closest('[data-rdmt-quien]'); if(!b) return; e.preventDefault(); e.stopPropagation(); const i = +b.dataset.rdmtQuien;
+        if(b.dataset.rdmtQmandar){ RDMT.rutaSel = i; try{ rdmtVenAbrir('destino', b.dataset.rdmtQmandar); }catch(er){} RDMT.firma = ''; try{ rdmtPintar(); }catch(er){} return; }   // (R673) la sin mandar: ¿a quién?
         RDMT.rutaSel = RDMT.rutaSel === i ? -1 : i; RDMT.firma = ''; try{ rdmtPintar(); }catch(er){} }); }
     el.hidden = false; root.classList.add('con-quien');
     const h = RT.map((r, i) => { const n = (r.ws || []).length; if(!r || !n) return '';
       const hechas = r.enviada ? Math.max(0, n - (r.rem || []).length) : 0, nom = r.enviada ? (r.nombreFijo || (/^g:/.test(String(r.key || '')) ? r.nombre : rdmtCorto(r.nombre)) || r.nombre || '') : rdmtT('Sin mandar');   // (R669) el grupo, completo
       const sub = r.enviada ? (hechas >= n ? '✓ ' : '') + rdmtF('{a} de {b}', { a: hechas, b: n }) : rdmtF('{n} casas', { n });
-      return '<button type="button" class="rdmt-quien-b' + (r.enviada ? '' : ' sin') + (r.enviada && hechas >= n ? ' lista' : '') + (RDMT.rutaSel === i ? ' sel' : '') + (RDMT.rutaSel >= 0 && RDMT.rutaSel !== i ? ' otra' : '') + '" data-rdmt-quien="' + i + '">'
+      return '<button type="button" class="rdmt-quien-b' + (r.enviada ? '' : ' sin') + (r.enviada && hechas >= n ? ' lista' : '') + (RDMT.rutaSel === i ? ' sel' : '') + (RDMT.rutaSel >= 0 && RDMT.rutaSel !== i ? ' otra' : '') + '" data-rdmt-quien="' + i + '"' + (r.enviada ? '' : ' data-rdmt-qmandar="' + esc(r.key) + '"') + '>'
         + '<i style="background:' + esc(r.color || '#888') + '"></i><span><b data-no-idioma>' + esc(nom) + '</b><small>' + esc(sub) + '</small></span></button>'; }).join('');
     if(el._h !== h){ el.innerHTML = h; el._h = h; }
   }
