@@ -23338,7 +23338,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R689';
+  const APP_BUILD = '2026-12-03-R690';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -86612,6 +86612,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       }
     }
     if(JSON.stringify(data).length > 150000){ avisar('La visita es demasiado grande para guardarla (notas muy largas). Acorte las notas.'); return null; }
+    try{ const fx = typeof visFix === 'function' ? visFix() : null;   // (R690) dónde estaba el teléfono al guardar la hoja de hoy (solo para saber si fue en la casa)
+      if(fx && f.fecha === todayStr()) data.ubi = { lat: Math.round(+fx.lat * 1e6) / 1e6, lng: Math.round(+fx.lng * 1e6) / 1e6, acc: Number.isFinite(+fx.acc) ? Math.round(+fx.acc) : null, at: Date.now() }; }catch(e){}
     const base = previa ? (previa.pend ? (+previa.base || 0) : (+previa.at || 0)) : 0;
     const rec = { k, dir_key, cliente: visCorto(f.nombre || (cli && cli.nombre) || (previa && previa.cliente) || '', 200), direccion: f.direccion,
                   kind, fecha: f.fecha, data, at: Date.now(), base, subida: !!(previa && previa.subida),
@@ -86620,7 +86622,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!visEscribir(lista)) return null;
     visOrigenPoner(kind, { dir_key, direccion: f.direccion, fecha: f.fecha, at: rec.at, local: true });
     visMarcarLimpio(kind);   // (R119) guardado: salir ya no pregunta
-    try{ if(!tras) rutaAnotar({ nombre: rec.cliente, direccion: f.direccion }, 'visita'); }catch(e){}   // (R33) guardó la visita de hoy en esta casa (no la que se arma después de subir a CompanyCam)
+    // (R690) guardar la hoja ya no apunta «estuvo aquí»: se puede llenar desde lejos (lo dicen el GPS y data.ubi)   // (R33) guardó la visita de hoy en esta casa (no la que se arma después de subir a CompanyCam)
     // El cliente sigue vivo en Clientes (se borran solos a los 15 dias). Con SU direccion: nunca la de otra unidad.
     try{ clienteGuardar(rec.cliente, (cli && clienteClave(cli) === casaForm.dir_key) ? cli.direccion : f.direccion); }catch(e){}
     const n = visNumeroPara({ dir_key, direccion: f.direccion }, f.fecha);
@@ -103976,6 +103978,12 @@ function lumiIncompleteSpeechReply(text){
         metros: u.metros == null ? null : +u.metros, prec: pr == null ? null : +pr, llego: u.llego === true && ok };
     }).sort((a, b) => a.at - b.at);
     const ubiEn = (u, c) => !!(u.dir_key || u.direccion) && misma({ dir_key: u.dir_key, direccion: u.direccion }, c);
+    // (R690) ¿estuvieron hoy en la casa c? La hoja de hoy con su ubi a 150 m (±100 m), el GPS de este teléfono (10 min o más) o el de la
+    // cuadrilla al abrir la app ahí (ubisHoy). Una hoja sin ubi (llenada desde lejos, o de antes de R690) no basta.
+    const rutaGps = ruta.filter(e => e.o === 'gps' || e.o === 'foto');
+    const hojaEnCasa = (v, c, pt) => { const u = v && v.data && v.data.ubi; if(!u || !cliPuntoOk(u.lat, u.lng) || (u.acc != null && +u.acc > 100)) return false;
+      const p = pt || rdmtPunto(geo(c.dir_key, c.direccion)); return !!p && (rdmtMillas({ lat: +u.lat, lng: +u.lng }, p) || 0) * 1609.344 <= 150; };
+    const estuvoHoy = (c, deCasa, pt) => (deCasa || []).some(v => String(v.fecha) === hoy && hojaEnCasa(v, c, pt)) || rutaGps.some(r => misma({ dir_key: r.k, direccion: r.d }, c)) || ubisHoy.some(u => ubiEn(u, c));
     const ultDe = l => l.filter(x => String(x.fecha) <= hoy).reduce((m, x) => String(x.fecha).slice(0, 10) > m ? String(x.fecha).slice(0, 10) : m, '');
     const casas = [], olvidadas = [];
     vs.filter(v => v.kind === 'equipment').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).forEach(v => {
@@ -104023,7 +104031,7 @@ function lumiIncompleteSpeechReply(text){
       const ultVis = deCasa.reduce((m, v) => String(v.fecha) > m ? String(v.fecha) : m, ''), ultLL = ultDe(llCasa), ultCont = ultLL > ultVis ? ultLL : ultVis;
       // ya fue hoy; el pick up que la cuadrilla escribió para más adelante todavía no cuenta como ido. (r11) También un turno de labor log de hoy.
       // (R614) el pick up de hoy escrito en un labor log (de la nube, pkLL) también: fueron hoy, aunque este teléfono no lea ese labor log.
-      const fue = (q > 0 || pk.f <= hoy) && (deCasa.some(v => String(v.fecha) === hoy) || ultLL === hoy || (!!pkLL && pkLL.f === hoy) || ruta.some(r => misma({ dir_key: r.k, direccion: r.d }, c)));
+      const fue = (q > 0 || pk.f <= hoy) && (estuvoHoy(c, deCasa) || ultLL === hoy || (!!pkLL && pkLL.f === hoy));   // (R690)
       // (r11, 4e) 30 días o más sin que nadie vaya (ni visita ni labor log): sale del mapa y va a la lista «¿Ya se recogió?»
       if(q > 0 && !fue && dias(ultCont) >= 30){
         olvidadas.push({ k: 'c:' + c.dir_key, cliente: c.cliente, direccion: c.direccion, dir_key: c.dir_key, ciudad: rdmtCiudad(c.direccion), ult: ultCont.slice(0, 10), hace: dias(ultCont), quedan: q,
@@ -104061,7 +104069,7 @@ function lumiIncompleteSpeechReply(text){
       let i = fs.length - 1; while(i > 0 && dias(fs[i - 1]) - dias(fs[i]) < 7) i--;
       const ini = fs[i] || hoy, cv = vs.filter(v => misma(v, s)), rs = regsDe(cv, cl), cli = (cv.find(v => v.cliente) || {}).cliente || (typeof o.nombreDe === 'function' ? o.nombreDe(s.dir_key, s.direccion) : '') || '';
       regsPorK.set('c:' + s.dir_key, rs);
-      const fue = fs.includes(hoy) || cv.some(v => String(v.fecha) === hoy) || ruta.some(r => misma({ dir_key: r.k, direccion: r.d }, s));
+      const fue = fs.includes(hoy) || estuvoHoy(s, cv);   // (R690)
       // (R599) el número de casa mal escrito: es la casa del trabajo activo del mismo cliente (rdmtNumeroDedo); su llave se suma a la de esa
       // casa (la ruta mandada y las notas la encuentran) y su turno de hoy cuenta como «ya fue hoy»
       const dueno = trabajos.find(w => w.tipo === 'activo' && !w.soloLL && rdmtNumeroDedo(w, { cliente: cli, direccion: s.direccion, lat: pt ? pt.lat : null, lng: pt ? pt.lng : null }, casaDe));
@@ -104146,7 +104154,7 @@ function lumiIncompleteSpeechReply(text){
           const dir = String(x.direccion || ''), dk = /^c:/.test(String(x.k || '')) ? String(x.k).slice(2) : rdmtNorm(dir), c = { dir_key: dk, direccion: dir };
           w = { k: String(x.k || ('p:' + rdmtNorm(dir))), tipo: 'parada', gente: [], cliente: String(x.cliente || ''), direccion: dir, dir_key: dk, ciudad: rdmtCiudad(dir),
             lat: px.lat, lng: px.lng, dia: Math.max(0, Math.round(+x.dia || 0)), etapa: 'parada', paso: 0, quedan: 0, retiro: '', vieja: false, hace: 0, grupoId: gid === 'yo' ? '' : gid, mio: false, deMisGrupos: false,
-            fue: vs.some(v => String(v.fecha) === hoy && misma(v, c)) || ruta.some(e => misma({ dir_key: e.k, direccion: e.d }, c)) };
+            fue: estuvoHoy(c, vs.filter(v => misma(v, c)), px) };   // (R690)
           trabajos.push(w);
         } else if(!rdmtPunto(w) && px){ w.lat = px.lat; w.lng = px.lng; }   // mi teléfono todavía no tiene el punto: el que trae la ruta
         if(!w.asignada) w.asignada = gid;
