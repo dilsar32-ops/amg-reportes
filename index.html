@@ -23338,7 +23338,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R692';
+  const APP_BUILD = '2026-12-03-R693';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -109467,10 +109467,13 @@ function lumiIncompleteSpeechReply(text){
   // las líneas de las rutas: una por ruta, cada una con su color (recta de casa a casa: las calles las pone Google o Apple Maps)
   function rdmtLinea(ls){
     RDMT.lineas = ls || []; const m = RDMT.mapa; if(!m || !RDMT.listo) return;
-    const geo = { type: 'FeatureCollection', features: RDMT.lineas.filter(l => l && l.pts && l.pts.length > 1).map(l => ({ type: 'Feature',
-      geometry: { type: 'LineString', coordinates: typeof rdmtClLinea === 'function' ? rdmtClLinea(l) : l.pts.map(p => [p.lng, p.lat]) },   // (2-dic) por las calles cuando se tiene
-      // (r11) cada línea con su grueso (w) y su orilla blanca (la de V1 ya andada va sin orilla)
-      properties: { c: l.color || '#1f6fe5', o: l.op == null ? .9 : l.op, w: +l.w || 4, wo: (+l.w || 4) + 3, oo: l.orilla === false ? 0 : (l.op == null ? .9 : l.op), oc: '#ffffff', g: 0, d: l.dash ? 1 : 0 } }))
+    // (R693) cada línea en sus pedazos: lo que va por la calle, como siempre; lo que todavía no tiene calle, punteado y clarito, sin orilla
+    const geo = { type: 'FeatureCollection', features: [].concat(...RDMT.lineas.filter(l => l && l.pts && l.pts.length > 1).map(l => {
+      const partes = typeof rdmtClPartes === 'function' ? rdmtClPartes(l) : [{ recta: false, cs: l.pts.map(p => [p.lng, p.lat]) }], o = l.op == null ? .9 : l.op;
+      return partes.map(p => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: p.cs },
+        // (r11) cada línea con su grueso (w) y su orilla blanca (la de V1 ya andada va sin orilla)
+        properties: p.recta && !l.dash ? { c: l.color || '#1f6fe5', o: Math.min(o, .6), w: +l.w || 4, wo: 0, oo: 0, oc: '#ffffff', g: 0, d: 1 }
+          : { c: l.color || '#1f6fe5', o, w: +l.w || 4, wo: (+l.w || 4) + 3, oo: l.orilla === false ? 0 : o, oc: '#ffffff', g: 0, d: l.dash ? 1 : 0 } })); }))
       // (r17b) un claro (amarillo, blanco…): su orilla es oscura (como las calles amarillas de Google Maps), de 1.25 px por cada lado y solo por
       // fuera (line-gap-width): debajo de la línea no hay nada oscuro, así el amarillo no se ensucia; también en lo ya andado
       .map(f => { const p = f.properties; if(rdmtClaro(p.c)){ p.oc = '#3a3d42'; p.g = p.w; p.wo = 1.25; p.oo = p.o; } return f; }) };
@@ -111184,6 +111187,27 @@ function lumiIncompleteSpeechReply(text){
       for(let r = q + 1; r < rev.length; r++){ const j = cerca(rev[r]); if(j > hasta) return rev.slice(0, r + 1).concat(sig.slice(j)); }   // el cruce
       return sig;
     }catch(e){ return sig; }
+  }
+  // (R693) la línea en pedazos: los que van por la calle (recta: false) y los que todavía no tienen calle (recta: true: punteados y clarito).
+  // Cada pedazo empieza donde terminó el anterior (la línea no se corta). -> [{ recta, cs: [[lng, lat], …] }]
+  function rdmtClPartes(l){
+    const pts = (l && l.pts) || [], partes = []; let cur = null, ult = null;
+    const pon = (c, recta) => { if(ult && ult[0] === c[0] && ult[1] === c[1]) return;
+      if(!cur || cur.recta !== recta){ cur = { recta, cs: ult ? [ult] : [] }; partes.push(cur); }
+      cur.cs.push(c); ult = c; };
+    if(l && l.recto){ const cs = pts.filter(Boolean).map(b => [+b.lng, +b.lat]); return cs.length > 1 ? [{ recta: false, cs }] : []; }   // la que es derecha a propósito
+    let ant = null;   // (R677) la calle por la que se llegó a la casa de antes
+    for(let i = 0; i < pts.length; i++){
+      const b = pts[i]; if(!b) continue;
+      if(!ult){ ult = [+b.lng, +b.lat]; ant = null; continue; }
+      const c = rdmtClDe(pts[i - 1], b);
+      if(c){ const cs = i >= 2 && ant ? rdmtClUnCamino(ant, c.coords) : c.coords; cs.forEach(q => pon(q, false)); pon([+b.lng, +b.lat], false); ant = cs; continue; }
+      ant = null;
+      const d = typeof rdmtClDesdeCarro === 'function' ? rdmtClDesdeCarro(pts[i - 1], b) : null;   // del carrito: la calle de la casa o la bodega de al lado
+      if(d && d.length){ pon(d[0], true); d.slice(1).forEach(q => pon(q, false)); pon([+b.lng, +b.lat], false); }   // el pedacito del carrito a esa calle: punteado
+      else pon([+b.lng, +b.lat], true);   // sin calle: punteado
+    }
+    return partes.filter(p => p.cs.length > 1);
   }
   function rdmtClLinea(l){
     const pts = (l && l.pts) || [], out = [];
