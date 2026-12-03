@@ -20859,7 +20859,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
   }
   // La foto: la misma de Mensajes (MSG.miFoto, la nube la manda con la lista de la gente); sin foto, las iniciales.
   function rdFotoUrl(){
-    try{ if(!(MSG.capas && MSG.capas.fotos_perfil)) return ''; const p = MSG.miFotoLocal || MSG.miFoto || ''; return p ? msgFotoPerfilUrl(p) : ''; }
+    try{ if(!(MSG.capas && MSG.capas.fotos_perfil)) return ''; const p = MSG.miFotoLocal || MSG.miFoto || ''; return p ? (typeof msgAvatarUrl === 'function' ? msgAvatarUrl(p) : msgFotoPerfilUrl(p)) : ''; }
     catch(e){ return ''; }
   }
   function rdPintarAvatar(){
@@ -23214,7 +23214,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R671';
+  const APP_BUILD = '2026-12-03-R672';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -116210,6 +116210,7 @@ function lumiIncompleteSpeechReply(text){
     || ((!g.tipo || g.tipo === 'equipo') && typeof window.asisTiene === 'function' && window.asisTiene('mapa')));   // (fr-44) el asistente: de los grupos de equipo la nube le da solo las rutas y los trabajos
   // (fr-17) en un grupo se ve desde que uno entró ("que solo vea de ahí en adelante"); lo que uno mandó, siempre
   const msgSoyDelGrupo = g => !!g && (g.miembros || []).some(x => x && SES && x.user_id === SES.user_id);   // (3-dic) sin ser miembro no es mi plática (Office y el mapa)
+  const msgGrupoEnLista = g => !!g && (msgEsCasual() || !Array.isArray(g.miembros) || !g.miembros.length || msgSoyDelGrupo(g) || (!!SES && g.creado_por === SES.user_id));   // (3-dic) en las listas solo mis grupos (Office ve los demás solo en el mapa)
   const msgDesdeEnGrupo = g => { const yo = g && (g.miembros || []).find(x => x && x.user_id === SES.user_id); return yo && yo.agregado_at ? String(yo.agregado_at) : ''; };
   const msgMeToca = m => !!m && !!SES && (m.de_user_id === SES.user_id || m.para_user_id === SES.user_id || !!m.para_todos
     || (!!m.para_grupo_id && MSG.grupos.some(g => g.id === m.para_grupo_id && msgSoyDelGrupo(g) && (!msgDesdeEnGrupo(g) || new Date(m.created_at) >= new Date(msgDesdeEnGrupo(g))))));
@@ -116260,7 +116261,10 @@ function lumiIncompleteSpeechReply(text){
   async function msgCargarCapas(){
     if(MSG.capas && ((MSG.capas.audio && MSG.capas.peticiones && MSG.capas.fotos_perfil) || Date.now() - MSG.capasAt < 5 * 60000)) return;   // (R82, R86) hasta que corran fr-14 y fr-15, cada 5 min
     MSG.capasAt = Date.now();
-    try{ const r = await authPost('/rest/v1/rpc/mensajes_capacidades', {}, (typeof signedIn === 'function' && signedIn() && SES) ? SES.access_token : undefined); MSG.capas = (r && typeof r === 'object') ? r : {}; }
+    const fotosAntes = msgFotosPerfilOk();
+    try{ let r; if(typeof signedIn === 'function' && signedIn() && SES){ const res = await authFetch('/rest/v1/rpc/mensajes_capacidades', { method: 'POST', headers: cloudHeaders(), body: '{}' }); if(!res.ok) throw new Error('HTTP ' + res.status); r = await res.json(); }   // (3-dic) renueva la sesión vencida
+      else r = await authPost('/rest/v1/rpc/mensajes_capacidades', {}, undefined);
+      MSG.capas = (r && typeof r === 'object') ? r : {}; if(!fotosAntes && msgFotosPerfilOk()) try{ msgRepintarFotos(); }catch(e){} }
     catch(e){ if(!MSG.capas) MSG.capas = {}; MSG.capasAt = Date.now() - 270000; }   // (R651) lo de antes se queda y se vuelve a preguntar en 30 s
   }
   const msgFotosOk = () => !!MSG.reaccionesOk && (!msgEsCasual() || !!(MSG.capas && MSG.capas.temporal_sube));
@@ -116405,6 +116409,10 @@ function lumiIncompleteSpeechReply(text){
   const msgLeido = m => (m.para_todos || m.para_grupo_id) ? (MSG.lecturasOk ? MSG.lecturas.has(m.id) : !!m.leido_at) : !!m.leido_at;
   const msgEsGrupo = key => key === 'todos' || String(key || '').startsWith('g:');
   const msgGrupoDe = key => MSG.grupos.find(g => 'g:' + g.id === key) || null;
+  // (3-dic) la plática con Lumi (su cuenta hablándose a sí misma) es de Lumi, no de él. Solo en la fila, la cabecera y la hoja de esa plática;
+  // en lo demás (Mi perfil, Mi foto, miembros de un grupo, notas de voz) él sigue siendo él.
+  function msgEsLumiKey(key){ try{ return !!SES && key === 'c:' + SES.user_id && typeof lbtSoyDueno === 'function' && lbtSoyDueno(); }catch(e){ return false; } }
+  function msgNombreChat(key){ return msgEsLumiKey(key) ? 'Lumi' : msgNombre(key); }
   function msgNombre(key){
     if(key === 'todos') return 'Todo el equipo';
     if(String(key || '').startsWith('g:')){ const g = msgGrupoDe(key); return g ? g.nombre : 'Grupo'; }
@@ -116433,11 +116441,12 @@ function lumiIncompleteSpeechReply(text){
   }
   // la "foto": las iniciales sobre un color que sale del nombre (siempre el mismo para la misma persona)
   function msgAvatar(key, nombre){
+    if(nombre === 'Lumi' && msgEsLumiKey(key)) return '<span class="msg-av msg-av-lumi"><svg viewBox="0 0 40 40" width="100%" height="100%" aria-hidden="true"><defs><radialGradient id="lumiAvG" cx="38%" cy="34%" r="70%"><stop offset="0" stop-color="#7fb2ff"/><stop offset=".45" stop-color="#2f6fff"/><stop offset="1" stop-color="#0a1a4a"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="#06102a"/><circle cx="20" cy="20" r="15.5" fill="url(#lumiAvG)"/><g stroke="#bfe0ff" stroke-opacity=".55" stroke-width=".7" fill="none"><path d="M10 15 L19 9 L29 14 L31 23 L24 31 L13 29 L8 22 Z"/><path d="M19 9 L20 20 L31 23 M20 20 L13 29 M20 20 L8 22 M20 20 L29 14 M20 20 L24 31"/></g><g fill="#e8f3ff"><circle cx="10" cy="15" r="1.1"/><circle cx="19" cy="9" r="1.1"/><circle cx="29" cy="14" r="1.1"/><circle cx="31" cy="23" r="1.1"/><circle cx="24" cy="31" r="1.1"/><circle cx="13" cy="29" r="1.1"/><circle cx="8" cy="22" r="1.1"/><circle cx="20" cy="20" r="1.5"/></g></svg></span>';
     if(key === 'todos') return '<span class="msg-av msg-av-grupo">' + MSG_ICO.grupo + '</span>';
     const n = String(nombre || '?').trim(); const ini = n.split(/\s+/).map(w => (w.match(/[A-Za-zÀ-ÿ0-9]/) || [''])[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';   // (R147) solo letras
     let h = 0; for(const ch of n) h = (h * 31 + ch.charCodeAt(0)) % 360;
     // (R86, fr-15) su foto, si puso una (encima de las iniciales: si no carga, se quita y quedan las iniciales)
-    const foto = msgFotoPerfil(key), img = foto ? '<img class="msg-av-img" alt="" src="' + esc(msgFotoPerfilUrl(foto)) + '">' : '';
+    const foto = msgFotoPerfil(key), img = foto ? '<img class="msg-av-img" alt="" data-av="' + esc(foto) + '" src="' + esc(msgAvatarUrl(foto)) + '">' : '';   // (3-dic) pegada en el teléfono
     if(String(key || '').startsWith('g:')) return '<span class="msg-av msg-av-grupo" style="background:hsl(' + h + ',28%,30%)">' + MSG_ICO.grupo + img + '</span>';
     return '<span class="msg-av" style="background:hsl(' + h + ',30%,34%)">' + esc(ini) + img + '</span>';
   }
@@ -116447,6 +116456,49 @@ function lumiIncompleteSpeechReply(text){
   // de los mensajes (la de cuenta a <empresa>/..., la del temporal a su permiso de subir) y la nube anota la ruta. Sin fr-15 no aparece.
   const msgFotosPerfilOk = () => !!(MSG.capas && MSG.capas.fotos_perfil);
   const msgFotoPerfilUrl = path => /^(blob:|data:image\/)/.test(String(path || '')) ? String(path) : (path ? msgFotoUrl(path) : '');
+
+  // ===== (3-dic-2026) FOTOS DE PERFIL PEGADAS (MSG_AVP): ruta -> data:image/jpeg 256 px, en memoria y en IndexedDB 'fr-av' (por cuenta)
+  const MSG_AVP = { mapa: new Map(), cargado: false, cargando: null, bajando: new Set(), db: null };
+  const avpDueno = () => { try{ return typeof mmlOwner === 'function' ? mmlOwner() : ''; }catch(e){ return ''; } };
+  function avpAbrir(){ if(MSG_AVP.db) return Promise.resolve(MSG_AVP.db);
+    return new Promise(ok => { try{ const r = indexedDB.open('fr-av', 1); r.onupgradeneeded = () => r.result.createObjectStore('a'); r.onsuccess = () => { MSG_AVP.db = r.result; ok(MSG_AVP.db); }; r.onerror = () => ok(null); }catch(e){ ok(null); } }); }
+  function avpCargar(){
+    const o = avpDueno(); if(!o) return Promise.resolve();
+    if(MSG_AVP.cargado === o) return Promise.resolve(); if(MSG_AVP.cargando) return MSG_AVP.cargando;
+    MSG_AVP.cargando = (async () => { const db = await avpAbrir(); const m = new Map();
+      if(db) await new Promise(ok => { try{ const tx = db.transaction('a'), os = tx.objectStore('a'); const rq = os.openCursor();
+        rq.onsuccess = () => { const c = rq.result; if(!c){ ok(); return; } const k = String(c.key); if(k.startsWith(o + '#') && typeof c.value === 'string' && c.value.startsWith('data:image/')) m.set(k.slice(o.length + 1), c.value); c.continue(); };
+        rq.onerror = () => ok(); }catch(e){ ok(); } });
+      if(avpDueno() === o){ MSG_AVP.mapa = m; MSG_AVP.cargado = o; }
+      MSG_AVP.cargando = null;
+      if(m.size) document.querySelectorAll('img.msg-av-img[data-av]').forEach(i => { const d = m.get(i.dataset.av); if(d && i.getAttribute('src') !== d) i.setAttribute('src', d); }); })();   // se pegan en su lugar, sin repintar
+    return MSG_AVP.cargando;
+  }
+  // la foto chiquita de perfil: de la memoria al instante; si todavía no está, la de siempre y se guarda para la próxima
+  function msgAvatarUrl(path){
+    path = String(path || ''); if(!path) return ''; if(/^(blob:|data:image\/)/.test(path)) return path;
+    const o = avpDueno(); if(MSG_AVP.cargado !== o) avpCargar();
+    const hit = MSG_AVP.cargado === o ? MSG_AVP.mapa.get(path) : null; if(hit) return hit;
+    avpGuardar(path); return msgFotoPerfilUrl(path);
+  }
+  async function avpGuardar(path){
+    const o = avpDueno(); if(!o || MSG_AVP.bajando.has(path)) return; MSG_AVP.bajando.add(path);
+    try{
+      if(MSG_AVP.cargado !== o) await avpCargar(); if(MSG_AVP.mapa.has(path)) return;
+      const url = await msgPrivateMedia.resolve(msgPrivateMedia.placeholder(path)); if(!/^https:\/\//.test(String(url))) return;
+      const r = await fetch(url, { signal: AbortSignal.timeout(20000) }); if(!r.ok) return; const b = await r.blob(); if(!/^image\//.test(b.type || '')) return;
+      const im = await new Promise((ok, no) => { const i = new Image(); const u = URL.createObjectURL(b); i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); no(new Error('foto')); }; i.src = u; });
+      const L = 256, c = document.createElement('canvas'); c.width = L; c.height = L; const x = c.getContext('2d'); const lado = Math.min(im.naturalWidth, im.naturalHeight) || 1;
+      x.drawImage(im, (im.naturalWidth - lado) / 2, (im.naturalHeight - lado) / 2, lado, lado, 0, 0, L, L);
+      const d = c.toDataURL('image/jpeg', 0.84); if(!d.startsWith('data:image/jpeg') || avpDueno() !== o) return;
+      MSG_AVP.mapa.set(path, d);
+      const db = await avpAbrir(); if(db) try{ db.transaction('a', 'readwrite').objectStore('a').put(d, o + '#' + path); }catch(e){}
+      document.querySelectorAll('img.msg-av-img[data-av="' + CSS.escape(path) + '"]').forEach(i => { if(i.getAttribute('src') !== d) i.setAttribute('src', d); });   // se pega sin repintar nada
+      if(MSG_AVP.mapa.size > 300) avpPodar(o);
+    }catch(e){} finally{ MSG_AVP.bajando.delete(path); }
+  }
+  async function avpPodar(o){ try{ const usadas = new Set([...(MSG.gente || []).map(p => p && p.foto_path), ...(MSG.grupos || []).map(g => g && g.foto_path), MSG.miFoto].filter(Boolean));
+    const db = await avpAbrir(); for(const k of [...MSG_AVP.mapa.keys()]) if(!usadas.has(k)){ MSG_AVP.mapa.delete(k); if(db) try{ db.transaction('a', 'readwrite').objectStore('a').delete(o + '#' + k); }catch(e){} } }catch(e){} }
   function msgFotoPerfil(key){
     if(!key || !msgFotosPerfilOk()) return '';
     if(key === MSG.yo) return MSG.miFotoLocal || MSG.miFoto || '';
@@ -116463,7 +116515,7 @@ function lumiIncompleteSpeechReply(text){
   function msgRepintarFotos(){
     const root = MSG.root; if(!root) return;
     try{ if(typeof msgPerfilPintar === 'function') msgPerfilPintar(); }catch(e){}   // (R661)
-    if(MSG.con){ const nombre = msgNombre(MSG.con), av = root.querySelector('.msg-cab-av'); if(av) av.outerHTML = msgAvatar(MSG.con, nombre).replace('class="msg-av', 'class="msg-av msg-cab-av'); msgPintarChat(); const mi = root.querySelector('.msg-miembros'); if(mi && !mi.hidden) msgMiembrosAbrir(); }
+    if(MSG.con){ const nombre = msgNombreChat(MSG.con), av = root.querySelector('.msg-cab-av'); if(av) av.outerHTML = msgAvatar(MSG.con, nombre).replace('class="msg-av', 'class="msg-av msg-cab-av'); msgPintarChat(); const mi = root.querySelector('.msg-miembros'); if(mi && !mi.hidden) msgMiembrosAbrir(); }
     else msgPintarGente();
   }
   // la hoja: para 'yo' o para 'g:<id>' (el grupo)
@@ -116561,6 +116613,7 @@ function lumiIncompleteSpeechReply(text){
     MSG.root.appendChild(h);   // encima del perfil, en toda la pantalla
   }
   function msgContactoAbrir(key){
+    if(msgEsLumiKey(key)) return true;   // (3-dic) arriba en la plática de Lumi no se abre su perfil
     const p = msgK5Panel(); if(!p || !key || String(key).startsWith('g:') || key === 'todos') return false;
     p.dataset.k = key; p.hidden = false; msgContactoPintar();
     msgEstCargar(false).then(() => { if(p.dataset.k === key && !p.hidden) msgContactoPintar(); });
@@ -116736,9 +116789,10 @@ function lumiIncompleteSpeechReply(text){
   // un color por persona en los grupos (el mismo que su foto, más claro), como WhatsApp
   function msgColorDe(nombre){ let h = 0; for(const ch of String(nombre || '')) h = (h * 31 + ch.charCodeAt(0)) % 360; return document.body && document.body.classList.contains('rd-msgs') ? 'hsl(' + h + ',70%,34%)' : 'hsl(' + h + ',70%,68%)'; }   // (3-dic) en RD (blanco) el mismo color pero oscuro: se lee
   function msgFilaHtml(f, u){
+    if(msgEsLumiKey(f.key)) f = Object.assign({}, f, { name: 'Lumi' });   // (3-dic) la plática con Lumi
     const pin = msgFijMia(f.key), pinOf = msgFijOficina(f.key), grupo = msgEsGrupo(f.key);   // (Ancla) fijada arriba: el pin; la de la oficina, el pin con candado. (5-nov) el dueño: como WhatsApp, un MENSAJE fijado ya no le pone pin a la fila
     let pre = '';
-    if(u){ const mio = msgMio(u.ult);
+    if(u){ const mio = msgMio(u.ult) && !(typeof lbtEsLumi === 'function' && lbtEsLumi(u.ult));   // (3-dic) lo que dijo Lumi no lleva palomitas
       if(mio) pre = grupo ? 'Tú: ' : msgTicks(u.ult) + ' ';
       else if(grupo) pre = esc(u.ult.de_nombre) + ': '; }
     return '<div class="msg-fila" data-msg-con="' + esc(f.key) + '">' + msgAvatar(f.key, f.name)
@@ -116788,7 +116842,7 @@ function lumiIncompleteSpeechReply(text){
     pnl.querySelector('.msg-fila-nuevo-grupo').hidden = msgEsCasual() || !MSG.gruposOk || !!MSG.reenviar;
     const q = String(MSG.buscar || '').trim().toLowerCase();
     // al reenviar también salen los grupos y todo el equipo
-    const destinos = (MSG.reenviar ? (msgEsCasual() ? [] : [{ key: 'todos', name: 'Todo el equipo', sub: 'Todos los de la empresa' }]).concat(MSG.grupos.map(g => ({ key: 'g:' + g.id, name: g.nombre, sub: 'Grupo' }))) : []).concat(MSG.gente.map(p => ({ key: p.kind + ':' + p.id, name: p.name, sub: (p.kind === 't' ? 'Temporal' : 'Cuadrilla') + (p.telefono ? ' · ' + p.telefono : '') })));
+    const destinos = (MSG.reenviar ? (msgEsCasual() ? [] : [{ key: 'todos', name: 'Todo el equipo', sub: 'Todos los de la empresa' }]).concat(MSG.grupos.filter(msgGrupoEnLista).map(g => ({ key: 'g:' + g.id, name: g.nombre, sub: 'Grupo' }))) : []).concat(MSG.gente.map(p => ({ key: p.kind + ':' + p.id, name: p.name, sub: (p.kind === 't' ? 'Temporal' : 'Cuadrilla') + (p.telefono ? ' · ' + p.telefono : '') })));
     const gente = destinos.filter(p => !q || p.name.toLowerCase().includes(q)).sort((a, b) => (msgEsGrupo(b.key) - msgEsGrupo(a.key)) || a.name.localeCompare(b.name));
     pnl.querySelector('.msg-contactos').innerHTML = gente.length ? gente.map(p => '<div class="msg-fila" data-msg-con="' + esc(p.key) + '">' + msgAvatar(p.key, p.name) + '<div class="msg-fila-c"><div class="msg-fila-1"><span class="msg-n">' + esc(p.name) + '</span></div><div class="msg-fila-2"><span class="msg-s">' + esc(p.sub) + '</span></div></div></div>').join('') : (q ? '<p class="hint">Nadie se llama así.</p>' : '<div class="msg-vacio msg-vacio-gente"><i></i><b>Todavía no hay nadie más en tu equipo</b><small>Cuando el manager agregue a alguien, sale aquí para escribirle.</small></div>');
     msgReenvPintar();   // (16-nov) la persona escogida para reenviar sigue marcada al buscar
@@ -116798,7 +116852,7 @@ function lumiIncompleteSpeechReply(text){
     if(MSG.fijAvisoPend && root.getClientRects().length){ msgAvisoLista(MSG.fijAvisoPend); MSG.fijAvisoPend = null; }   // (Faro M) un fijado de más que se quitó solo: se dice al ver la lista
     const por = msgPorPlatica();
     // como WhatsApp: en la lista solo las pláticas que existen (más todo el equipo y los grupos); la gente nueva está en ✎ Nuevo chat
-    let filas = (msgEsCasual() ? [] : [{ key: 'todos', name: 'Todo el equipo' }]).concat(MSG.grupos.map(g => ({ key: 'g:' + g.id, name: g.nombre })));
+    let filas = (msgEsCasual() ? [] : [{ key: 'todos', name: 'Todo el equipo' }]).concat(MSG.grupos.filter(msgGrupoEnLista).map(g => ({ key: 'g:' + g.id, name: g.nombre })));
     for(const k of por.keys()) if(!filas.some(f => f.key === k)) filas.push({ key: k, name: msgNombre(k) });
     // (Ancla, Faro M) una fijada sin mensajes cargados (lo viejo ya no entra en los últimos 400) sale igual, "Sin mensajes", si la persona existe
     const fo = msgFijOrden();
@@ -116836,16 +116890,18 @@ function lumiIncompleteSpeechReply(text){
 // Short-lived URLs live in memory only and are isolated by account.
 function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=fn=>setTimeout(fn,20)}){
  let owner='',generation=0,timer=false,running=false;
- const cache=new Map(),pending=new Set(),failures=new Map(),reverse=new Map();
+ const cache=new Map(),pending=new Set(),failures=new Map(),reverse=new Map(),tries=new Map();
+ /* (3-dic) si falla, se vuelve a pedir sola: 3 s, 6 s, 12 s… (6 veces) */
+ function pmFallo(path,gen){const n=(tries.get(path)||0)+1;tries.set(path,n);const ms=Math.min(60000,3000*Math.pow(2,n-1));failures.set(path,now()+ms-100);if(n<=6)setTimeout(()=>{if(gen===generation)enqueue(path);},ms);}
  const placeholder=p=>'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=#private-message-'+encodeURIComponent(p);
- const sync=()=>{const next=scope();if(next!==owner){owner=next;generation++;cache.clear();pending.clear();failures.clear();reverse.clear();}return owner;};
+ const sync=()=>{const next=scope();if(next!==owner){owner=next;generation++;cache.clear();pending.clear();failures.clear();reverse.clear();tries.clear();}return owner;};
  function save(path,value,expiresIn){const old=cache.get(path);cache.set(path,{url:value,until:now()+Math.min(90000,Math.max(0,(Number(expiresIn)||0)*1000-15000))});reverse.set(value,path);reverse.set(placeholder(path),path);if(old&&old.url!==value)update(old.url,value);update(placeholder(path),value);}
  function enqueue(path){if((failures.get(path)||0)>now())return;pending.add(path);if(!timer&&!running){timer=true;schedule(flush);}}
  function url(path){path=String(path||'');if(!sync()||!path)return '';const hit=cache.get(path);if(hit&&hit.until>now())return hit.url;enqueue(path);return placeholder(path);}
  async function flush(){timer=false;if(running)return;sync();if(!owner||!pending.size)return;running=true;const gen=generation,paths=[...pending].slice(0,64);paths.forEach(p=>pending.delete(p));
   try{const result=await request(paths);sync();if(gen!==generation)return;const valid=new Map();for(const f of result.files||[])if(paths.includes(f.path)&&typeof f.url==='string'&&/^https:\/\//.test(f.url))valid.set(f.path,f.url);
-   for(const path of paths){const value=valid.get(path);if(value){save(path,value,result.expiresIn);}else failures.set(path,now()+5000);}
-  }catch{sync();if(gen===generation)for(const path of paths)failures.set(path,now()+5000);}
+   for(const path of paths){const value=valid.get(path);if(value){tries.delete(path);save(path,value,result.expiresIn);}else pmFallo(path,gen);}
+  }catch{sync();if(gen===generation)for(const path of paths)pmFallo(path,gen);}
   finally{running=false;if(pending.size&&!timer){timer=true;schedule(flush);}}
  }
  async function resolve(value){sync();let path=reverse.get(value);const prefix=placeholder('');if(!path&&value.startsWith(prefix))path=decodeURIComponent(value.slice(prefix.length));if(!path){if(/^(blob:|data:(image|audio)\/)/.test(value))return value;throw Error('Adjunto no válido');}
@@ -117247,7 +117303,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     root.querySelector('.msg-lista').hidden = true; root.querySelector('.msg-chat').hidden = false;
     // (R79) la plática abierta va a pantalla completa como WhatsApp (el CSS esconde lo de alrededor con :has(.en-chat))
     root.classList.add('en-chat'); if(root.closest('.casualpan')) window.scrollTo(0, 0);
-    const nombre = msgNombre(key); root.querySelector('.msg-con-nombre').textContent = nombre;
+    const nombre = msgNombreChat(key); root.querySelector('.msg-con-nombre').textContent = nombre;
     const av = root.querySelector('.msg-cab-av'); if(av) av.outerHTML = msgAvatar(key, nombre).replace('class="msg-av', 'class="msg-av msg-cab-av');
     const p = MSG.gente.find(x => (x.kind + ':' + x.id) === key), tel = p && p.telefono ? String(p.telefono).replace(/[^\d+]/g, '') : '';
     const g = msgGrupoDe(key);
@@ -117255,7 +117311,8 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       : g ? (g.miembros.map(x => String(x.nombre || '').trim().split(/\s+/)[0]).filter(Boolean).slice(0, 6).join(', ') + (g.miembros.length > 6 ? ' +' + (g.miembros.length - 6) : ''))
       : (p ? (p.kind === 't' ? msgEstEs('Temporal', 'Temp worker') : msgEstEs('Cuadrilla', 'Crew')) + (p.telefono ? ' · ' + p.telefono : '') : '');   // (3-dic) en inglés también
     const pm = root.querySelector('.msg-miembros'); if(pm) pm.hidden = true;
-    const a = root.querySelector('.msg-llamar'); if(tel){ a.hidden = false; a.href = 'tel:' + tel; } else { a.hidden = true; }
+    const a = root.querySelector('.msg-llamar'); if(tel && !msgEsLumiKey(key)){ a.hidden = false; a.href = 'tel:' + tel; } else { a.hidden = true; }
+    if(msgEsLumiKey(key)) root.querySelector('.msg-cab-s').textContent = msgEstEs('Tu asistente', 'Your assistant');   // (3-dic) Lumi, no él
     const ta = root.querySelector('.msg-texto'); if(ta) ta.style.height = '';
     // (fr-11) la raya de "N mensajes no leídos" donde empieza lo nuevo, como WhatsApp; la foto solo para los de cuenta y con el SQL corrido
     msgHcCerrar(); msgDeshacerQuitar(); msgDeslizarCerrar();   // (R103)
@@ -117296,7 +117353,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const dt = document.getElementById('doorMsgTitulo'); if(dt && root.closest('#doorMsgVelo')) dt.textContent = MSG_PESTANAS[p];
     const arch = !tapa && msgArchVista();   // (R103) la lista de Archivados: su cabecera con ‹ y la salida abajo
     q('.msg-lista-cab').hidden = tapa || arch;
-    const yb = q('.msg-yo-btn'); if(yb){ yb.hidden = !MSG.yo; if(!yb.hidden){ yb.querySelector('.msg-yo-av').innerHTML = msgAvatar(MSG.yo, msgMiNombre()); yb.classList.toggle('sin-foto', msgFotosPerfilOk() && !msgFotoPerfil(MSG.yo)); }   /* (R661) abre Mi perfil */ }   // (R86, fr-15)
+    const yb = q('.msg-yo-btn'); if(yb){ yb.hidden = !MSG.yo; if(!yb.hidden){ { const ya = yb.querySelector('.msg-yo-av'), h = msgAvatar(MSG.yo, msgMiNombre()); if(ya.__h !== h){ ya.__h = h; ya.innerHTML = h; } } yb.classList.toggle('sin-foto', msgFotosPerfilOk() && !msgFotoPerfil(MSG.yo)); }   /* (R661) abre Mi perfil */ }   // (R86, fr-15)
     const que = p === 'chats' ? 'Nuevo chat' : (p === 'grupos' && !msgEsCasual() && MSG.gruposOk ? 'Nuevo grupo' : (p === 'peticiones' && msgSoyOficina() ? 'Nuevo anuncio' : ''));
     const nb = q('.msg-nuevo-btn'); nb.classList.toggle('apagado', !que); if(que) nb.setAttribute('aria-label', que);
     q('.msg-buscar').hidden = !!MSG.grupoNuevo || (!tapa && p === 'peticiones') || arch;
@@ -117341,7 +117398,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   function msgPintarGrupos(){
     const root = MSG.root; if(!root) return; const box = root.querySelector('.msg-p-grupos'); if(!box) return;
     const por = msgPorPlatica(), q = String(MSG.buscar || '').trim().toLowerCase();
-    let filas = ((msgEsCasual() && !por.has('todos')) ? [] : [{ key: 'todos', name: 'Todo el equipo' }]).concat(MSG.grupos.map(g => ({ key: 'g:' + g.id, name: g.nombre })));
+    let filas = ((msgEsCasual() && !por.has('todos')) ? [] : [{ key: 'todos', name: 'Todo el equipo' }]).concat(MSG.grupos.filter(msgGrupoEnLista).map(g => ({ key: 'g:' + g.id, name: g.nombre })));
     if(q){ const qs = msgSinAcentos(q); filas = filas.filter(f => msgSinAcentos(f.name).includes(qs)); }
     const fo = msgFijOrden();   // (Ancla) los fijados (la oficina, luego los míos) primero, debajo de "Nuevo grupo"
     filas.sort((a, b) => { const ua = por.get(a.key), ub = por.get(b.key); return (msgFijRango(fo, a.key) - msgFijRango(fo, b.key)) || String(ub ? ub.ult.created_at : '').localeCompare(String(ua ? ua.ult.created_at : '')) || a.name.localeCompare(b.name); });
@@ -119260,7 +119317,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   function msgHcAbrir(tipo, key){
     const root = MSG.root; if(!root || !key) return; const h = root.querySelector('.msg-hc'); if(!h) return;
     if(tipo === 'grupo' && msgArchivada(key) && !msgFijMia(key)) tipo = 'acciones';   // (Faro M) archivado en Grupos: no se fija; la hoja ofrece Desarchivar
-    MSG.hc = { tipo, key }; MSG.hcAt = Date.now(); const nombre = msgNombre(key), arch = msgArchivada(key);
+    MSG.hc = { tipo, key }; MSG.hcAt = Date.now(); const nombre = msgNombreChat(key), arch = msgArchivada(key);
     let html = '<div class="msg-hoja-cab"><span class="msg-hoja-av">' + msgAvatar(key, nombre) + '</span><b class="msg-hoja-t" data-no-idioma>' + esc(nombre) + '</b></div>';
     if(tipo === 'confirmar') html += '<p class="msg-hc-q">¿Eliminar este chat?</p><p class="msg-hc-s">Solo se borra para usted. Los demás siguen viendo los mensajes.</p>'
       + '<button type="button" class="msg-hoja-op peligro" data-msg-hc="confirmar">' + MSG_ICO.basura + '<span>Eliminar chat</span></button>';
@@ -119729,7 +119786,10 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       // (R86, fr-15) la foto de perfil (tomada o escogida) y, si una foto no carga, quedan las iniciales
       const fotoPerfil = (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; const para = MSG.fotoPara; MSG.fotoPara = null; if(f && para) msgPonerFoto(f, para); };
       root.querySelector('.msg-foto-tomar-in').addEventListener('change', fotoPerfil); root.querySelector('.msg-foto-escoger-in').addEventListener('change', fotoPerfil);
-      root.addEventListener('error', (e) => { const t = e.target; if(t && t.classList && t.classList.contains('msg-av-img')) t.remove(); }, true);
+      root.addEventListener('error', (e) => { const t = e.target; if(!(t && t.classList && t.classList.contains('msg-av-img'))) return;
+        const src = t.getAttribute('src') || ''; if(/^https:\/\//.test(src) && !t.dataset.otraFirma){ t.dataset.otraFirma = '1';   // (3-dic) el enlace firmado venció: se pide otro una vez
+          msgPrivateMedia.resolve(src).then(u => { if(u && u !== src && t.isConnected) t.setAttribute('src', u); else t.remove(); }).catch(() => t.remove()); return; }
+        t.remove(); }, true);
       // (R82) la foto del reporte: se achica en el teléfono como las de la plática
       root.querySelector('.msg-pet-foto-in').addEventListener('change', async (e) => {
         const f = e.target.files && e.target.files[0]; e.target.value = ''; if(!f) return;
@@ -119925,7 +119985,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     et.forEach(([f, x]) => { const b = ch.querySelector('[data-voy="' + f + '"]'); if(b && b.textContent !== x) b.textContent = x; });
     const ta = root.querySelector('.msg-texto'), vacia = !ta || !String(ta.value || '').trim();
     const chat = root.querySelector('.msg-chat');
-    ch.hidden = !(voyPuede() && MSG.con && MSG.con !== 'todos' && chat && !chat.hidden && vacia && !MSG.editando && !MSG.grab);
+    ch.hidden = !(voyPuede() && MSG.con && MSG.con !== 'todos' && !(typeof msgEsLumiKey === 'function' && msgEsLumiKey(MSG.con)) && chat && !chat.hidden && vacia && !MSG.editando && !MSG.grab);   // (3-dic) con Lumi no
   }
   // la hoja de abajo: ¿a qué casa? (o ¿cuánto tarde?)
   function voyHojaCerrar(){ const h = document.getElementById('voyHoja'); if(h) h.remove(); }
@@ -121770,6 +121830,11 @@ html body.rd-msgs .msg-root .msg-b.in:not(.solo-foto):not(.stk-b):not(.voy) .msg
 html body.rd-msgs .msg-root .msg-pet-x{color:#3b4656} html body.rd-msgs .msg-root .msg-pet-acc .msg-pet-no{color:#c5221f}
 html body.rd-msgs .msg-root .voy-chips{gap:6px; padding:6px 8px 4px; overflow-x:auto !important}
 html body.rd-msgs .msg-root .voy-chips button{flex:1 0 auto !important; min-width:auto !important; padding:0 9px !important; gap:4px; font-size:clamp(12.5px, 3.45vw, 14.5px) !important}
+</style>
+<style id="msgAvLumi">.msg-av.msg-av-lumi{background:#06102a !important; padding:0; overflow:hidden} .msg-av.msg-av-lumi svg{display:block}</style>
+<style id="msgSinSeleccion">
+.msg-root .msg-acc-caja, .msg-root .msg-acc-caja *, .msg-root .msg-emojis, .msg-root .msg-emojis *, .msg-root .msg-reac, .msg-root .msg-reac *{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
+@media (hover: none){ .msg-root .msg-b, .msg-root .msg-b *{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none} }
 </style>
 </body>
 </html>
