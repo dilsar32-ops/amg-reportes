@@ -23452,7 +23452,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R719';
+  const APP_BUILD = '2026-12-04-R720';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -95568,8 +95568,24 @@ async function asCommercialQuote(order,texto){
 //     empresa: cuenta solo el mas nuevo.
 //  -  Nombre que no es de nadie, o que puede ser de dos: "nombre_dudoso".
 //     No se adivina. Va solo al resumen del dueno, nunca a un encargado.
-//  -  El mensaje al encargado da hechos (fecha en palabras, nombres, horas del
+  //  -  El mensaje al encargado da hechos (fecha en palabras, nombres, horas del
 //     reloj) y NUNCA dinero.
+//
+// NOMBRES Y HORAS DEL REPORTE (4-dic-2026, caso real del jueves 3: Lumi dijo que "Pedro" podia ser
+// Pedro o Pedro R, que "Raul" podia ser Raul o Raul, que "Matute" no era nadie, y no dijo claro que el
+// reporte de Raul empezaba a las 8:30 PM y terminaba a las 5:00 PM):
+//  -  Un nombre que es EXACTO (nombre completo o apodo, sin acentos) le gana a los que solo empiezan
+//     igual: "Pedro" es Pedro, no Pedro R.
+//  -  Tocayos con el mismo nombre exacto: gana el que tiene horas ese dia; si ninguno o los dos, el
+//     propio encargado del reporte; si sigue el empate, la cuenta sobre el temporal sin horas en los
+//     ultimos 30 dias (equipo[].reciente === false). Solo si nada de eso decide, es "nombre_dudoso".
+//  -  Apodos: equipo[].alias puede ser texto o lista. desdeFilas junta labor_alias (cuentas) con los
+//     apodos de labor_alias_extra (cuentas y temporales: los guarda el "Es el" del manager) y con
+//     persona_enlace junta al temporal con su cuenta (la misma persona).
+//  -  "hora_imposible": un turno que empieza en la tarde/noche y termina antes de esa hora, y que de
+//     noche no puede ser (mas de 18 h, como 8:30 PM a 5:00 PM): era de la manana (8:30 AM). Se compara
+//     con la hora de la manana y se dice. 9:00 PM a 12:30 AM si es de noche y vale como siempre. Va al
+//     encargado (tiene que corregir su reporte).
 //
 // DECISIONES DE ESTE ARCHIVO donde la regla no alcanzaba (13-nov-2026):
 //  a. A quien se le reclama "horas_sin_labor_log": si ese dia y empresa hay labor
@@ -95597,7 +95613,7 @@ const LumiCoincidencias = (function () {
   'use strict';
 
   var TOLERANCIA_DEFECTO = 15;
-  var ORDEN_TIPOS = ['apunto_de_mas', 'en_labor_log_sin_horas', 'falta_turno_en_medio', 'horas_sin_labor_log', 'nombre_dudoso'];
+  var ORDEN_TIPOS = ['hora_imposible', 'apunto_de_mas', 'en_labor_log_sin_horas', 'falta_turno_en_medio', 'horas_sin_labor_log', 'nombre_dudoso'];
   var DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -95659,6 +95675,21 @@ const LumiCoincidencias = (function () {
   }
   function suma(tramos) { return tramos.reduce(function (n, t) { return n + (t.fin - t.ini); }, 0); }
 
+  // (4-dic) Un turno que termina antes de empezar pasa la medianoche (9:00 PM a 12:30 AM). Pero si EMPIEZA
+  // en la tarde/noche y asi duraria mas de 18 h (8:30 PM a 5:00 PM), es un error del reporte: la entrada era
+  // de la manana (8:30 AM). Un turno que empieza en la manana y acaba de madrugada (6:00 AM a 3:00 AM) no se
+  // toca: hay turnos largos de verdad (eso lo ve "turno_largo").
+  var TURNO_NOCHE_MAX = 18 * 60;
+  function horaImposible(ini, fin) {
+    if (ini === null || fin === null || fin >= ini || ini < 720 || fin + 1440 - ini <= TURNO_NOCHE_MAX) return null;
+    return { corrige: 'de', ini: ini - 720, fin: fin };
+  }
+  var DIAS_RECIENTES = 30;
+  function diaNum(f) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(f == null ? '' : f));
+    return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null;
+  }
+
   // ---------- frases ----------
 
   function duracion(min) {
@@ -95689,11 +95720,14 @@ const LumiCoincidencias = (function () {
 
   function armarEquipo(equipo) {
     return (equipo || []).filter(function (p) { return p && p.id != null; }).map(function (p) {
-      var n = norm(p.nombre), a = norm(p.alias);
+      var n = norm(p.nombre);
+      // (4-dic) uno o varios apodos (labor_alias + los de labor_alias_extra)
+      var as = (Array.isArray(p.alias) ? p.alias : [p.alias]).map(norm).filter(function (x, i, arr) { return x && arr.indexOf(x) === i; });
       return {
         id: String(p.id), nombre: String(p.nombre || p.id), tipo: p.tipo || 'cuenta',
-        n: n, a: a, pal: n ? n.split(' ') : [],
-        nH: sinH(n), aH: sinH(a), palH: n ? sinH(n).split(' ').filter(Boolean) : []
+        n: n, as: as, pal: n ? n.split(' ') : [],
+        nH: sinH(n), asH: as.map(sinH), palH: n ? sinH(n).split(' ').filter(Boolean) : [],
+        reciente: p.reciente === true || p.reciente === false ? p.reciente : null
       };
     });
   }
@@ -95734,22 +95768,23 @@ const LumiCoincidencias = (function () {
       var w = conH ? sinH(clave) : clave;
       if (!w) continue;
       var palabras = w.split(' ');
+      // (4-dic) el nombre completo o un apodo EXACTO va primero: "Pedro" es Pedro aunque tambien haya un "Pedro R".
+      var exactos = eq.filter(function (p) { return (conH ? p.nH : p.n) === w || (conH ? p.asH : p.as).indexOf(w) >= 0; });
       var niveles;
       if (palabras.length === 1) {
-        // una palabra: nombre completo, apodo o nombre de pila, todo junto
-        niveles = [eq.filter(function (p) {
-          return (conH ? p.nH : p.n) === w || ((conH ? p.aH : p.a) && (conH ? p.aH : p.a) === w) || (conH ? p.palH : p.pal)[0] === w;
-        })];
+        // una palabra que no es nombre completo ni apodo: el nombre de pila
+        niveles = [exactos, eq.filter(function (p) { return (conH ? p.palH : p.pal)[0] === w; })];
       } else {
         niveles = [
-          eq.filter(function (p) { return (conH ? p.nH : p.n) === w || (conH ? p.aH : p.a) === w; }),
+          exactos,
           eq.filter(function (p) { return subsecuencia(palabras, conH ? p.palH : p.pal); }),
           eq.filter(function (p) { return conIniciales(palabras, conH ? p.palH : p.pal); })
         ];
       }
       for (var i = 0; i < niveles.length; i++) {
         if (niveles[i].length === 1) return { ok: true, persona: niveles[i][0] };
-        if (niveles[i].length > 1) return { ok: false, motivo: 'varios', candidatos: niveles[i] };
+        // exacto: los candidatos se llaman IGUAL (tocayos); el analisis puede desempatar con el dia
+        if (niveles[i].length > 1) return { ok: false, motivo: 'varios', candidatos: niveles[i], exacto: i === 0 };
       }
     }
     return { ok: false, motivo: 'nadie', candidatos: [] };
@@ -95780,7 +95815,7 @@ const LumiCoincidencias = (function () {
     if (r.ok) out = { personas: [r.persona] };
     else {
       var partes = r.motivo === 'nadie' ? buscarPartido(clave, eq) : null;
-      out = partes ? { personas: partes } : { dudoso: { motivo: r.motivo, candidatos: r.candidatos } };
+      out = partes ? { personas: partes } : { dudoso: { motivo: r.motivo, candidatos: r.candidatos, exacto: !!r.exacto } };
     }
     memo[clave] = out;
     return out;
@@ -95798,6 +95833,25 @@ const LumiCoincidencias = (function () {
     var porId = {};
     eq.forEach(function (p) { porId[p.id] = p; });
     var memo = {};
+
+    // (4-dic) TOCAYOS: el mismo nombre exacto en dos personas. Gana quien tiene horas ese dia; si ninguno o los
+    // dos, el propio encargado del reporte; si sigue el empate, la cuenta sobre el temporal sin horas recientes.
+    var conHoras = {};
+    (contrato.horas || []).forEach(function (h) {
+      if (h && h.persona_id != null) conHoras[String(h.persona_id) + '|' + String(h.fecha || soloFecha || '').slice(0, 10)] = true;
+    });
+    function desempatar(r, log) {
+      if (!r || !r.dudoso || r.dudoso.motivo !== 'varios' || !r.dudoso.exacto) return r;
+      var c = r.dudoso.candidatos;
+      var conH = c.filter(function (p) { return conHoras[p.id + '|' + log.fecha]; });
+      if (conH.length === 1) return { personas: [conH[0]], desempate: 'horas' };
+      var pool = conH.length ? conH : c;
+      var enc = pool.filter(function (p) { return log.encargado_id !== null && p.id === log.encargado_id; });
+      if (enc.length === 1) return { personas: [enc[0]], desempate: 'encargado' };
+      var cuentas = pool.filter(function (p) { return p.tipo !== 'temporal'; }), temps = pool.filter(function (p) { return p.tipo === 'temporal'; });
+      if (cuentas.length === 1 && temps.length && temps.every(function (p) { return p.reciente === false; })) return { personas: [cuentas[0]], desempate: 'cuenta' };
+      return r;
+    }
 
     // -- labor logs que cuentan: de la fecha, no devueltos, el mas nuevo por encargado --
     var elegidos = {}; // fecha|empresa|encargado -> log
@@ -95832,12 +95886,14 @@ const LumiCoincidencias = (function () {
       log.turnos = []; log.dudosos = {}; log.personas = {};
       (Array.isArray(log.crudo.turnos) ? log.crudo.turnos : []).forEach(function (t, i) {
         t = t || {};
-        var ini = minutos(t.de), fin = minutos(t.a);
-        if (ini !== null && fin !== null && fin < ini) fin += 1440; // fuera de alcance; no se rompe
+        var ini = minutos(t.de), fin = minutos(t.a), imp = horaImposible(ini, fin);
+        if (imp) { ini = imp.ini; fin = imp.fin; } // (4-dic) 8:30 PM a 5:00 PM -> 8:30 AM a 5:00 PM
+        else if (ini !== null && fin !== null && fin < ini) fin += 1440; // un turno que pasa de medianoche
         var valido = ini !== null && fin !== null && fin > ini;
-        var turno = { indice: i, de: hora(t.de), a: hora(t.a), ini: ini, fin: fin, valido: valido, ids: {}, dudoso: false };
+        var turno = { indice: i, de: imp ? reloj(ini) : hora(t.de), a: imp ? reloj(fin) : hora(t.a), ini: ini, fin: fin, valido: valido, ids: {}, dudoso: false,
+          imposible: imp ? { de: hora(t.de), a: hora(t.a), corrige: imp.corrige } : null };
         partirNombres(t.nombres).forEach(function (nm) {
-          var r = resolver(nm.clave, eq, memo);
+          var r = desempatar(resolver(nm.clave, eq, memo), log);
           if (r.personas) {
             r.personas.forEach(function (p) {
               turno.ids[p.id] = true;
@@ -95855,7 +95911,7 @@ const LumiCoincidencias = (function () {
       log.explicados = {};
       (Array.isArray(log.crudo.explicados) ? log.crudo.explicados : []).forEach(function (txt) {
         partirNombres(txt).forEach(function (nm) {
-          var r = resolver(nm.clave, eq, memo);
+          var r = desempatar(resolver(nm.clave, eq, memo), log);
           if (r.personas) r.personas.forEach(function (p) { log.explicados[p.id] = true; });
         });
       });
@@ -95917,6 +95973,19 @@ const LumiCoincidencias = (function () {
     Object.keys(grupos).sort().forEach(function (gk) {
       var g = grupos[gk];
       g.logs.sort(function (a, b) { return a.orden - b.orden; });
+
+      // (4-dic) un turno del reporte con una hora que no puede ser (8:30 PM a 5:00 PM)
+      g.logs.forEach(function (log) {
+        log.turnos.forEach(function (t) {
+          if (!t.imposible) return;
+          agregar('hora_imposible', g, null, log.encargado || 'encargado sin nombre', log, true, {
+            indice: t.indice, numero: t.indice + 1, total_turnos: log.turnos.length,
+            escrito: { de: t.imposible.de, a: t.imposible.a }, corrige: t.imposible.corrige,
+            corregida: { de: t.de, a: t.a },
+            turnos: [{ log_id: log.id, indice: t.indice, de: t.imposible.de, a: t.imposible.a }]
+          });
+        });
+      });
 
       // candidatos de nombres dudosos de este dia y empresa (decision d)
       var candidato = {};
@@ -96074,6 +96143,14 @@ const LumiCoincidencias = (function () {
     return t.length ? rangos(t) : '';
   }
 
+  // (4-dic) "El reporte de mudanza de Raul dice que empezaron 8:30 PM y terminaron 5:00 PM; seguramente era 8:30 AM."
+  function textoHoraImposible(d, sujeto, conNota) {
+    var e = d.escrito || {}, k = d.corregida || {};
+    var base = sujeto + ' dice' + (d.total_turnos > 1 ? ', en el turno ' + d.numero + ',' : '') + ' que empezaron ' + h12(e.de) + ' y terminaron ' + h12(e.a);
+    var era = d.corrige === 'a' ? k.a : k.de;
+    return base + '; seguramente era ' + h12(era) + '.' + (conNota ? ' Comparé las horas como si fuera ' + h12(era) + '.' : '');
+  }
+
   // Un renglon por hallazgo. "tu" = va dirigido al encargado; si no, habla del encargado en tercera persona.
   function renglon(h, tu) {
     var d = h.detalle, rep = nombreReporte(h.empresa), ht = horasTexto(d), tt = turnosTexto(d);
@@ -96098,6 +96175,7 @@ const LumiCoincidencias = (function () {
       if (!d.hay_labor_log) return h.persona + ' ' + que + ' y ese día no hay ningún ' + rep + '.';
       return h.persona + ' ' + que + ' y no aparece en ningún ' + rep + ' de ese día.';
     }
+    if (h.tipo === 'hora_imposible') return textoHoraImposible(d, tu ? 'Tu ' + rep : (h.encargado ? 'El ' + rep + ' de ' + h.encargado : 'El ' + rep), true);
     if (h.tipo === 'nombre_dudoso') {
       var c = (d.candidatos || []).map(function (x) { return x.persona; });
       return 'En ' + elReporte + ' dice "' + d.nombre_escrito + '"' + (tt ? ' (' + tt + ')' : '') +
@@ -96141,6 +96219,10 @@ const LumiCoincidencias = (function () {
     if (h.tipo === 'horas_sin_labor_log') {
       return ['✗ ' + quien + ': apuntó horas' + (horas ? ' ' + horas : '') + ' y no aparece en ningún turno de tu ' + rep + '.',
               '   → Si trabajó contigo, agrégalo y mándalo otra vez. Si no trabajó contigo, contéstame aquí con quién estuvo.'];
+    }
+    if (h.tipo === 'hora_imposible') {
+      return ['✗ ' + textoHoraImposible(d, 'Tu ' + rep, false),
+              '   → Corrige la hora en tu ' + rep + ' y mándalo otra vez.'];
     }
     if (h.tipo === 'nombre_dudoso') {
       var c = (d.candidatos || []).map(function (x) { return x.persona; });
@@ -96254,15 +96336,45 @@ const LumiCoincidencias = (function () {
   function desdeFilas(filas) {
     filas = filas || {};
     var equipo = [];
+    // (4-dic) persona_enlace = el temporal y la cuenta son la MISMA persona: el temporal no compite y sus horas son de la cuenta.
+    var cuentas = {}, enlace = {};
+    (filas.perfiles || []).forEach(function (p) { if (p && p.id != null) cuentas[String(p.id)] = true; });
+    (filas.enlaces || []).forEach(function (e) {
+      if (e && e.casual_worker_id != null && e.user_id != null && cuentas[String(e.user_id)]) enlace[String(e.casual_worker_id)] = String(e.user_id);
+    });
+    function quien(id) { id = String(id); return enlace[id] || id; }
+    // (4-dic) apodos de labor_alias_extra ({persona_kind, persona_id, alias}), de cuentas y de temporales
+    var apodos = {};
+    (filas.apodos || []).forEach(function (a) {
+      if (!a || a.persona_id == null || a.alias == null || !String(a.alias).trim()) return;
+      var k = quien(a.persona_id);
+      (apodos[k] || (apodos[k] = [])).push(String(a.alias).trim());
+    });
+    // (4-dic) recientes = filas {casual_worker_id, work_date} de los ultimos 30 dias: el temporal sin ninguna es "viejo"
+    var recientes = Array.isArray(filas.recientes) ? filas.recientes : null, f0 = diaNum(filas.fecha);
+    function reciente(id) {
+      if (!recientes || f0 === null) return undefined;
+      return recientes.some(function (r) {
+        var d = r ? diaNum(r.work_date) : null;
+        return d !== null && String(r.casual_worker_id) === id && d <= f0 && d >= f0 - DIAS_RECIENTES;
+      });
+    }
     (filas.perfiles || []).forEach(function (p) {
       if (!p || p.id == null) return;
       var o = { id: String(p.id), nombre: String(p.full_name || p.name || '').trim(), tipo: 'cuenta' };
-      if (p.labor_alias && String(p.labor_alias).trim()) o.alias = String(p.labor_alias).trim();
+      var al = [];
+      if (p.labor_alias && String(p.labor_alias).trim()) al.push(String(p.labor_alias).trim());
+      al = al.concat(apodos[o.id] || []);
+      if (al.length) o.alias = al.length === 1 ? al[0] : al;
       equipo.push(o);
     });
     (filas.temporales || []).forEach(function (t) {
-      if (!t || t.id == null) return;
-      equipo.push({ id: String(t.id), nombre: String(t.name || t.full_name || '').trim(), tipo: 'temporal' });
+      if (!t || t.id == null || enlace[String(t.id)]) return;
+      var o = { id: String(t.id), nombre: String(t.name || t.full_name || '').trim(), tipo: 'temporal' };
+      if (apodos[o.id]) o.alias = apodos[o.id];
+      var rc = reciente(o.id);
+      if (rc !== undefined) o.reciente = rc;
+      equipo.push(o);
     });
     var eq = armarEquipo(equipo.filter(function (p) { return p.tipo === 'cuenta'; }));
     var porId = {};
@@ -96319,7 +96431,7 @@ const LumiCoincidencias = (function () {
     (filas.casual_hours || []).forEach(function (r) {
       if (!r || r.casual_worker_id == null || !r.work_date) return;
       var e = hora(r.clock_in), s = hora(r.clock_out), rep = Number(r.reported_hours);
-      var fila = { persona_id: String(r.casual_worker_id), fecha: String(r.work_date).slice(0, 10), empresa: empresaDe(r.work_kind), entrada: null, salida: null };
+      var fila = { persona_id: quien(r.casual_worker_id), fecha: String(r.work_date).slice(0, 10), empresa: empresaDe(r.work_kind), entrada: null, salida: null };
       if (e && s) { fila.entrada = e; fila.salida = s; }
       else if (r.reported_hours != null && isFinite(rep) && rep > 0) fila.minutos = Math.round(rep * 60);
       else return;
@@ -96341,6 +96453,22 @@ const LumiCoincidencias = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LumiCoincidencias;
+
+// (4-dic-2026) Lo que el motor necesita para no confundir nombres (caso del jueves 3: Pedro, Raul y Matute):
+// los apodos guardados (labor_alias_extra, los guarda el «Sí, es él» del manager), los temporales que son la misma
+// persona que una cuenta (persona_enlace) y las horas de temporales de los últimos 30 días (para saber cuál es el
+// temporal viejo entre dos tocayos). Solo LEE. Lo que no se pueda leer se queda fuera y la revisión sigue como antes.
+async function lumiRevisionNombresExtra(owner, fecha) {
+  const co = '&company_id=eq.' + encodeURIComponent(SES.company_id);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(fecha || ''));
+  const desde = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] - 30)).toISOString().slice(0, 10) : null;
+  const leer = function (p, siFalla) { return p.then(function (x) { return Array.isArray(x) ? x : siFalla; }, function () { return siFalla; }); };
+  const [apodos, enlaces, recientes] = await Promise.all([
+    leer(lumiBasicGet('/rest/v1/labor_alias_extra?select=persona_kind,persona_id,alias' + co + '&limit=2000', owner), []),
+    leer(lumiBasicGet('/rest/v1/persona_enlace?select=casual_worker_id,user_id' + co + '&limit=2000', owner), []),
+    desde ? leer(lumiBasicAll('/rest/v1/casual_hours?select=id,casual_worker_id,work_date' + co + '&work_date=gte.' + desde + '&work_date=lte.' + encodeURIComponent(fecha), owner), null) : Promise.resolve(null)]);
+  return { apodos: apodos, enlaces: enlaces, recientes: recientes };   // recientes null = no se supo (no se usa)
+}
 
 // (13-nov-2026) "revisa si coinciden los labor logs de ayer", "¿qué no coincide?", "haz la revisión de hoy".
 // Solo dice de qué día; la revisión la hace el motor de arriba con los datos de la app.
@@ -97838,8 +97966,10 @@ function lumiIncompleteSpeechReply(text){
             lumiBasicAll('/rest/v1/labor_logs?select=*'+co+'&log_date=eq.'+f,owner),
             lumiBasicAll('/rest/v1/time_entries?select=id,user_id,work_date,clock_in,clock_out,work_kind'+co+'&work_date=eq.'+f,owner),
             lumiBasicAll('/rest/v1/casual_hours?select=*'+co+'&work_date=eq.'+f,owner)]);
+          const ex=await lumiRevisionNombresExtra(owner,rev.fecha);   // (4-dic) apodos, enlaces y temporales recientes
           const r=LumiCoincidencias.analizar(LumiCoincidencias.desdeFilas({fecha:rev.fecha,tolerancia_min:15,
-            perfiles:perfiles.filter(p=>p.status!=='removed'),temporales:temporales.filter(p=>p.status!=='removed'),labor_logs:await huLogsParaLumi(logs,rev.fecha,rev.fecha),time_entries:horas,casual_hours:horasT}));
+            perfiles:perfiles.filter(p=>p.status!=='removed'),temporales:temporales.filter(p=>p.status!=='removed'),labor_logs:await huLogsParaLumi(logs,rev.fecha,rev.fecha),time_entries:horas,casual_hours:horasT,
+            apodos:ex.apodos,enlaces:ex.enlaces,recientes:ex.recientes}));
           window.__lumiRevision={at:Date.now(),fecha:rev.fecha,resultado:r};
           const n=r.hallazgos.length,m=r.mensajes.length;
           // A QUIÉN SÍ SE LE PUEDE MANDAR: encargados con cuenta (o temporales), que no sea el propio dueño, y que no se les
@@ -100784,8 +100914,10 @@ function lumiIncompleteSpeechReply(text){
       lumiBasicAll('/rest/v1/labor_logs?select=*' + co + '&log_date=eq.' + f, owner),
       lumiBasicAll('/rest/v1/time_entries?select=id,user_id,work_date,clock_in,clock_out,work_kind' + co + '&work_date=eq.' + f, owner),
       lumiBasicAll('/rest/v1/casual_hours?select=*' + co + '&work_date=eq.' + f, owner)]);
+    const ex = await lumiRevisionNombresExtra(owner, fecha);   // (4-dic) apodos, enlaces y temporales recientes
     const r = LumiCoincidencias.analizar(LumiCoincidencias.desdeFilas({ fecha: fecha, tolerancia_min: 15,
-      perfiles: perfiles.filter(function(p){ return p.status !== 'removed'; }), temporales: temporales.filter(function(p){ return p.status !== 'removed'; }), labor_logs: await huLogsParaLumi(logs, fecha, fecha), time_entries: horas, casual_hours: horasT }));
+      perfiles: perfiles.filter(function(p){ return p.status !== 'removed'; }), temporales: temporales.filter(function(p){ return p.status !== 'removed'; }), labor_logs: await huLogsParaLumi(logs, fecha, fecha), time_entries: horas, casual_hours: horasT,
+      apodos: ex.apodos, enlaces: ex.enlaces, recientes: ex.recientes }));
     const idsC = new Set(perfiles.map(function(p){ return String(p.id); })), idsT = new Set(temporales.map(function(p){ return String(p.id); }));
     const claveDe = function(x){ return [x.fecha, x.empresa, x.log_id || '', x.encargado_id || ''].join('|'); };
     return { r: r, claveDe: claveDe, idsC: idsC, idsT: idsT };
