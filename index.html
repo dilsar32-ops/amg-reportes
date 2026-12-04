@@ -23510,7 +23510,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R729';
+  const APP_BUILD = '2026-12-04-R730';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -68324,7 +68324,32 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   // ---------- session ----------
   let SES = (()=>{ try{ return JSON.parse(localStorage.getItem('ses')||'null'); }catch(e){ return null; } })();
-  const saveSes = () => { try{ (typeof lsGuardarConSitio === 'function' ? lsGuardarConSitio : (k, v) => localStorage.setItem(k, v))('ses', JSON.stringify(SES)); }catch(e){} };   // (R103) teléfono lleno: los mensajes guardados se sueltan primero
+  // (4-dic-2026) LA OTRA VENTANA. "Lumi se sale de sesión sola y no vuelve a entrar." La app de la Mac tiene DOS páginas (la plática y
+  // la ventana de trabajo) con el mismo almacén, y las dos leen este mismo 'ses' (pasa igual con dos pestañas en la compu). Supabase
+  // cambia la llave de renovar cada vez que se usa: si una página renueva y la otra se queda con la llave vieja en memoria, a la hora
+  // la otra renueva con esa llave ya gastada, el servidor lo toma como robo, anula la sesión entera y las dos quedan afuera.
+  // Ahora: antes de renovar se mira lo guardado; si otra página de la MISMA cuenta ya renovó, se toman sus llaves y no se llama al
+  // servidor. SES_RT_SINCRO es la llave que esta página vio guardada la última vez (para no pisar una más nueva con una vieja) y
+  // SES_RT_ADOPTADA la que tomó de otra página (si esa también venció, se renueva con el servidor).
+  let SES_RT_SINCRO = SES && SES.refresh_token, SES_RT_ADOPTADA = null;
+  function sesIat(t){ try{ const p = String(t || '').split('.')[1]; if(!p) return 0; return +(JSON.parse(atob(p.replace(/-/g, '+').replace(/_/g, '/'))).iat) || 0; }catch(e){ return 0; } }
+  function sesAdoptar(){
+    if(!SES || !SES.user_id) return false;
+    let g = null; try{ g = JSON.parse(localStorage.getItem('ses') || 'null'); }catch(e){ return false; }
+    if(!g || g.user_id !== SES.user_id || !g.access_token || !g.refresh_token || g.refresh_token === SES.refresh_token) return false;
+    const gi = sesIat(g.access_token), mi = sesIat(SES.access_token);
+    if(gi && mi && gi < mi) return false;   // lo guardado es MÁS VIEJO que lo de esta página (la escribió una página atrasada): no se toma
+    SES.access_token = g.access_token; SES.refresh_token = g.refresh_token;
+    SES_RT_SINCRO = SES_RT_ADOPTADA = g.refresh_token;
+    return true;
+  }
+  // (4-dic-2026) Al guardar (perfil, empresa, códigos: cada 2 min) primero se toman las llaves que otra página haya dejado: si no,
+  // esta página escribía encima su llave vieja y la siguiente renovación salía con una llave gastada. Una guardada de rutina tampoco
+  // pisa la sesión de OTRA cuenta que otra página dejó guardada.
+  const saveSes = () => { try{ if(SES && SES.refresh_token && SES.refresh_token === SES_RT_SINCRO && !sesAdoptar()){ let g = null; try{ g = JSON.parse(localStorage.getItem('ses') || 'null'); }catch(e){} if(g && g.user_id && SES.user_id && g.user_id !== SES.user_id) return; } (typeof lsGuardarConSitio === 'function' ? lsGuardarConSitio : (k, v) => localStorage.setItem(k, v))('ses', JSON.stringify(SES)); SES_RT_SINCRO = SES && SES.refresh_token; }catch(e){} };   // (R103) teléfono lleno: los mensajes guardados se sueltan primero
+  // (4-dic-2026) Otra página guardó la sesión (renovó): sus llaves se toman al momento. Si la BORRÓ, aquí no se hace nada: esta página
+  // sigue con la suya hasta que el servidor diga que ya no sirve.
+  try{ window.addEventListener('storage', e => { try{ if(e && e.key === 'ses' && e.newValue) sesAdoptar(); }catch(x){} }); }catch(e){}
   const signedIn = () => !!(SES && SES.access_token && SES.company_id);
   // (fr-29, 12-nov-2026, el dueño) MANAGER POR EMPRESA. profiles.manager_de dice de qué empresa es manager: 'todo' (las dos, como
   // siempre), 'mudanza' (solo AMG Moving) o 'restauracion' (solo Restoration Doctor). El de UNA sola empresa es un trabajador normal
@@ -68375,11 +68400,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // and the app looks broken when the real fix is to sign in again.
   let expiredShown = false;
   function sessionExpired(){
+    // (4-dic-2026) LA OTRA VENTANA: si otra página de esta cuenta acaba de renovar, se toma su llave y nadie sale. Y lo guardado solo
+    // se borra si es la misma llave que falló (o si no hay nada): nunca la sesión que otra página acaba de renovar. Si lo guardado es
+    // de OTRA cuenta, se deja, pero sí sale el aviso de «Su sesión venció».
+    if(!expiredShown && sesAdoptar()) return;
     clearSkipSteps();
     if(expiredShown) return;
     expiredShown = true;
+    const fallo = SES && SES.refresh_token, yo = SES && SES.user_id;
+    let guardada = null; try{ guardada = JSON.parse(localStorage.getItem('ses') || 'null'); }catch(e){}
+    const borrar = !guardada || !guardada.refresh_token || guardada.refresh_token === fallo;
+    const ajena = !borrar && !!yo && guardada.user_id !== yo;
     SES = null;
-    try{ localStorage.removeItem('ses'); }catch(e){}
+    if(borrar){ try{ localStorage.removeItem('ses'); }catch(e){} }
     document.body.classList.remove('mgr','is-mgr');
     // A shared device can go straight from one manager's session expiring to
     // a different manager signing in, with no page reload in between - a
@@ -68392,7 +68425,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // Un reload suelta SIDE y todo lo medio escrito, igual que Cerrar sesion;
     // boot vuelve a mostrar la puerta con el aviso.
     try{ saveDraft(); }catch(e){}
-    try{ sessionStorage.setItem('expiredMsg','1'); }catch(e){}
+    try{ if(borrar || ajena) sessionStorage.setItem('expiredMsg','1'); }catch(e){}   // (4-dic-2026) otra llave de esta cuenta: se entra con esa, sin aviso; otra cuenta: con aviso
     location.reload();
   }
 
@@ -68493,34 +68526,71 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   async function authFetch(path, opts){
     try{ const alt = await mgrDeDesvio(path, opts); if(alt) return alt; }catch(e){}
-    const res = await fetchConLimite(path, opts);
+    const llaveAntes = SES && SES.refresh_token;   // (4-dic-2026) con qué llave salió esta llamada
+    let res = await fetchConLimite(path, opts);
     if(res.status !== 401) return res;
-    if(!(SES && SES.refresh_token)){ sessionExpired(); return res; }
-    // (12-nov, revision) Se saca a la persona SOLO si el servidor dice que su llave ya no sirve (400/401/403). Con servidor ocupado
-    // o caido (429, 5xx) o sin senal se queda donde esta: antes cualquier tropiezo la mandaba a la puerta a media jornada.
-    let st = 0; try{ st = await renovarSesion(); }catch(e){ st = 0; }
-    if(st === 400 || st === 401 || st === 403){ sessionExpired(); return res; }
-    if(st !== 200 || !SES) return res;
-    opts = opts || {};
-    opts.headers = Object.assign({}, opts.headers, {'Authorization':'Bearer '+SES.access_token});
-    return fetchConLimite(path, opts);
+    // (4-dic-2026) Hasta DOS vueltas: si la renovación solo tomó la llave que otra página ya había renovado (sin servidor) y esa también
+    // venció, la segunda vuelta sí renueva con el servidor. Con una renovación normal es una sola vuelta, como antes. La segunda vuelta
+    // se decide con la llave con la que salió el reintento: si mientras tanto otra llamada ya renovó, solo se reintenta con la nueva.
+    let llave = llaveAntes;
+    for(let vuelta = 0; vuelta < 2; vuelta++){
+      if(!(SES && SES.refresh_token)){ sessionExpired(); return res; }
+      // (12-nov, revision) Se saca a la persona SOLO si el servidor dice que su llave ya no sirve (400/401/403). Con servidor ocupado
+      // o caido (429, 5xx) o sin senal se queda donde esta: antes cualquier tropiezo la mandaba a la puerta a media jornada.
+      let st = 0; try{ st = await renovarSesion(llave); }catch(e){ st = 0; }
+      if(st === 400 || st === 401 || st === 403){ sessionExpired(); return res; }
+      if(st !== 200 || !SES) return res;
+      llave = SES.refresh_token; const adoptada = llave === SES_RT_ADOPTADA;
+      opts = opts || {};
+      opts.headers = Object.assign({}, opts.headers, {'Authorization':'Bearer '+SES.access_token});
+      res = await fetchConLimite(path, opts);
+      if(res.status !== 401 || !SES || !adoptada) return res;
+    }
+    return res;
   }
   // UNA sola renovacion a la vez: al abrir salen muchas llamadas juntas y cada una pedia la suya con la misma llave (la segunda ya
   // llegaba con una llave gastada y el servidor podia anular la sesion). Todas esperan la misma.
+  // (4-dic-2026) LA OTRA VENTANA: tampoco entre páginas. 'vieja' es la llave con la que salió la llamada que recibió el 401: si al
+  // entrar al candado esta página ya tiene otra (la renovó otra página), se reintenta con esa y no se llama al servidor.
   let RENOVANDO = null;
-  function renovarSesion(){
+  function renovarSesion(vieja){
     if(RENOVANDO) return RENOVANDO;
-    RENOVANDO = (async () => {
-      const llave = SES && SES.refresh_token; if(!llave) return 401;
-      const r = await fetchConLimite('/auth/v1/token?grant_type=refresh_token', { method:'POST',
-        headers:{'apikey':CLOUD.key,'Content-Type':'application/json'}, body: JSON.stringify({ refresh_token: llave }) });
-      if(!r.ok) return r.status;
-      const d = await r.json();
-      if(!SES || !d || !d.access_token) return 0;
-      SES.access_token = d.access_token; SES.refresh_token = d.refresh_token; saveSes();
-      return 200;
-    })().finally(() => { RENOVANDO = null; });
+    if(vieja === undefined) vieja = SES && SES.refresh_token;
+    RENOVANDO = sesConCandado(espero => renovarAdentro(vieja, espero)).finally(() => { RENOVANDO = null; });
     return RENOVANDO;
+  }
+  async function renovarAdentro(vieja, espero){
+    const yaRenovo = () => !!(vieja && SES && SES.refresh_token && SES.refresh_token !== vieja);
+    sesAdoptar();
+    // Si hubo que esperar el candado, otra página acaba de renovar y lo que guardó puede tardar unos milisegundos en verse aquí
+    // (se vio en la prueba): se mira cada 25 ms, hasta medio segundo, antes de llamar al servidor.
+    for(let k = 0; espero > 20 && k < 20 && !yaRenovo(); k++){ await new Promise(r => setTimeout(r, 25)); sesAdoptar(); }
+    if(yaRenovo()) return 200;
+    const llave = SES && SES.refresh_token; if(!llave) return 401;
+    const r = await fetchConLimite('/auth/v1/token?grant_type=refresh_token', { method:'POST',
+      headers:{'apikey':CLOUD.key,'Content-Type':'application/json'}, body: JSON.stringify({ refresh_token: llave }) });
+    if(!r.ok){
+      // (4-dic-2026) Antes de sacar a nadie por un 400/401/403 se vuelve a mirar: si otra página renovó en ese mismo momento, se usa su llave.
+      if((r.status === 400 || r.status === 401 || r.status === 403) && (sesAdoptar() || (SES && SES.refresh_token && SES.refresh_token !== llave))) return 200;
+      return r.status;
+    }
+    const d = await r.json();
+    if(!SES || !d || !d.access_token) return 0;
+    SES.access_token = d.access_token; SES.refresh_token = d.refresh_token; SES_RT_ADOPTADA = null; saveSes();
+    return 200;
+  }
+  // (4-dic-2026) UN SOLO CANDADO PARA TODAS LAS PÁGINAS (Web Locks, Safari 15.4+): mientras una renueva, la otra espera y al entrar
+  // vuelve a mirar lo guardado. Sin candado (navegador viejo) se sigue como antes. Si en 8 s no se consigue (otra página dormida con
+  // él), se renueva sin él: menos que los 10 s de gracia de Supabase, para que la llave todavía valga si la otra ya renovó.
+  function sesConCandado(fn){
+    const L = (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks : null;
+    if(!L) return fn(0);
+    let adentro = false, corte = null, reloj = 0; const pedido = Date.now();
+    try{ if(typeof AbortController !== 'undefined'){ corte = new AbortController(); reloj = setTimeout(() => { try{ corte.abort(); }catch(e){} }, 8000); } }catch(e){ corte = null; }
+    let p;
+    try{ p = L.request('amg-ses-renovar', corte ? { signal: corte.signal } : {}, () => { adentro = true; clearTimeout(reloj); return fn(Date.now() - pedido); }); }
+    catch(e){ clearTimeout(reloj); return fn(0); }
+    return p.catch(e => { clearTimeout(reloj); if(!adentro) return fn(0); throw e; });
   }
   // TIEMPO LIMITE (regla 4): una llamada a la base que no trae el suyo se corta a los 30 s, para que ningun boton se quede en
   // "Guardando…" para siempre con mala senal. No toca las subidas de archivos, ni las funciones (PDF, CompanyCam), ni a quien ya trae su limite.
@@ -68539,11 +68609,20 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
                 'Authorization':'Bearer '+(tk || CLOUD.key) },
       body: JSON.stringify(body||{})
     });
+    const llaveAntes = (token && SES && token === SES.access_token) ? SES.refresh_token : null;   // (4-dic-2026) con qué llave salió
     let res = await manda(token);
     // (3-dic, authPostRenueva) la llave de la sesión venció (dura 1 h): se renueva una vez y se vuelve a mandar
-    if(res.status === 401 && token && SES && token === SES.access_token && SES.refresh_token){
-      let st = 0; try{ st = await renovarSesion(); }catch(e){ st = 0; }
-      if(st === 200 && SES && SES.access_token && SES.access_token !== token) res = await manda(SES.access_token);
+    if(res.status === 401 && llaveAntes && SES && SES.refresh_token){
+      let st = 0; try{ st = await renovarSesion(llaveAntes); }catch(e){ st = 0; }
+      if(st === 200 && SES && SES.access_token && SES.access_token !== token){
+        const tk2 = SES.access_token, rt2 = SES.refresh_token, adoptada = rt2 === SES_RT_ADOPTADA;
+        res = await manda(tk2);
+        // (4-dic-2026) la llave tomada de la otra página también venció: una vuelta más, ahora sí con el servidor
+        if(res.status === 401 && adoptada && SES){
+          st = 0; try{ st = await renovarSesion(rt2); }catch(e){ st = 0; }
+          if(st === 200 && SES && SES.access_token && SES.access_token !== tk2) res = await manda(SES.access_token);
+        }
+      }
     }
     const txt = await res.text();
     let data = null; try{ data = txt ? JSON.parse(txt) : null; }catch(e){}
