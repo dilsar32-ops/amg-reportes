@@ -23338,7 +23338,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-03-R698';
+  const APP_BUILD = '2026-12-03-R699';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -111025,11 +111025,12 @@ function lumiIncompleteSpeechReply(text){
   function rdmtFrRutas(RE, d){
     try{
       if(!rdmtSoyJefe() || !(RDMT.fotos || []).length || !d) return;
-      const porRuta = RE.map(e => rdmtCasasDe(d.trabajos, e.paradas)), cuenta = new Map();
+      const porRuta = RE.map(e => rdmtCasasDe(d.trabajos, e.paradas)), cuenta = new Map(), nueva = new Map();
       porRuta.forEach(ws => ws.forEach(w => cuenta.set(w.k, (cuenta.get(w.k) || 0) + 1)));
+      porRuta.forEach((ws, i) => ws.forEach(w => { const j = nueva.get(w.k); if(j == null || (+RE[i].at || 0) > (+RE[j].at || 0)) nueva.set(w.k, i); }));   // (R699) en dos rutas: la más nueva
       d.seguir = d.seguir || []; d.gruposTodos = d.gruposTodos || [];
       RE.forEach((e, i) => {
-        const fs = porRuta[i].filter(w => cuenta.get(w.k) === 1 && cliPuntoOk(w.lat, w.lng)).map(w => ({ w, f: rdmtFotosDe(w) })).filter(x => x.f && x.f.enCasa && (x.f.ultima || x.f.primera));
+        const fs = porRuta[i].filter(w => (cuenta.get(w.k) === 1 || nueva.get(w.k) === i) && cliPuntoOk(w.lat, w.lng)).map(w => ({ w, f: rdmtFotosDe(w) })).filter(x => x.f && x.f.enCasa && (x.f.ultima || x.f.primera));
         if(!fs.length) return;
         if(!e.gid){ e.gid = 'f:' + e.key; if(!d.gruposTodos.some(g => g.id === e.gid)) d.gruposTodos.push({ id: e.gid, nombre: rdmtCorto(e.nombre || e.para || '') || rdmtT('Ruta'), color: '', foto: true }); }
         let s = d.seguir.find(x => x && x.gid === e.gid);
@@ -111417,13 +111418,22 @@ function lumiIncompleteSpeechReply(text){
       if(RDMT_LO.cache && RDMT_LO.cache.firma === firma) return RDMT_LO.cache.out;
       const esRuta = m => m && !m.borrado_at && (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(z => z && z.tipo === 'ruta' && String(z.fecha) === hoy);
       const conHoy = new Set(lista.filter(esRuta).map(m => typeof rdmtDestDeMsg === 'function' ? rdmtDestDeMsg(m) : '').filter(Boolean));
+      // (R699) quién ya tiene ruta HOY, también por su grupo (y el grupo, por su gente), y las casas que hoy ya van en una ruta
+      const grs = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []), gente = id => { const g = grs.find(y => y && String(y.id) === id); return g ? (g.miembros || []).map(x => x && String(x.user_id || '')).filter(Boolean) : []; };
+      const tieneHoy = k => { if(conHoy.has(k)) return true; const o = typeof rdmtDestObj === 'function' ? rdmtDestObj(k) : null; if(!o) return false;
+        if(o.t === 'c') return grs.some(g => g && conHoy.has('g:' + g.id) && gente(String(g.id)).includes(o.id));
+        if(o.t === 'g') return gente(o.id).some(u => conHoy.has('c:' + u));
+        return false; };
+      const casasHoy = new Set(); lista.filter(esRuta).forEach(m => { const z = esRuta(m); (Array.isArray(z.paradas) ? z.paradas : []).forEach(p => { if(p && p.k) casasHoy.add(String(p.k)); }); });
       const extra = [];
       RDMT_LO.sigue = new Map();
       (RDMT_LO.ultimas || []).forEach(u => {
         const m = { id: String(u.id), de_user_id: u.de_user_id || null, de_nombre: u.de_nombre || '', para_user_id: u.para_user_id || null, para_grupo_id: u.para_grupo_id || null,
           para_casual_id: null, para_todos: false, para_nombre: u.para_nombre || '', created_at: String(u.created_at || ''), texto: '' };
-        const k = rdmtDestDeMsg(m); if(!k || conHoy.has(k)) return;
+        const k = rdmtDestDeMsg(m); if(!k || tieneHoy(k)) return;   // (R699) ya tiene ruta hoy (directa o por su grupo)
         const a = Object.assign({}, u.ruta, { fecha: hoy, sigue: String(u.ruta.fecha || '') }); delete a.cambio; delete a.pasada; delete a.modo;
+        if(Array.isArray(a.paradas)) a.paradas = a.paradas.filter(p => !(p && p.k && casasHoy.has(String(p.k))));   // (R699) la casa que hoy ya va en otra ruta, se queda allá
+        if(!Array.isArray(a.paradas) || !a.paradas.length) return;
         try{ if(typeof rdmtOrdenCorto === 'function' && Array.isArray(a.paradas) && a.paradas.length > 1){   // (R676) de nuevo, el orden más corto
           const con = a.paradas.filter(p => p && cliPuntoOk(p.lat, p.lng)), sin = a.paradas.filter(p => !(p && cliPuntoOk(p.lat, p.lng)));
           a.paradas = rdmtOrdenCorto(RDMT.bodega, con).concat(sin); } }catch(e){}
