@@ -23368,7 +23368,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R704';
+  const APP_BUILD = '2026-12-04-R705';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -92115,8 +92115,14 @@ async function lumiLoadRoutes(owner){
 }
 function lumiResolveCompose(command,rows,owner){
  if(!command||!['partial','draft'].includes(command.kind)||!command.query||command.key)return command;
+ // (R705, 4-dic) Workspace tiene su propio directorio: un chat recordado que solo CONTIENE el nombre no decide a quién va.
+ // «Mándale a Anderson por Workspace» se iba al grupo «Team Anderson» aunque Anderson tiene cuenta. Ahora, sin un chat recordado
+ // con el MISMO nombre, lo decide el directorio de Mensajes (gana el nombre exacto; si hay varios, pide el nombre completo).
+ const q=lumiRouteNorm(command.query),exact=x=>lumiRouteNorm(x.query)===q;
+ if(command.app==='workspace'){const w=lumiRouteResolve((rows||[]).filter(exact),command.query,owner,'workspace');return w&&!w.ambiguous?{...command,query:w.query,app:w.app,key:w.key||null}:command;}
  const r=lumiRouteResolve(rows,command.query,owner,command.app);
  if(r?.ambiguous)return {...command,kind:'partial',query:'',app:'',key:null,text:command.text||'',choices:r.matches};
+ if(r&&r.app==='workspace'&&!exact(r))return command;   // sin decir la app: se pregunta por dónde (nunca se adivina el canal por el nombre)
  return r?{...command,query:r.query,app:r.app,key:r.key||null}:command;
 }
 function lumiComposeInput(input){
@@ -95178,12 +95184,16 @@ async function asComposeMessage(command,texto){
   if(d.app==='workspace'){
    if(lumiPrivatePayrollReply(d.text))throw Error('No comparto cantidades ni detalles de pagos de trabajadores en Workspace. Puedo confirmar si hay saldo pendiente, sin indicar el monto.');
    await asMsgDatos();if(owner!==SES.user_id+'|'+SES.company_id||!AS.abierto)throw Error('La sesión cambió.');
-   const recipient=d.key?asMsgCandidatos().find(x=>x.key===d.key):await asMsgResolver(asMsgNorm(d.query).split(' '),false);
+   const words=asMsgNorm(d.query).split(' ');
+   const recipient=d.key?asMsgCandidatos().find(x=>x.key===d.key):await asMsgResolver(words,false);
    if(!recipient)throw Error('La conversación ya no está disponible. No envié nada.');
    if(!recipient.key||recipient.varios||recipient.prohibido)throw Error('No pude identificar un único destinatario en Workspace. Escribe su nombre completo.');
+   // (R705) Sin un chat recordado, un GRUPO solo se escoge con su nombre completo y todas las palabras dichas tienen que estar en el nombre:
+   // «Anderson» nunca cae en «Team Anderson» aunque la persona no salga en la lista.
+   if(!d.key&&recipient.key!=='todos'&&asMsgNorm(recipient.nombre)!==words.join(' ')&&(recipient.grupo||(recipient.usados||0)<words.length))throw Error('No encontré a «'+d.query+'» en Workspace con ese nombre. Escribe su nombre completo. No envié nada.');
    if(owner!==SES.user_id+'|'+SES.company_id)throw Error('La sesión cambió.');
    const sent=await msgEnviar(d.text,{para:recipient.key});if(!sent?.id)throw Error('No pude confirmar el envío. Revisa el chat antes de repetirlo.');
-   LUMI_MESSAGE_DRAFT={...d,status:'sent'};const reply='Se lo envié a '+lumiContactFirst(d.query)+' por Workspace.';asMostrarRespuesta(reply);asRecordarAccionMac(texto,reply);asHablar(reply,asSeguirOyendo);
+   LUMI_MESSAGE_DRAFT={...d,status:'sent'};const reply='Se lo envié a '+lumiContactFirst(recipient.nombre||d.query)+' por Workspace.';asMostrarRespuesta(reply);asRecordarAccionMac(texto,reply);asHablar(reply,asSeguirOyendo);
    try{if(typeof lumiPayAfterMessage==='function')await lumiPayAfterMessage(d,recipient);}catch{/* Payment suggestions cannot undo a verified message send. */}
   }else{
    const result=await asEscritorioMac({app:d.app,action:'send_message',query:d.query,text:d.text});
