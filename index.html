@@ -23444,7 +23444,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R708';
+  const APP_BUILD = '2026-12-04-R709';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -104219,9 +104219,12 @@ function lumiIncompleteSpeechReply(text){
       if(!c.claves.includes(v.dir_key)) c.claves.push(v.dir_key);
       c.conteos.push(v);
     });
+    // (R709, James Hamilton 4-dic) la casa del conteo y la del labor log son la misma aunque la calle tenga un error de dedo («Donver ct»
+    // en los conteos, «Dover Ct» en el labor log del pick up): la misma regla que ya junta el trabajo nuevo (R555, rdmtCasaParecida).
+    const mismaP = (x, c) => { if(misma(x, c)) return true; try{ const a = x && x.direccion ? casaDe(x.direccion) : null, b = c && c.direccion ? casaDe(c.direccion) : null; return !!a && !!b && rdmtCasaParecida(a, b); }catch(e){ return false; } };
     const trabajos = [], quitadasHoy = [];   // (r19c, BAJO 8) quitadasHoy: las casas del pick up que salieron del mapa hoy (para la llegada)
     casas.forEach(c => {
-      const n = c.conteos.length, ult = c.conteos[n - 1], llCasa = idosLL.filter(x => misma(x, c)), pkCasa = pickLL.filter(x => misma(x, c));
+      const n = c.conteos.length, ult = c.conteos[n - 1], llCasa = idosLL.filter(x => mismaP(x, c)), pkCasa = pickLL.filter(x => mismaP(x, c));
       let q = quedan(ult);
       let i = n - 1;
       // (R613) el pick up escrito en el labor log («Pick up» en la tarea del turno, de ese día o después del último conteo) también cuenta.
@@ -104282,13 +104285,18 @@ function lumiIncompleteSpeechReply(text){
     // tuvo conteo de equipo sigue su regla (el pick up la quita). Los labor logs los lee solo el manager.
     const soloLL = [], esCasaLL = x => /^\s*\d/.test(String(x.direccion || '')) && !/\b(bodega|warehouse|shop|oficina|office)\b/i.test(String(x.direccion || ''));
     idosLL.filter(x => { const d = dias(x.fecha); return d >= 0 && d < 7 && esCasaLL(x); }).forEach(x => {
-      if(casas.some(c => misma(c, x))) return;
+      if(casas.some(c => mismaP(x, c))) return;   // (R709) también con la calle mal escrita: sigue la regla de su conteo
       if(!soloLL.some(s => misma(s, x))) soloLL.push({ dir_key: x.dir_key, direccion: x.direccion });
     });
     soloLL.forEach(s => {
       const pt = rdmtPunto(geo(s.dir_key, s.direccion));
       if(pt && o.bodega && rdmtPunto(o.bodega) && rdmtMillas(rdmtPunto(o.bodega), pt) < 0.1) return;   // la bodega no es un trabajo
       const cl = idosLL.filter(x => misma(x, s)), fs = [...new Set(cl.filter(x => String(x.fecha) <= hoy).map(x => String(x.fecha).slice(0, 10)))].sort();
+      // (R709) una casa de solo labor log con «Pick up» escrito en su último turno (o después): sale como las demás, una hora después
+      // de mandado (sin la hora, al día siguiente)
+      { const uf = fs[fs.length - 1] || ''; let pk = null;
+        pickLL.filter(x => misma(x, s)).forEach(x => { const f = String(x.fecha).slice(0, 10); if(f > hoy || (uf && f < uf)) return; if(!pk || f > pk.f || (f === pk.f && (x.cr || 0) > pk.at)) pk = { f, at: x.cr || 0 }; });
+        if(pk && (pk.f < hoy || (ahora && pk.at && ahora - pk.at >= HORA_PK))) return; }
       let i = fs.length - 1; while(i > 0 && dias(fs[i - 1]) - dias(fs[i]) < 7) i--;
       const ini = fs[i] || hoy, cv = vs.filter(v => misma(v, s)), rs = regsDe(cv, cl), cli = (cv.find(v => v.cliente) || {}).cliente || (typeof o.nombreDe === 'function' ? o.nombreDe(s.dir_key, s.direccion) : '') || '';
       regsPorK.set('c:' + s.dir_key, rs);
