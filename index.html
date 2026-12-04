@@ -23452,7 +23452,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R717';
+  const APP_BUILD = '2026-12-04-R718';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -117022,22 +117022,36 @@ function lumiIncompleteSpeechReply(text){
     const ident = n => { if(!n || n.nodeType !== 1) return ''; const d = n.dataset || {};
       if(d.msgId) return n.tagName + '|id|' + d.msgId + '|' + String(n.className || '').split(' ')[0];
       if(d.msgCon) return n.tagName + '|con|' + d.msgCon;
-      if((n.tagName === 'IMG' || n.tagName === 'VIDEO') && n.getAttribute('src')) return n.tagName + '|src|' + n.getAttribute('src');
+      if(d.msgVideo) return 'VID|' + msgMediaLlave(d.msgVideo);   // (4-dic)
+      if(d.msgVoz) return 'VOZ|' + d.msgVoz;   // (4-dic) la nota de voz
+      if(d.msgDesliza) return 'FILA|' + d.msgDesliza;   // (4-dic) la fila de la lista
+      if((n.tagName === 'IMG' || n.tagName === 'VIDEO') && n.getAttribute('src')) return n.tagName + '|src|' + msgMediaLlave(n.getAttribute('src'));
       return ''; };
     const viejos = new Map(), porId = new Map(), usados = new Set();
     for(const n of [...box.childNodes]){ const k = clave(n); if(k == null) continue; if(!viejos.has(k)) viejos.set(k, []); viejos.get(k).push(n); const i = ident(n); if(i && !porId.has(i)) porId.set(i, n); }
     const quedan = [...nuevoPadre.childNodes].map(n => {
       const l = viejos.get(clave(n)); while(l && l.length){ const v = l.shift(); if(!usados.has(v)){ usados.add(v); return v; } }
       const i = ident(n), v = i && porId.get(i);
+      if(v && !usados.has(v) && v.tagName === n.tagName && v.classList && v.classList.contains('reproduciendo')){ usados.add(v); return v; }   // (4-dic) se está viendo: se queda
       if(v && !usados.has(v) && v.tagName === n.tagName){ usados.add(v); msgMorphAttrs(v, n); if(v.tagName !== 'VIDEO') msgMorphDentro(v, n); return v; }
       return n; });
     let ref = box.firstChild;
     for(const n of quedan){ if(n === ref){ ref = ref.nextSibling; continue; } box.insertBefore(n, ref); }
     while(ref){ const sig = ref.nextSibling; box.removeChild(ref); ref = sig; }
   }
+  // (4-dic) la misma foto aunque su enlace cambie: cuadro vacío, copia del teléfono o enlace firmado = su ruta
+  function msgMediaLlave(v){
+    v = String(v || '').replace(/#t=0\.1$/, ''); const i = v.indexOf('#private-message-'); if(i >= 0) return v.slice(i);
+    try{ if(typeof MML === 'object' && MML.blobPath && MML.blobPath.has(v)) return '#private-message-' + encodeURIComponent(MML.blobPath.get(v)); }catch(e){}
+    try{ const p = msgPrivateMedia.pathOf(v); if(p) return '#private-message-' + encodeURIComponent(p); }catch(e){}
+    return v;
+  }
   function msgMorphAttrs(a, b){
+    const vacio = v => String(v || '').includes('#private-message-');
     for(const x of [...a.attributes]) if(!b.hasAttribute(x.name)) a.removeAttribute(x.name);
-    for(const x of [...b.attributes]) if(a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value);
+    for(const x of [...b.attributes]){ if(a.getAttribute(x.name) === x.value) continue;
+      if((x.name === 'src' || x.name === 'data-msg-foto' || x.name === 'data-msg-video') && a.getAttribute(x.name) && !vacio(a.getAttribute(x.name)) && (vacio(x.value) || msgMediaLlave(x.value) === msgMediaLlave(a.getAttribute(x.name)))) continue;   // (4-dic) ya cargada (o la misma con otro enlace): se queda
+      a.setAttribute(x.name, x.value); }
   }
   // (4-dic) si estaba al final y la plática se hace más chica (la caja de escribir crece, sale «respondiendo a…», los avisos rápidos),
   // se queda al final: el último mensaje no queda tapado
@@ -118194,7 +118208,8 @@ function lumiIncompleteSpeechReply(text){
     if(cambio){ await msgCargarLecturas(); otro(); msgMarcarEntregados(); msgMarcarEntregadosGrupos(); }
     return cambio;
   }
-  async function msgCargar(rapido){
+  async function msgCargar(rapido){ const r = await msgCargar0(rapido); try{ mavRevisar(); }catch(e){} return r; }   // (4-dic) el aviso de mensaje nuevo
+  async function msgCargar0(rapido){
     if(rapido && msgRapidoVale()){ const c = await msgCargarNuevo(); if(c !== null) return c; }
     await msgCargarTodo();
     try{ if(MSG.historia && MSG.historia.size && MSG.historiaDe === MSG.dueno) MSG.lista = msgJuntar(MSG.lista, [...MSG.historia.values()].filter(m => !MSG.lista.some(x => x.id === m.id))).lista; }catch(e){}   // (R642) lo viejo que ya se bajó al subir
@@ -119439,6 +119454,7 @@ function lumiIncompleteSpeechReply(text){
   }
   function msgPintarGente(){
     const root = MSG.root; if(!root) return; const box = root.querySelector('.msg-gente');
+    try{ const inf0 = root.querySelector('.msg-info'); if(inf0 && !inf0.hidden) inf0.hidden = true; const sh0 = root.querySelector('.msg-sel-hoja'); if(sh0 && !sh0.hidden) sh0.hidden = true; }catch(e){}   // (4-dic)
     if(MSG.fijAvisoPend && root.getClientRects().length){ msgAvisoLista(MSG.fijAvisoPend); MSG.fijAvisoPend = null; }   // (Faro M) un fijado de más que se quitó solo: se dice al ver la lista
     const por = msgPorPlatica();
     // como WhatsApp: en la lista solo las pláticas que existen (más todo el equipo y los grupos); la gente nueva está en ✎ Nuevo chat
@@ -119499,7 +119515,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   const gen=generation,hit=cache.get(path);if(hit&&hit.until>now())return hit.url;
   const r=await request([path]);sync();if(gen!==generation)throw Error('Cuenta cambió');const file=(r.files||[]).find(f=>f.path===path&&/^https:\/\//.test(f.url));if(!file)throw Error('Adjunto no disponible');save(path,file.url,r.expiresIn);return file.url;
  }
- return {url,flush,resolve,clear(){owner='';generation++;cache.clear();pending.clear();failures.clear();reverse.clear();},placeholder};
+ return {url,flush,resolve,clear(){owner='';generation++;cache.clear();pending.clear();failures.clear();reverse.clear();},placeholder,pathOf:v=>reverse.get(v)||''};
 }
 
   // ===== (R642, 2-dic-2026) FOTOS Y AUDIOS GUARDADOS EN EL TELÉFONO (paso 3, como WhatsApp). La primera vez que una foto o un audio
@@ -119566,6 +119582,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   }
   function msgMediaCambiar(from, to){
     document.querySelectorAll('[src],[data-src],[data-msg-foto],[data-msg-video]').forEach(el => {
+      if(el.closest && el.closest('.reproduciendo') && !String(el.getAttribute('src') || '').includes('#private-message-')) return;   // (4-dic) el video que se está viendo no se reinicia
       for(const attr of ['src', 'data-src', 'data-msg-foto', 'data-msg-video']){
         const value = el.getAttribute(attr); if(value === from || value === from + '#t=0.1') el.setAttribute(attr, to + (value.endsWith('#t=0.1') ? '#t=0.1' : ''));
       }
@@ -119598,7 +119615,14 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       if(!MML.leyendo.has(path)){ MML.leyendo.add(path); mmlLocal(path).then(u => { MML.leyendo.delete(path); if(u) msgMediaCambiar(ph, u); else { MML.llaves && MML.llaves.delete(path); msgMediaCambiar(ph, msgPrivateMedia.url(path)); } }); }
       return ph;
     }
-    if(MML.owner !== o || !MML.llaves) mmlLlaves();
+    // (4-dic) recién abierta la app todavía no se sabe qué hay en el teléfono: primero se busca ahí; solo si no está, a la nube
+    if(!malo && (MML.owner !== o || !MML.llaves)){
+      const ph = msgPrivateMedia.placeholder(path);
+      if(!MML.leyendo.has(path)){ MML.leyendo.add(path);
+        mmlLlaves().then(ll => (ll && ll.has(path)) ? mmlLocal(path) : null).catch(() => null).then(u => { MML.leyendo.delete(path);
+          if(u) msgMediaCambiar(ph, u); else { const nu = msgPrivateMedia.url(path); if(nu && nu !== ph) msgMediaCambiar(ph, nu); } }); }
+      return ph;
+    }
     return msgPrivateMedia.url(path);
   };
   // (3-dic-2026) EL RESPALDO DE LAS FOTOS GUARDADAS EN EL TELÉFONO: si una imagen blob: de la copia (mmlLocal) da error (WKWebView a veces no
@@ -119737,6 +119761,12 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     msgPintarBotones();
   }
   async function msgReaccionar(id, emoji){
+    if(!MSG.reaccionesOk || !id) return;
+    const RV = MSG.reacVa || (MSG.reacVa = new Map()), antes = RV.get(id) || Promise.resolve();   // (4-dic) una a la vez por mensaje: la nube queda igual que la pantalla
+    const p = antes.catch(() => {}).then(() => msgReaccionar0(id, emoji)); RV.set(id, p);
+    try{ await p; } finally{ if(RV.get(id) === p) RV.delete(id); }
+  }
+  async function msgReaccionar0(id, emoji){
     if(!MSG.reaccionesOk || !id) return;
     const rs = MSG.reacciones.get(id) || []; const mia = rs.find(r => r.quien === MSG.yo); const quitar = !!(mia && mia.emoji === emoji);
     MSG.reacciones.set(id, rs.filter(r => r.quien !== MSG.yo).concat(quitar ? [] : [{ emoji, quien: MSG.yo, nombre: 'Yo' }]));
@@ -119882,6 +119912,8 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     // (12-nov, revision) LA CAJA ES DE UNA PLATICA. Habia una sola caja para todas: lo escrito (o la foto) para Pedro seguia ahi al
     // abrir el grupo y un toque en Enviar lo mandaba al grupo. Ahora al cambiar de platica lo escrito se guarda como borrador de la
     // que se deja y la caja trae el de la que se abre (o vacia). La foto, la respuesta y la edicion a medias no se llevan.
+    try{ const inf0 = root.querySelector('.msg-info'); if(inf0) inf0.hidden = true; const sh0 = root.querySelector('.msg-sel-hoja'); if(sh0) sh0.hidden = true; }catch(e){}   // (4-dic)
+    try{ if(MSG.editando){ const ta8 = root.querySelector('.msg-texto'); if(ta8) ta8.value = (MSG.antesEditar && MSG.antesEditar.t) || ''; MSG.editando = null; MSG.antesEditar = null; } }catch(e){}   // (4-dic) la edición a medias no se queda en la caja
     try{
       const ta0 = root.querySelector('.msg-texto');
       const kc0 = String(MSG.dueno || '') + '|' + key, kv0 = root.__cajaCon || '';   // la caja es de ESTA pantalla de Mensajes (hay tres) y de ESTA persona
@@ -121792,7 +121824,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     if(MSG.editando){
       // (fr-11) editar lo mío (15 min): cambia al instante y dice "editado"; si la nube no lo toma, vuelve como estaba
       const m = MSG.lista.find(x => x.id === MSG.editando); MSG.editando = null;
-      ta.value = ''; ta.style.height = ''; aviso.textContent = ''; msgPintarCitaBarra(); msgPintarBotones();
+      ta.value = (MSG.antesEditar && MSG.antesEditar.con === MSG.con) ? MSG.antesEditar.t : ''; MSG.antesEditar = null; ta.style.height = ''; try{ ta.dispatchEvent(new Event('input')); }catch(e){}   // (4-dic) vuelve lo que estaba escribiendo aviso.textContent = ''; msgPintarCitaBarra(); msgPintarBotones();
       if(!m || !texto){ msgPintarChat(); return; }
       const antes = { texto: m.texto, editado_at: m.editado_at };
       m.texto = texto; m.editado_at = new Date().toISOString(); msgPintarChat();
@@ -121833,14 +121865,15 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       if(MSG.avisoVolvi){ MSG.avisoVolvi = false; aviso.textContent = idiEn() ? 'This group had nobody in it: you are back in. Add your people in Members.' : 'Este grupo se había quedado sin nadie: ya te volví a poner. Agrega a tu gente en Miembros.'; }   // (R149)
     }catch(e){
       // no salió: el texto (y la foto y la cita) vuelven a la caja para intentar otra vez
-      if(MSG.con !== key && texto){ MSG.borradores = MSG.borradores || {}; const b0 = String(MSG.borradores[key] || ''); MSG.borradores[key] = b0.trim() ? texto + '\n' + b0 : texto; }   // (R651) no se pierde
+      if(MSG.con !== key && texto){ MSG.borradores = MSG.borradores || {}; const kb = String(MSG.dueno || '') + '|' + key, b0 = String(MSG.borradores[kb] || ''); MSG.borradores[kb] = b0.trim() ? texto + '\n' + b0 : texto; }   // (R651) no se pierde (4-dic: con la llave de msgAbrir)
       if(MSG.con === key){
         if(!ta.value){ ta.value = texto; ta.dispatchEvent(new Event('input')); }
         else if(ta.value.indexOf(texto) < 0){ ta.value = texto + '\n' + ta.value; ta.dispatchEvent(new Event('input')); }   // (R651) ya escribió otra cosa: lo que no salió va antes
         if(adj && !MSG.adjunto){ MSG.adjunto = adj; msgPintarAdjunto(); }
         if(responde && !MSG.respondiendo){ MSG.respondiendo = responde; msgPintarCitaBarra(); }
       }
-      aviso.textContent = (e && e.noMiembro) ? (idiEn() ? 'You are not in this group. Ask its leader to add you.' : 'No estás en este grupo. Pídele al encargado que te agregue.') : 'No se pudo mandar. Revise su internet.';   // (R149) la verdad, no "sin internet"
+      aviso.textContent = (e && e.noMiembro) ? (idiEn() ? 'You are not in this group. Ask its leader to add you.' : 'No estás en este grupo. Pídele al encargado que te agregue.')
+        : (MSG.con !== key ? (idiEn() ? 'Your message to ' + msgNombreChat(key) + " wasn't sent: it's waiting in that chat." : 'No salió tu mensaje a ' + msgNombreChat(key) + ': quedó escrito en esa plática.') : 'No se pudo mandar. Revise su internet.');   // (R149) la verdad, no "sin internet"
       noG = !!(e && e.noMiembro) && /^g:/.test(key);
     }
     MSG.pend = MSG.pend.filter(x => x !== tmp);
@@ -122047,6 +122080,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   }
   function msgAtras(){
     const root = MSG.root; if(!root) return false; const q = s => root.querySelector(s);
+    { const inf = q('.msg-info'); if(inf && !inf.hidden){ msgInfoCerrar(); return true; } const sh = q('.msg-sel-hoja'); if(sh && !sh.hidden){ sh.hidden = true; return true; } }   // (4-dic)
     if(msgCajaAbierta()){ if(!(MSG.caja && MSG.caja.ocupado)) msgCajaCerrar(); return true; }   // (Cajero) la hoja del dinero: regresar no anota nada
     try{ if(typeof k10Atras === 'function' && k10Atras()) return true; }catch(e){}   // (3-dic) Nuevo grupo, la foto, el ícono y Buscar
     const fg = q('.msg-foto-grande'); if(fg && !fg.hidden){ fg.hidden = true; return true; }
@@ -122689,9 +122723,9 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
         const re = e.target.closest('[data-msg-reac]'); if(re){ e.stopPropagation(); msgReaccionar(re.dataset.msgReac, re.dataset.emoji); return; }
         const rp = e.target.closest('[data-msg-responder]'); if(rp){ e.stopPropagation(); MSG.acc = null; MSG.editando = null; MSG.respondiendo = rp.dataset.msgResponder; msgPintarChat(); msgPintarCitaBarra(); root.querySelector('.msg-texto').focus(); return; }
         const rv = e.target.closest('[data-msg-reenviar]'); if(rv){ e.stopPropagation(); const m = MSG.lista.find(x => x.id === rv.dataset.msgReenviar); if(m){ MSG.reenviar = m; MSG.acc = null; MSG.nuevo = true; msgPintarGente(); } return; }
-        const ed = e.target.closest('[data-msg-editar]'); if(ed){ e.stopPropagation(); const m = MSG.lista.find(x => x.id === ed.dataset.msgEditar); if(m){ MSG.acc = null; MSG.respondiendo = null; MSG.editando = m.id; const ta = root.querySelector('.msg-texto'); ta.value = m.texto; ta.dispatchEvent(new Event('input')); msgPintarChat(); msgPintarCitaBarra(); ta.focus(); } return; }
+        const ed = e.target.closest('[data-msg-editar]'); if(ed){ e.stopPropagation(); const m = MSG.lista.find(x => x.id === ed.dataset.msgEditar); if(m){ MSG.acc = null; MSG.respondiendo = null; const ta = root.querySelector('.msg-texto'); if(!MSG.editando) MSG.antesEditar = { con: MSG.con, t: String(ta.value || '') }; MSG.editando = m.id; ta.value = m.texto; ta.dispatchEvent(new Event('input')); msgPintarChat(); msgPintarCitaBarra(); ta.focus(); } return; }
         const el = e.target.closest('[data-msg-eliminar]'); if(el){ e.stopPropagation(); msgEliminar(el.dataset.msgEliminar); return; }
-        if(e.target.closest('.msg-cita-barra-cerrar')){ MSG.respondiendo = null; if(MSG.editando){ MSG.editando = null; root.querySelector('.msg-texto').value = ''; root.querySelector('.msg-texto').style.height = ''; } msgPintarCitaBarra(); msgPintarBotones(); return; }
+        if(e.target.closest('.msg-cita-barra-cerrar')){ MSG.respondiendo = null; if(MSG.editando){ MSG.editando = null; const ta9 = root.querySelector('.msg-texto'); ta9.value = (MSG.antesEditar && MSG.antesEditar.con === MSG.con) ? MSG.antesEditar.t : ''; MSG.antesEditar = null; ta9.style.height = ''; try{ ta9.dispatchEvent(new Event('input')); }catch(e){} /* (4-dic) vuelve lo que estaba escribiendo */ } msgPintarCitaBarra(); msgPintarBotones(); return; }
         const fo = e.target.closest('[data-msg-foto]'); if(fo){ e.stopPropagation(); if(Date.now() - MSG.toqueLargoAt < 700) return; const lb = root.querySelector('.msg-foto-grande'); lb.classList.remove('perfil'); lb.querySelector('img').src = fo.dataset.msgFoto; lb.hidden = false; msgPrivateMedia.resolve(fo.dataset.msgFoto).then(url=>{if(!lb.hidden)lb.querySelector('img').src=url;}).catch(()=>msgAvisoBreve(idiEn() ? "The photo couldn't be opened. Try again." : 'No se pudo abrir la foto. Intente otra vez.')); return; }
         if(e.target.closest('.msg-foto-cerrar') || e.target.classList.contains('msg-foto-grande')){ root.querySelector('.msg-foto-grande').hidden = true; return; }
         // (R80) el + (Fotos, Cámara, Casa), la cámara directa, el reproductor de las notas de voz
@@ -123367,9 +123401,83 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   }
   document.addEventListener('visibilitychange', () => { if(document.hidden) msgVivoCerrar(); else { VIVO.intentos = 0; setTimeout(() => { try{ msgVivoAbrir(); }catch(e){} }, 400); } });
   try{ window.__vivo = VIVO; }catch(e){}
+
+  // ===== (4-dic-2026) AVISO DE MENSAJE NUEVO CON LA APP ABIERTA (su pedido: «no escucho los sonidos cuando le cae un nuevo mensaje... si le
+  // pucho ahí, que los lleve a su conversación de un solo»). iOS no suena ni enseña el aviso con la app enfrente; la app lo hace: dos notitas
+  // y una tarjeta arriba (foto, nombre, mensaje). Tocarla abre esa plática; hacia arriba se quita; sola a los 5 s. En la misma plática o en
+  // la lista de Mensajes, solo un sonido suave. Lo que llegó con la app cerrada (ya sonó su aviso del teléfono) no vuelve a sonar.
+  const MAV = { de: '', vistos: new Set(), sonAt: 0, ac: null, el: null, t: null, listo: false };
+  function mavCallado(gid){ try{ const o = typeof K10 === 'object' && K10.grupos && K10.grupos.get(String(gid)); return !!(o && o.silenciado_hasta && Date.parse(o.silenciado_hasta) > Date.now()); }catch(e){ return false; } }
+  function mavRevisar(){
+    if(!MSG.dueno) return;
+    if(MAV.de !== MSG.dueno){ MAV.de = MSG.dueno; MAV.vistos = new Set((MSG.lista || []).map(m => m && m.id)); return; }   // la primera vez: lo de antes no suena
+    const nuevos = [], ahora = Date.now();
+    for(const m of (MSG.lista || [])){
+      if(!m || !m.id || MAV.vistos.has(m.id)) continue; MAV.vistos.add(m.id);
+      if(m.borrado_at || m._pendiente || m._cola || String(m.id).startsWith('tmp-') || msgMio(m)) continue;
+      if(typeof lbtEsLumi === 'function' && lbtEsLumi(m)) continue;
+      const at = Date.parse(m.created_at || '') || 0; if(!at || ahora - at > 10 * 60000) continue;
+      if(m.leido_at || (MSG.lecturas && MSG.lecturas.has && MSG.lecturas.has(m.id))) continue;
+      if(m.para_grupo_id && mavCallado(m.para_grupo_id)) continue;
+      nuevos.push(m);
+    }
+    if(!nuevos.length || document.hidden) return;
+    nuevos.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const m = nuevos[0], key = msgOtro(m), enMsgs = !!(MSG.root && MSG.root.getClientRects().length);
+    if(enMsgs && (!MSG.con || MSG.con === key)){ mavSonar(true); return; }
+    mavSonar(false); mavTarjeta(m, key);
+  }
+  function mavAudio(){
+    try{ if(!MAV.ac){ const AC = window.AudioContext || window.webkitAudioContext; if(!AC) return null; MAV.ac = new AC(); }
+      if(MAV.ac.state === 'suspended') MAV.ac.resume().catch(() => {}); return MAV.ac; }catch(e){ return null; }
+  }
+  // el iPhone solo deja sonar después de un toque: el primer toque en la app lo prepara (un silencio)
+  ['touchend', 'click', 'keydown'].forEach(t => document.addEventListener(t, () => { if(MAV.listo) return; const ac = mavAudio(); if(!ac) return;
+    try{ const b = ac.createBuffer(1, 1, 22050), x = ac.createBufferSource(); x.buffer = b; x.connect(ac.destination); x.start(0); MAV.listo = true; }catch(e){} }, { capture: true, passive: true }));
+  function mavSonar(suave){
+    const ahora = Date.now(); if(ahora - MAV.sonAt < 1500) return; MAV.sonAt = ahora;
+    try{ const H = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics; if(H && H.impact) H.impact({ style: 'LIGHT' }).catch(() => {}); }catch(e){}
+    const ac = mavAudio(); if(!ac || ac.state !== 'running') return;
+    try{ const t0 = ac.currentTime + 0.02, g = ac.createGain(); g.gain.value = suave ? 0.10 : 0.20; g.connect(ac.destination);
+      (suave ? [[1046.5, 0, 0.10]] : [[784, 0, 0.13], [1174.7, 0.12, 0.24]]).forEach(([f, d, dur]) => {
+        const o = ac.createOscillator(), e = ac.createGain(); o.type = 'sine'; o.frequency.value = f; o.connect(e); e.connect(g);
+        e.gain.setValueAtTime(0.0001, t0 + d); e.gain.linearRampToValueAtTime(1, t0 + d + 0.012); e.gain.exponentialRampToValueAtTime(0.0001, t0 + d + dur);
+        o.start(t0 + d); o.stop(t0 + d + dur + 0.03); }); }catch(e){}
+  }
+  function mavTarjeta(m, key){
+    let el = MAV.el;
+    if(!el){ el = MAV.el = document.createElement('button'); el.type = 'button'; el.className = 'mav'; document.body.appendChild(el);
+      el.addEventListener('click', () => { const k = el.dataset.key; mavQuitar(); if(!k) return;
+        window.__msgPend = k.startsWith('g:') ? { abrir: 'mensajes', grupo: k.slice(2) } : k === 'todos' ? { abrir: 'mensajes', todos: true } : k.startsWith('t:') ? { abrir: 'mensajes', de_casual: k.slice(2) } : { abrir: 'mensajes', de_user: k.slice(2) };
+        try{ msgAbrirPendiente(); }catch(e){} });
+      let y0 = null;
+      el.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; clearTimeout(MAV.t); }, { passive: true });
+      el.addEventListener('touchmove', e => { if(y0 != null && e.touches[0].clientY - y0 < -16){ y0 = null; mavQuitar(); } }, { passive: true });
+      el.addEventListener('touchend', () => { y0 = null; if(el.classList.contains('ve')) MAV.t = setTimeout(mavQuitar, 4000); }, { passive: true }); }
+    const en = typeof idiEn === 'function' && idiEn(), g = m.para_grupo_id ? msgGrupoDe('g:' + m.para_grupo_id) : null;
+    const titulo = key === 'todos' ? (en ? 'Whole team' : 'Todo el equipo') : g ? String(g.nombre || '') : String(m.de_nombre || msgNombreChat(key) || '');
+    const quien = (g || key === 'todos') ? String(m.de_nombre || '').trim().split(/\s+/)[0] + ': ' : '';
+    let res = msgResumen(m); if(en && typeof idiSuelto === 'function'){ const r = idiSuelto(res, 'en'); if(r) res = r; }
+    el.dataset.key = key;
+    el.setAttribute('aria-label', titulo + '. ' + quien + res);
+    el.innerHTML = '<span class="mav-av">' + msgAvatar(key, titulo) + '</span><span class="mav-t"><b data-no-idioma>' + esc(titulo) + '</b><small data-no-idioma>' + esc(quien + res) + '</small></span><span class="mav-h">' + (en ? 'now' : 'ahora') + '</span>';
+    el.classList.add('ve'); clearTimeout(MAV.t); MAV.t = setTimeout(mavQuitar, 5000);
+  }
+  function mavQuitar(){ clearTimeout(MAV.t); if(MAV.el) MAV.el.classList.remove('ve'); }
+  // fuera de Mensajes, sin la conexión en vivo (los temporales nunca la tienen; o se cayó): cada 20 s se trae solo lo nuevo para avisar
+  setInterval(() => { try{
+    if(document.hidden || !MSG.dueno || MSG.dueno !== msgDueno() || MAV.trayendo || MSG.sondeo) return;
+    if(typeof msgVivoOk === 'function' && msgVivoOk()) return;
+    if(MSG.root && MSG.root.getClientRects().length) return;   // en Mensajes ya lo trae su reloj
+    if(!cloudOn() || (!signedIn() && !msgEsCasual())) return;
+    MAV.trayendo = true; const d0 = MSG.dueno;
+    msgCargar(true).then(c => { if(MSG.dueno === d0 && c !== false){ MSG.cargado = true; try{ msgCacheGuardar(); }catch(e){} try{ msgPintarTiles(); }catch(e){} } }).catch(() => {}).finally(() => { MAV.trayendo = false; });
+  }catch(e){ MAV.trayendo = false; } }, 20000);
+  try{ window.__mav = { revisar: mavRevisar, M: MAV }; }catch(e){}
   // al abrir la app: cuántos sin leer (para el subtítulo del azulejo)
   async function msgRevisarSinLeer(){
     if(!cloudOn() || (!signedIn() && !msgEsCasual())) return;
+    try{ mmlLlaves(); }catch(e){}   // (4-dic) qué fotos hay en el teléfono, desde que se abre la app
     const d = msgDueno(); if(d !== MSG.dueno) msgCambiarDueno(d);   // (R103) el globito sale ya con lo guardado
     if(MSG.desdeCache || MSG.cargado) msgPintarTiles();
     try{ msgVivoAbrir(); }catch(e){}   // (R640) en vivo desde que abre la app
@@ -125259,6 +125367,24 @@ html body.rd-msgs .msg-root .mi2 .mi2-foto, html body.rd-msgs .msg-root .mi2 .mi
 html body.rd-msgs .msg-root .mi2 .mi2-fila + .mi2-fila{border-top-color:#e6e7ea;}
 html body.rd-msgs .msg-root .mi2 .msg-tk{color:#8a9099;}
 html body.rd-msgs .msg-root .mi2 .msg-tk.leido, html body.rd-msgs .msg-root .mi2 .mi2-fila.leido .mi2-q small{color:#1f6fe5;}
+</style>
+<style id="mensajeNuevo">
+/* (4-dic) la tarjeta de mensaje nuevo, arriba, como el aviso del iPhone */
+.mav{position:fixed; left:8px; right:8px; top:calc(env(safe-area-inset-top, 0px) + 6px); z-index:2147483000; box-sizing:border-box; max-width:520px; margin:0 auto; min-height:66px;
+  display:flex; align-items:center; gap:12px; padding:10px 14px; border:0; border-radius:20px; background:#fff; color:#111; text-align:left; font:inherit;
+  box-shadow:0 12px 32px rgba(0,0,0,.24), 0 0 0 1px rgba(0,0,0,.05); -webkit-tap-highlight-color:transparent; cursor:pointer;
+  transform:translateY(calc(-100% - 80px)); visibility:hidden; transition:transform .34s cubic-bezier(.2,.8,.2,1), visibility 0s linear .34s;}
+.mav.ve{transform:none; visibility:visible; transition:transform .34s cubic-bezier(.2,.8,.2,1), visibility 0s;}
+.mav:active{transform:scale(.985)}
+.mav-av{flex:none; width:42px; height:42px; position:relative; border-radius:50%; overflow:hidden;}
+.mav-av .msg-av{position:relative; width:42px; height:42px; margin:0; border-radius:50%; display:grid; place-items:center; color:#fff; font:600 16px/1 "Avenir Next", -apple-system, system-ui, sans-serif; overflow:hidden;}
+.mav-av .msg-av svg{width:24px; height:24px;}
+.mav-av .msg-av-img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:50%;}
+.mav-t{flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;}
+.mav-t b{font:600 15px/19px "Avenir Next", -apple-system, system-ui, sans-serif; color:#111; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.mav-t small{font:400 14px/18px "Avenir Next", -apple-system, system-ui, sans-serif; color:#3c3c43; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word;}
+.mav-h{flex:none; align-self:flex-start; margin-top:2px; font:500 12px/16px "Avenir Next", -apple-system, system-ui, sans-serif; color:#8e8e93;}
+@media (prefers-reduced-motion: reduce){.mav, .mav.ve{transition:none}}
 </style>
 </body>
 </html>
