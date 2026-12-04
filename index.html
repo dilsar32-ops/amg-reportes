@@ -23444,7 +23444,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R713';
+  const APP_BUILD = '2026-12-04-R714';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -116403,28 +116403,19 @@ function lumiIncompleteSpeechReply(text){
   // es fr-23 (mensajes_info: solo quien lo mandó). Al abrir Mensajes cada teléfono avisa "ya me llegaron" los de grupo (fr-23).
   // Sin fr-23: se queda la nota de antes ("ahí no se ve").
   async function msgInfoQuien(m, h){
-    const caja = h.querySelector('.msg-info-quien'); if(!caja) return;
+    const caja = h.querySelector('.mi2-lista'); if(!caja) return;
     const en = typeof idiEn === 'function' && idiEn(), L = (es, e2) => en ? e2 : es;
     let lista = null;
     try{
       lista = msgEsCasual() ? await msgRpcCasual('casual_mensajes_info', { p_mensaje: m.id })
                             : await authPost('/rest/v1/rpc/mensajes_info', { p_mensaje: m.id }, SES.access_token);
     }catch(e){ lista = null; }
-    if(!caja.isConnected) return;
+    if(!caja.isConnected || h.hidden) return;
     if(!Array.isArray(lista)){
       caja.innerHTML = '<p class="msg-info-nota">' + (m.para_todos ? L('Es para todo el equipo: ahí no se ve a qué hora lo leyó cada uno.', 'Sent to the whole team: per-person read times are not available.') : L('Es de un grupo: ahí no se ve a qué hora lo leyó cada uno.', 'Group message: per-person read times are not available.')) + '</p>';
       return;
     }
-    const leyeron = lista.filter(p => p.leido_at), llego = lista.filter(p => !p.leido_at && p.entregado_at), falta = lista.filter(p => !p.leido_at && !p.entregado_at);
-    const ini = n => esc(String(n || '').replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('') || '?');   // "José (temporal)" = J
-    const fila = (p, t) => '<div class="miq-fila"><span class="miq-ini" style="background:' + msgColorDe(p.nombre) + '" aria-hidden="true">' + ini(p.nombre) + '</span>'
-      + '<span class="miq-n" data-no-idioma>' + esc(p.nombre || '?') + '</span>' + (t ? '<span class="miq-h">' + esc(msgHora(t)) + '</span>' : '') + '</div>';
-    const seccion = (cls, ico, tit, gente, campo) => gente.length ? '<div class="miq-sec ' + cls + '"><div class="miq-tit"><span class="msg-tk' + (cls === 'leido' ? ' leido' : '') + '" aria-hidden="true">' + ico + '</span>'
-      + '<b>' + tit + '</b><span class="miq-num">' + gente.length + '</span></div>' + gente.map(p => fila(p, campo ? p[campo] : null)).join('') + '</div>' : '';
-    caja.innerHTML = '<div class="miq-resumen">' + L('Lo leyeron ', 'Read by ') + leyeron.length + L(' de ', ' of ') + lista.length + '</div>'
-      + seccion('leido', MSG_ICO.check2, L('Leído por', 'Read by'), leyeron, 'leido_at')
-      + seccion('llego', MSG_ICO.check2, L('Le llegó a', 'Delivered to'), llego, 'entregado_at')
-      + seccion('falta', MSG_ICO.check, L('Sin confirmar todavía', 'Not confirmed yet'), falta, null);
+    msgInfoPintarLista(h, lista);
   }
   // al abrir Mensajes: "ya me llegaron" los de grupo y todo el equipo (una vez por minuto como mucho)
   async function msgMarcarEntregadosGrupos(){
@@ -116757,13 +116748,40 @@ function lumiIncompleteSpeechReply(text){
   // renglón y solo se cambia el que cambió; lo demás se queda tal cual (el mismo elemento, ya cargado).
   function msgMorph(box, html){
     const t = document.createElement('template'); t.innerHTML = html;
+    msgMorphDentro(box, t.content);
+    try{ if(box.classList && box.classList.contains('msg-burbujas')) msgPegarAbajo(box); }catch(e){}
+  }
+  // (4-dic, «tiembla o se recarga») lo igual se queda; el mismo mensaje (o la misma fila, o la misma foto) se arregla por dentro en
+  // lugar de cambiarse entero: así la foto no se vuelve a cargar ni parpadea al reaccionar, al abrir el menú o al cambiar las palomitas
+  function msgMorphDentro(box, nuevoPadre){
     const clave = n => n.nodeType === 1 ? n.outerHTML : (n.nodeType === 3 ? '#t' + n.textContent : null);
-    const viejos = new Map();
-    for(const n of [...box.childNodes]){ const k = clave(n); if(k == null) continue; if(!viejos.has(k)) viejos.set(k, []); viejos.get(k).push(n); }
-    const quedan = [...t.content.childNodes].map(n => { const l = viejos.get(clave(n)); return l && l.length ? l.shift() : n; });
+    const ident = n => { if(!n || n.nodeType !== 1) return ''; const d = n.dataset || {};
+      if(d.msgId) return n.tagName + '|id|' + d.msgId + '|' + String(n.className || '').split(' ')[0];
+      if(d.msgCon) return n.tagName + '|con|' + d.msgCon;
+      if((n.tagName === 'IMG' || n.tagName === 'VIDEO') && n.getAttribute('src')) return n.tagName + '|src|' + n.getAttribute('src');
+      return ''; };
+    const viejos = new Map(), porId = new Map(), usados = new Set();
+    for(const n of [...box.childNodes]){ const k = clave(n); if(k == null) continue; if(!viejos.has(k)) viejos.set(k, []); viejos.get(k).push(n); const i = ident(n); if(i && !porId.has(i)) porId.set(i, n); }
+    const quedan = [...nuevoPadre.childNodes].map(n => {
+      const l = viejos.get(clave(n)); while(l && l.length){ const v = l.shift(); if(!usados.has(v)){ usados.add(v); return v; } }
+      const i = ident(n), v = i && porId.get(i);
+      if(v && !usados.has(v) && v.tagName === n.tagName){ usados.add(v); msgMorphAttrs(v, n); if(v.tagName !== 'VIDEO') msgMorphDentro(v, n); return v; }
+      return n; });
     let ref = box.firstChild;
     for(const n of quedan){ if(n === ref){ ref = ref.nextSibling; continue; } box.insertBefore(n, ref); }
     while(ref){ const sig = ref.nextSibling; box.removeChild(ref); ref = sig; }
+  }
+  function msgMorphAttrs(a, b){
+    for(const x of [...a.attributes]) if(!b.hasAttribute(x.name)) a.removeAttribute(x.name);
+    for(const x of [...b.attributes]) if(a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value);
+  }
+  // (4-dic) si estaba al final y la plática se hace más chica (la caja de escribir crece, sale «respondiendo a…», los avisos rápidos),
+  // se queda al final: el último mensaje no queda tapado
+  function msgPegarAbajo(box){
+    if(box._pegado || typeof ResizeObserver !== 'function') return; box._pegado = true;
+    const mide = () => { box._alFinal = box.scrollHeight - box.scrollTop - box.clientHeight < 40; box._alto = box.clientHeight; };
+    mide(); box.addEventListener('scroll', mide, { passive: true });
+    new ResizeObserver(() => { const h = box.clientHeight; if(h && box._alto && h !== box._alto && box._alFinal) box.scrollTop = box.scrollHeight; box._alto = h; box._alFinal = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box._alFinal; }).observe(box);
   }
   // ===================== (8-nov-2026) AMG HORAS EN NEGRO Y DORADO =====================
   // Su "sigue con los diseños" (después del Calendario de AMG). La misma pantalla de Horas que la de Restoration Doctor (las casillas,
@@ -117734,8 +117752,8 @@ function lumiIncompleteSpeechReply(text){
     // (R103) la hoja de un chat: dejarlo apretado (Archivar / Eliminar chat) y la pregunta antes de eliminar
     + '<div class="msg-hc" hidden><div class="msg-hoja-panel" role="dialog" aria-modal="true"><div class="msg-hc-cuerpo"></div><button type="button" class="msg-hc-cancelar">Cancelar</button></div></div>'
     // (R93) Info del mensaje (deslizar mi mensaje a la izquierda, o dejarlo apretado → Info): a qué hora lo leyó, le llegó y se mandó
-    + '<div class="msg-info" hidden><div class="msg-info-panel" role="dialog" aria-modal="true" aria-labelledby="msgInfoT"><b class="msg-info-t" id="msgInfoT">Info del mensaje</b><div class="msg-info-cuerpo"></div>'
-    +   '<button type="button" class="msg-info-cerrar">Cerrar</button></div></div>'
+    + '<div class="msg-info" hidden><div class="msg-info-panel mi2" role="dialog" aria-modal="true" aria-labelledby="msgInfoT"><div class="mi2-cab"><b class="msg-info-t" id="msgInfoT">Info del mensaje</b>'
+    +   '<button type="button" class="msg-info-cerrar mi2-x" aria-label="Cerrar"><span><svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span></button></div><div class="msg-info-cuerpo"></div></div></div>'
     // (R99) "+" -> Cliente: la hoja para escoger de qué cliente es el mensaje
     + '<div class="msg-cli" hidden><div class="msg-cli-panel" role="dialog" aria-modal="true" aria-labelledby="msgCliT"><div class="msg-cli-cab"><b class="msg-cli-t" id="msgCliT">¿De qué cliente?</b><button type="button" class="msg-cli-cerrar">Cancelar</button></div>'
     +   '<input type="search" class="msg-cli-q" enterkeyhint="search" autocomplete="off" placeholder="Buscar cliente o dirección" aria-label="Buscar cliente o dirección"><div class="msg-cli-lista"></div></div></div>'
@@ -118246,14 +118264,39 @@ function lumiIncompleteSpeechReply(text){
   }
   function msgInfoAbrir(id){
     const root = MSG.root, m = MSG.lista.find(x => x.id === id); if(!root || !m || !msgMio(m)) return; const h = root.querySelector('.msg-info'); if(!h) return;
-    const dir = !m.para_todos && !m.para_grupo_id, llego = dir ? (m.entregado_at || m.leido_at) : null;
-    const fila = (ico, cls, t, iso) => '<div class="msg-info-fila' + (iso ? ' ya' : '') + '">' + '<span class="msg-tk' + cls + '" aria-hidden="true">' + ico + '</span><b>' + t + '</b><span>' + (iso ? esc(msgHora(iso)) : 'Todavía no') + '</span></div>';
-    h.querySelector('.msg-info-cuerpo').innerHTML = '<div style="display:flex; flex-direction:column; gap:10px;"><div class="msg-info-txt">' + esc(msgResumenTexto(m)) + '</div>'
-      + (dir ? fila(MSG_ICO.check2, ' leido', 'Leído', m.leido_at) + fila(MSG_ICO.check2, '', 'Le llegó', llego) : '')
-      + fila(MSG_ICO.check, '', 'Mandado', m.created_at)
-      + (dir ? '' : '<div class="msg-info-quien"><p class="msg-info-nota">' + (idiEn() ? 'Loading…' : 'Cargando…') + '</p></div>') + '</div>';   // (7-nov) quién lo vio
+    const en = typeof idiEn === 'function' && idiEn(), L = (es, e2) => en ? e2 : es, dir = !m.para_todos && !m.para_grupo_id;
+    // (4-dic) la foto al lado: la misma que ya se ve en la burbuja (ya cargada); si no, la del adjunto
+    let src = '';
+    try{ const b = [...root.querySelectorAll('.msg-burbujas [data-msg-id]')].find(x => x.dataset.msgId === String(m.id)), im = b && [...b.querySelectorAll('img')].find(x => !x.closest('.msg-av, .msg-cita') && (x.currentSrc || x.src));
+      src = im ? (im.currentSrc || im.src) : ''; }catch(e){}
+    if(!src){ const fa = (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(a => a && (a.tipo === 'imagen' || a.tipo === 'sticker')); try{ src = fa ? msgFotoDe(fa) : ''; }catch(e){} }
+    let txt = msgResumenTexto(m) || ''; if(en && typeof idiSuelto === 'function' && /^(Foto|Video|Sticker|Nota de voz)$/.test(txt)){ const r = idiSuelto(txt, 'en'); if(r) txt = r; }
+    const vista = src ? '<img class="mi2-foto" src="' + esc(src) + '" alt="">' : '';   // solo texto: sin cuadrito
+    h.querySelector('.msg-info-cuerpo').innerHTML = '<div class="mi2-msg">' + vista + '<div class="mi2-msg-t"><b data-no-idioma>' + esc(txt) + '</b>'
+      + '<small><span class="msg-tk" aria-hidden="true">' + MSG_ICO.check + '</span>' + esc(L('Mandado ', 'Sent ') + msgHora(m.created_at)) + '</small></div></div>'
+      + '<div class="mi2-res" hidden></div><div class="mi2-lista"><p class="msg-info-nota">' + L('Cargando…', 'Loading…') + '</p></div>';
     MSG.acc = null; h.hidden = false;
-    if(!dir) msgInfoQuien(m, h);
+    try{ const x = h.querySelector('.mi2-x'); if(x) x.focus({ preventScroll: true }); }catch(e){}
+    if(dir) msgInfoPintarLista(h, [{ nombre: msgNombreChat(MSG.con) || m.para_nombre || '', entregado_at: m.entregado_at || m.leido_at || null, leido_at: m.leido_at || null }]);
+    else msgInfoQuien(m, h);
+  }
+  // (4-dic) cada quien con su estado: Leído (azul, con la hora) · Le llegó (sin leer) · No le ha llegado; arriba cuántos de cuántos
+  function msgInfoPintarLista(h, lista){
+    const caja = h.querySelector('.mi2-lista'), res = h.querySelector('.mi2-res'); if(!caja) return;
+    const en = typeof idiEn === 'function' && idiEn(), L = (es, e2) => en ? e2 : es;
+    const ini = n => esc(String(n || '').replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('') || '?');
+    const ord = p => p.leido_at ? 0 : p.entregado_at ? 1 : 2;
+    const ps = lista.slice().sort((a, b) => ord(a) - ord(b) || String(a.leido_at || a.entregado_at || '').localeCompare(String(b.leido_at || b.entregado_at || '')) || String(a.nombre || '').localeCompare(String(b.nombre || '')));
+    const leyeron = ps.filter(p => p.leido_at).length, llego = ps.filter(p => p.leido_at || p.entregado_at).length, n = ps.length;
+    if(res){ res.hidden = n < 2; res.innerHTML = n < 2 ? '' : '<span class="mi2-p leido"><span class="msg-tk leido" aria-hidden="true">' + MSG_ICO.check2 + '</span>' + esc(L('Leído', 'Read')) + ' <b>' + leyeron + '/' + n + '</b></span>'
+      + '<span class="mi2-p"><span class="msg-tk" aria-hidden="true">' + MSG_ICO.check2 + '</span>' + esc(L('Le llegó', 'Delivered')) + ' <b>' + llego + '/' + n + '</b></span>'; }
+    if(!n){ caja.innerHTML = '<p class="msg-info-nota">' + esc(L('No hay nadie más en esta plática.', 'No one else is in this chat.')) + '</p>'; return; }
+    caja.innerHTML = ps.map(p => {
+      const e = p.leido_at ? ['leido', MSG_ICO.check2, L('Leído', 'Read'), p.leido_at] : p.entregado_at ? ['llego', MSG_ICO.check2, L('Le llegó, sin leer', 'Delivered, not read'), p.entregado_at] : ['falta', MSG_ICO.check, L('No le ha llegado', 'Not delivered yet'), null];
+      return '<div class="mi2-fila ' + e[0] + '"><span class="mi2-ini" style="background:' + msgColorDe(p.nombre) + '" aria-hidden="true">' + ini(p.nombre) + '</span>'
+        + '<span class="mi2-q"><b data-no-idioma>' + esc(p.nombre || '?') + '</b><small>' + esc(e[2]) + '</small></span>'
+        + '<span class="mi2-h"><span class="msg-tk' + (e[0] === 'leido' ? ' leido' : '') + '" aria-hidden="true">' + e[1] + '</span>' + (e[3] ? esc(msgHora(e[3])) : '') + '</span></div>';
+    }).join('');
   }
   function msgInfoCerrar(){ const root = MSG.root; const h = root && root.querySelector('.msg-info'); if(h) h.hidden = true; }
   const msgResumenTexto = m => { const a = Array.isArray(m.adjuntos) ? m.adjuntos : []; if(a.some(x => x && x.tipo === 'audio')) return 'Nota de voz'; return String(m.texto || (a.some(x => x && x.tipo === 'sticker') ? 'Sticker' : (a.some(x => x && x.tipo === 'video') ? 'Video' : (a.some(x => x && x.tipo === 'imagen') ? 'Foto' : '')))); };
@@ -124905,6 +124948,53 @@ html body.amg-msgs .msg-root .msg-bolita.bo-esq .bo-c, html body.amg-msgs .msg-r
 .rcx-mr-eta{font:600 12px/1.3 "Avenir Next", var(--sf), -apple-system, system-ui, sans-serif; font-style:normal; color:#6b7280; margin-top:3px} .rcx-mr-eta:empty{display:none}
 .rcx-mr-b{flex:none; min-height:44px; min-width:88px; padding:0 12px; border:0; border-radius:12px; background:#1f6fe5; color:#fff; font:700 14px/1 "Avenir Next", var(--sf), -apple-system, system-ui, sans-serif; -webkit-tap-highlight-color:transparent}
 .rcx-mr-b.llegue{background:#7a4fd6} .rcx-mr-b.termine{background:#1f9d55} .rcx-mr-b[disabled]{opacity:.5} .rcx-mr-b:active, .rcx-mr-c:active{opacity:.75}
+</style>
+<style id="msgInfo2">
+/* (4-dic) Info del mensaje: tarjeta flotante chica, X arriba, la foto al lado, cada quien con su estado */
+.msg-root .msg-info{background:rgba(0,0,0,.34); padding:0 8px calc(8px + env(safe-area-inset-bottom, 0px)); box-sizing:border-box;}
+.msg-root .msg-info .msg-info-panel.mi2{max-height:min(68vh, 560px); padding:4px 0 14px; gap:0; border-radius:22px; background:#1c1c1e; box-shadow:0 12px 40px rgba(0,0,0,.45); overflow:hidden; display:flex; flex-direction:column; animation:mi2Sube .24s cubic-bezier(.2,.8,.2,1);}
+@keyframes mi2Sube{from{transform:translateY(24px); opacity:0} to{transform:none; opacity:1}}
+@media (prefers-reduced-motion: reduce){.msg-root .msg-info .msg-info-panel.mi2{animation:none}}
+.msg-root .mi2 .mi2-cab{flex:none; display:flex; align-items:center; min-height:50px; padding:0 4px 0 18px;}
+.msg-root .mi2 .mi2-cab .msg-info-t{flex:1; min-width:0; padding:0; font:600 17px/22px "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-text);}
+.msg-root .msg-info .mi2-cab .mi2-x.msg-info-cerrar{flex:none; width:44px; height:44px; min-height:0; margin:0; padding:0; border:0; border-radius:50%; background:none; display:grid; place-items:center; color:#c7c7cc; -webkit-tap-highlight-color:transparent;}
+.msg-root .mi2 .mi2-x > span{width:30px; height:30px; border-radius:50%; background:rgba(255,255,255,.12); display:grid; place-items:center;}
+.msg-root .mi2 .mi2-x:active > span{opacity:.6}
+.msg-root .mi2 .msg-info-cuerpo{min-height:0; overflow:auto; -webkit-overflow-scrolling:touch; padding:0 14px; display:flex; flex-direction:column; gap:10px;}
+.msg-root .mi2 .mi2-msg{display:flex; align-items:center; gap:12px; padding:10px; border-radius:14px; background:#2c2c2e;}
+.msg-root .mi2 .mi2-foto{flex:none; width:56px; height:56px; border-radius:10px; object-fit:cover; background:#3a3a3c;}
+.msg-root .mi2 .mi2-ico{flex:none; width:56px; height:56px; border-radius:10px; background:#3a3a3c; color:#aeaeb2; display:grid; place-items:center;}
+.msg-root .mi2 .mi2-msg-t{flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;}
+.msg-root .mi2 .mi2-msg-t b{font:500 15px/20px "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-text); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word;}
+.msg-root .mi2 .mi2-msg-t small{display:flex; align-items:center; gap:5px; font:500 13px/16px "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-sub);}
+.msg-root .mi2 .msg-tk{filter:none; margin:0; color:var(--wa-sub);}
+.msg-root .mi2 .msg-tk.leido{color:#53bdeb;}
+.msg-root .mi2 .mi2-res{display:flex; gap:8px;} .msg-root .mi2 .mi2-res[hidden]{display:none}
+.msg-root .mi2 .mi2-p{flex:1; min-width:0; height:36px; display:flex; align-items:center; justify-content:center; gap:6px; border-radius:11px; background:#2c2c2e; font:500 13.5px/1 "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-sub); white-space:nowrap;}
+.msg-root .mi2 .mi2-p b{color:var(--wa-text); font-weight:700;}
+.msg-root .mi2 .mi2-lista{border-radius:14px; background:#2c2c2e; overflow:hidden; flex:none;}
+.msg-root .mi2 .mi2-lista .msg-info-nota{padding:14px;}
+.msg-root .mi2 .mi2-fila{display:flex; align-items:center; gap:12px; min-height:54px; padding:6px 14px; box-sizing:border-box;}
+.msg-root .mi2 .mi2-fila + .mi2-fila{border-top:1px solid rgba(255,255,255,.07);}
+.msg-root .mi2 .mi2-ini{flex:none; width:34px; height:34px; border-radius:50%; display:grid; place-items:center; color:#fff; font:700 13px/1 "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif;}
+.msg-root .mi2 .mi2-q{flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;}
+.msg-root .mi2 .mi2-q b{font:500 15.5px/20px "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.msg-root .mi2 .mi2-q small{font:500 12.5px/16px "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-sub); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.msg-root .mi2 .mi2-fila.leido .mi2-q small{color:#53bdeb;}
+.msg-root .mi2 .mi2-fila.falta .mi2-q b{color:var(--wa-sub);}
+.msg-root .mi2 .mi2-h{flex:none; display:flex; align-items:center; gap:5px; font:500 13px/1 "Avenir Next", var(--sf, -apple-system), -apple-system, system-ui, sans-serif; color:var(--wa-sub); white-space:nowrap;}
+.msg-root .mi2 .mi2-fila.leido .mi2-h{color:var(--wa-text);}
+@media (max-width: 359px){.msg-root .mi2 .mi2-h .msg-tk{display:none} .msg-root .mi2 .mi2-fila{gap:10px; padding:6px 12px}}
+.msg-root .mi2 .mi2-msg-t b{-webkit-line-clamp:3;}
+html body.rd-msgs .msg-root .msg-info{background:rgba(17,24,39,.22);}
+html body.rd-msgs .msg-root .msg-info .msg-info-panel.mi2{background:#fff; box-shadow:0 12px 40px rgba(15,23,42,.22), 0 0 0 1px rgba(15,23,42,.04);}
+html body.rd-msgs .msg-root .msg-info .mi2-cab .mi2-x.msg-info-cerrar{background:none; color:#5c636b; min-height:0; border:0; box-shadow:none;}
+html body.rd-msgs .msg-root .mi2 .mi2-x > span{background:#eef0f3;}
+html body.rd-msgs .msg-root .mi2 .mi2-msg, html body.rd-msgs .msg-root .mi2 .mi2-p, html body.rd-msgs .msg-root .mi2 .mi2-lista{background:#f3f4f6;}
+html body.rd-msgs .msg-root .mi2 .mi2-foto, html body.rd-msgs .msg-root .mi2 .mi2-ico{background:#e5e7eb; color:#6b7280;}
+html body.rd-msgs .msg-root .mi2 .mi2-fila + .mi2-fila{border-top-color:#e6e7ea;}
+html body.rd-msgs .msg-root .mi2 .msg-tk{color:#8a9099;}
+html body.rd-msgs .msg-root .mi2 .msg-tk.leido, html body.rd-msgs .msg-root .mi2 .mi2-fila.leido .mi2-q small{color:#1f6fe5;}
 </style>
 </body>
 </html>
