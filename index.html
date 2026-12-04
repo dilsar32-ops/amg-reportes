@@ -23510,7 +23510,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R730';
+  const APP_BUILD = '2026-12-04-R731';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -51087,7 +51087,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function rutaEsLaCasa(casa, escrito){
     const a = rutaNorm(String(escrito || '').split(',')[0]); if(!a) return false;
     const d = rutaNorm(String(casa.d || '').split(',')[0]), n = rutaNorm(casa.n);
-    return (!!d && a === d) || (!!n && a === n) || rutaNorm(escrito) === rutaNorm(casa.d);
+    if(!!n && a === n) return true;
+    if(typeof visMismaCasa === 'function' && /^\s*\d/.test(String(escrito || '')) && /^\s*\d/.test(String(casa.d || ''))){
+      try{ return visMismaCasa({ direccion: String(casa.d) }, { direccion: String(escrito) }); }catch(e){}
+    }
+    return (!!d && a === d) || rutaNorm(escrito) === rutaNorm(casa.d);
   }
   // La casa para el turno N: los turnos de arriba "usan" su casa (la primera sin usar que coincida); un turno de arriba vacío o con
   // otra dirección ocupa un lugar. Resultado: { casa, pos } (pos = lugar de la casa en el día; 0 = la primera) o null.
@@ -85760,9 +85764,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // se busca el cliente en la lista de Clientes, se pregunta a CompanyCam por su proyecto y se abre ESE proyecto. Si no sale, se abre
   // CompanyCam a secas y se avisa.
   async function ccAbrirProyectoDe(nombre, urlBase){
-    const q = cliNorm(nombre);
+    const q = cliNorm(nombre).split(' ').filter(w => w && !/^(familia|family|the|mr|mrs|ms|sr|sra)$/.test(w)).join(' ');
     const coincidencias = clientesLeer().filter(c => c && c.nombre && q && (cliNorm(c.nombre) === q || q.split(' ').every(w => cliNorm(c.nombre).split(' ').includes(w))));
-    const cli = coincidencias.length === 1 ? coincidencias[0] : null;
+    let cli = coincidencias.length === 1 ? coincidencias[0] : null;
+    if(!cli && coincidencias.length > 1 && typeof cliFichaOficial === 'function'){
+      try{ const o = cliFichaOficial(coincidencias); if(o && coincidencias.every(x => x === o || cliMismaFicha(x, o))) cli = o; }catch(e){}
+    }
     let r = null;
     try{ showOverlay('Buscando a ' + (cli ? cli.nombre : nombre) + ' en CompanyCam…'); r = await ccLlamar({ accion: 'buscar_proyecto', nombre: cli ? cli.nombre : nombre, direccion: cli ? (cli.direccion || '') : '' }); }
     catch(e){ r = null; }
@@ -85948,7 +85955,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // con solo el nombre: tres fichas y dos puntos en el mapa). Nombre y apellido iguales (con un solo nombre no: dos clientes pueden
   // llamarse igual) y: sin dirección, la única ficha con ese nombre; con dirección, la misma casa (número, calle y zip; la ciudad no
   // cuenta) con el mismo apartamento o con UN carácter distinto. -> la ficha que ya está, o null
-  function cliNombreTrozos(t){ return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim().split(' ').filter(w => w.length >= 2); }
+  function cliNombreTrozos(t){ return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim().split(' ').filter(w => w.length >= 2 && !/^(familia|family|the|mr|mrs|ms|miss|sr|sra|srta|residence|residencia)$/.test(w)); }
   function cliMismoNombre(a, b){ const x = cliNombreTrozos(a), y = cliNombreTrozos(b), c = x.length <= y.length ? x : y, l = c === x ? y : x; return c.length >= 2 && c.every(w => l.includes(w)); }
   function cliUnDedo(a, b){ a = String(a || ''); b = String(b || ''); if(a === b) return true; if(!a || !b || a.length !== b.length) return false; let n = 0; for(let i = 0; i < a.length; i++) if(a[i] !== b[i]) n++; return n <= 1; }
   function cliMismoEdificio(da, db){
@@ -86154,7 +86161,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!c && !(opc && opc.otraCasa)){ const y = cliYaEsta(l, nombre, direccion);   // (R681) ya existe escrita distinto: esa misma, sin otra ficha
       if(y){ const sinNombre = !!nombre && !String(y.nombre || '').trim();   // (4-dic) la ficha que solo tenía la dirección se queda con el nombre
         if((telefono && !y.telefono) || sinNombre){ if(telefono && !y.telefono) y.telefono = telefono; if(sinNombre) y.nombre = nombre; y.at = Date.now(); if(clientesEscribir(l)) clientesSubir([y]); } return y; } }
-    if(c){ c.nombre = nombre || c.nombre; c.direccion = direccion || c.direccion; if(telefono) c.telefono = telefono; c.at = Date.now(); }
+    // (CONEX) la ficha de CompanyCam (la oficial) no cambia de nombre porque alguien escribió OTRO nombre y apellido con la misma dirección
+    // («Rosa Pérez» en la casa de «Aníbal Pérez»): se queda el de CompanyCam; el nombre escrito sigue en su hoja
+    const nombreOficial = !!c && !!nombre && typeof cliFichaEsCC === 'function' && typeof cliMismoNombre === 'function' && typeof cliNombreTrozos === 'function'
+      && cliFichaEsCC(c) && cliNombreTrozos(c.nombre).length >= 2 && cliNombreTrozos(nombre).length >= 2 && !cliMismoNombre(c.nombre, nombre);
+    if(c){ c.nombre = (nombreOficial ? c.nombre : nombre) || c.nombre; c.direccion = direccion || c.direccion; if(telefono) c.telefono = telefono; c.at = Date.now(); }
     else { c = { id: 'c' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), nombre, direccion, telefono: telefono || '', at: Date.now(), creadoPor: nubeYo() || null }; l.unshift(c); }
     if(!clientesEscribir(l)) return null;
     clientesSubir([c]);                      // a todos los telefonos del equipo
@@ -86659,12 +86670,15 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   const CLI_ABREV = { north:'n', south:'s', east:'e', west:'w', northeast:'ne', northwest:'nw', southeast:'se', southwest:'sw',
     drive:'dr', drv:'dr', street:'st', str:'st', avenue:'ave', av:'ave', avn:'ave', road:'rd', lane:'ln', court:'ct', place:'pl', boulevard:'blvd', parkway:'pkwy', pky:'pkwy',
     highway:'hwy', circle:'cir', terrace:'ter', trail:'trl', square:'sq', mount:'mt', saint:'st', fort:'ft', point:'pt', turnpike:'tpke', expressway:'expy',
-    freeway:'fwy', crossing:'xing', alley:'aly', center:'ctr', grove:'grv', landing:'lndg', ridge:'rdg', heights:'hts', hollow:'holw', glen:'gln', meadows:'mdws' };
+    freeway:'fwy', crossing:'xing', alley:'aly', center:'ctr', grove:'grv', landing:'lndg', ridge:'rdg', heights:'hts', hollow:'holw', glen:'gln', meadows:'mdws',
+    first:'1st', second:'2nd', third:'3rd', fourth:'4th', fifth:'5th', sixth:'6th', seventh:'7th', eighth:'8th', ninth:'9th', tenth:'10th', eleventh:'11th', twelfth:'12th',
+    thirteenth:'13th', fourteenth:'14th', fifteenth:'15th', sixteenth:'16th', seventeenth:'17th', eighteenth:'18th', nineteenth:'19th', twentieth:'20th', pi:'pl' };
   const CLI_TIPO_CALLE = new Set('dr st ave rd ln ct pl blvd pkwy hwy cir ter trl sq way pike loop run tpke expy fwy xing aly row walk path pass grv lndg rdg hts holw gln mdws cv bnd crk vw'.split(' '));
   const CLI_ORIENTA = new Set('n s e w ne nw se sw'.split(' '));
   const CLI_UNIDAD = new Set('apt apartment unit ste suite bldg building fl floor rm room lot'.split(' '));
   function cliCasa(d){
-    const t = cliNorm(String(d || '').split(',')[0]).split(' ').filter(Boolean);
+    // (CONEX) «N.W.» / «S.E.» con puntos son NW / SE (antes quedaban «n w»: otra calle y otra casa en el mapa)
+    const t = cliNorm(String(d || '').split(',')[0].replace(/\b([NnSs])\.\s?([EeWw])\b\.?/g, '$1$2')).split(' ').filter(Boolean);
     if(!t.length || !/^\d{1,6}[a-z]?$/.test(t[0])) return null;
     let i = 1, lo = null, hi = null;
     if(/^\d{1,6}$/.test(t[0]) && /^\d{1,6}$/.test(t[1] || '') && +t[1] > +t[0]){ lo = +t[0]; hi = +t[1]; i = 2; }
@@ -87027,8 +87041,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // El apartamento / unidad ("Apt 4", "#4", "Unit B", "Suite 200"): '' si no hay.
   function visUnidad(direccion){
     const t = String(direccion || '').toLowerCase().replace(/[.,]/g, ' ');
-    const m = t.match(/(?:#\s*|\b(?:apt|apartment|unit|ste|suite|bldg|building|fl|floor|rm|room|lot)\s+#?\s*)([a-z0-9-]+)/);
-    return m ? m[1] : '';
+    const m = t.match(/(?:#\s*|\b(?:apt|apartment|unit|ste|suite|bldg|building|fl|floor|rm|room|lot)(?:\s+#?\s*|(?=\d)))([a-z0-9-]+)/);
+    if(m) return m[1];
+    // (CONEX) el apartamento sin palabra: «9804 Georgia Ave 102, Silver Spring»: el número corto justo después de la clase de calle (o de la
+    // orientación), antes de la primera coma. Nunca en carreteras con número («Crain Hwy 301», «County Rd 5», «Route 7»).
+    try{
+      const p = cliNorm(String(direccion || '').split(',')[0]).split(' ').filter(Boolean);
+      if(p.length < 4 || !/^\d{1,6}[a-z]?$/.test(p[0])) return '';
+      const u = p[p.length - 1], ant = CLI_ABREV[p[p.length - 2]] || p[p.length - 2];
+      if(!/^[a-z]?\d{1,4}[a-z]?$/.test(u) || /^\d+(st|nd|rd|th)$/.test(u) || !(CLI_TIPO_CALLE.has(ant) || CLI_ORIENTA.has(ant))) return '';
+      if(p.slice(1, -1).some(w => /^(hwy|highway|route|rte|county|state|us|sr|cr|fm|pike|i)$/.test(w))) return '';
+      return u;
+    }catch(e){ return ''; }
   }
   const visZip = direccion => { const m = String(direccion || '').match(/\b(\d{5})(?:-\d{4})?\b(?![\s\S]*\b\d{5}\b)/); return m ? m[1] : ''; };
   // a y b: {dir_key, direccion}. El mismo dir_key; o la misma casa escrita distinto, con el mismo
@@ -87037,7 +87061,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!a || !b) return false;
     if(a.dir_key && b.dir_key && a.dir_key === b.dir_key) return true;
     const ca = visCasaDe(a.direccion), cb = visCasaDe(b.direccion);
-    if(!ca || !cb || !cliMismaCasa(ca, cb)) return false;
+    if(!ca || !cb) return false;
+    if(!cliMismaCasa(ca, cb)){
+      // (CONEX) la misma casa con la calle «a medias» y el MISMO zip escrito en las dos: la ciudad pegada sin coma («5800 Walker Mill Rd
+      // Capitol Heights MD 20743»: la calle se leía «walker mill rd capitol hts»; igual Glen Burnie, Lake Ridge, Saint Charles, Washington
+      // Grove, Bull Run) o sin la orientación («6211 9th St» / «6211 9th St NW», los dos 20011). La calle corta termina en su clase (Rd,
+      // St...), el mismo número de casa y el mismo apartamento. Sin el zip en las dos, no (ante la duda, no).
+      if(ca.num === null || cb.num === null || String(ca.num) !== String(cb.num)) return false;
+      const za = visZip(a.direccion), zb = visZip(b.direccion); if(!za || za !== zb || za === String(ca.num)) return false;
+      if(visUnidad(a.direccion) !== visUnidad(b.direccion)) return false;
+      let x = String(ca.calle || '').split(' ').filter(Boolean), y = String(cb.calle || '').split(' ').filter(Boolean);
+      if(x.length > y.length){ const t = x; x = y; y = t; }
+      return x.length >= 2 && x.length < y.length && x.every((w, i) => w === y[i]) && CLI_TIPO_CALLE.has(x[x.length - 1]);
+    }
     if(ca.num === null || cb.num === null) return false;                         // "9100-9198 Hamilton" no es una casa
     if(visUnidad(a.direccion) !== visUnidad(b.direccion)) return false;
     const za = visZip(a.direccion), zb = visZip(b.direccion);
@@ -104814,7 +104850,21 @@ function lumiIncompleteSpeechReply(text){
   // de Anibal en «6221 9th St NW» con un cliente aparte «Benjamin Balser pack-out»; salían dos Benjamin en el mapa). La casa de solo
   // labor log es la del trabajo activo si tiene el mismo cliente (nombre y apellido: con un solo nombre no, dos clientes pueden llamarse
   // igual), la misma calle, zip y unidad, el número de casa con UN dígito de diferencia y, si las dos tienen punto, a 0.15 millas o menos.
-  function rdmtNombreTrozos(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim().split(' ').filter(w => w.length >= 2); }
+  function rdmtNombreTrozos(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim().split(' ').filter(w => w.length >= 2 && !/^(familia|family|the|mr|mrs|ms|miss|sr|sra|srta|residence|residencia)$/.test(w)); }
+  // (CONEX) dos clientes que CHOCAN: los dos con nombre y apellido y no son el mismo. Vacío o un solo nombre: no chocan (no se sabe).
+  function rdmtClienteChoca(a, b){ const x = rdmtNombreTrozos(a), y = rdmtNombreTrozos(b); return x.length >= 2 && y.length >= 2 && !rdmtMismoCliente(a, b); }
+  // (CONEX) la misma casa con la calle con un error de dedo (rdmtCasaParecida: mismo número, zip, clase y apartamento) y clientes que no
+  // chocan. estricto (dos conteos de equipo): además el MISMO cliente (nombre y apellido) y, si las dos tienen punto, a 0.15 mi o menos
+  // (dos casas de verdad del mismo dueño en «Dower Ct» y «Dover Ct» quedan lejos una de la otra).
+  function rdmtParecidaMismo(x, v, casaDe, estricto, geo){
+    try{
+      if(!x || !v || !x.direccion || !v.direccion || typeof casaDe !== 'function' || rdmtClienteChoca(x.cliente, v.cliente)) return false;
+      if(estricto && !rdmtMismoCliente(x.cliente, v.cliente)) return false;
+      const a = casaDe(x.direccion), b = casaDe(v.direccion); if(!a || !b || !rdmtCasaParecida(a, b)) return false;
+      if(estricto && typeof geo === 'function'){ const pa = rdmtPunto(geo(x.dir_key, x.direccion)), pb = rdmtPunto(geo(v.dir_key, v.direccion)); if(pa && pb && (rdmtMillas(pa, pb) || 0) > 0.15) return false; }
+      return true;
+    }catch(e){ return false; }
+  }
   function rdmtMismoCliente(a, b){
     const x = rdmtNombreTrozos(a), y = rdmtNombreTrozos(b), c = x.length <= y.length ? x : y, l = c === x ? y : x;
     return c.length >= 2 && c.every(w => l.includes(w));
@@ -104856,7 +104906,10 @@ function lumiIncompleteSpeechReply(text){
   //   llDia: rdmtLlDiaDe (r19: los labor logs de ayer y de hoy, solo el manager), pausa: [ids de las cuentas en pausa] (r19c) }
   // -> { trabajos:[...], grupos:[{id, nombre, color, mio}], misGrupos:[id] }
   function rdmtCalcular(o){
-    const hoy = String(o.hoy || ''), uid = o.uid || '', mgr = !!o.mgr, misma = o.mismaCasa, enSitio = o.enSitio, geo = o.geo || (() => null), casaDe = o.casaDe || (() => null);
+    const hoy = String(o.hoy || ''), uid = o.uid || '', mgr = !!o.mgr, enSitio = o.enSitio, geo = o.geo || (() => null), casaDe = o.casaDe || (() => null);
+    // (SIM-9) la misma casa, o una de las llaves que ya se juntaron en ella (claves: la calle con error de dedo, sin la unidad)
+    const misma0 = o.mismaCasa, llaveDe = x => x && x.dir_key ? String(x.dir_key) : '', enClaves = (x, y) => Array.isArray(x && x.claves) && !!llaveDe(y) && x.claves.includes(llaveDe(y));
+    const misma = typeof misma0 !== 'function' ? misma0 : (a, b) => misma0(a, b) || enClaves(a, b) || enClaves(b, a);
     // (R613, Laurie Carey 1-dic) el pick up confirmado sale del mapa UNA HORA después de que lo mandaron (antes: hasta el día siguiente).
     // Sin o.ahora (las pruebas viejas) o sin la hora en que se mandó, sigue la regla del día.
     const ahora = +o.ahora > 0 ? +o.ahora : 0, HORA_PK = 3600e3;
@@ -104887,7 +104940,9 @@ function lumiIncompleteSpeechReply(text){
     (o.grupos || []).forEach(g => (g && Array.isArray(g.miembros) ? g.miembros : []).forEach(x => { if(x && x.user_id && x.nombre && !fuera.has(String(x.user_id))) cuentas.push({ user_id: x.user_id, nombre: x.nombre }); }));
     vs.forEach(v => { if(v.creado && v.por && !fuera.has(String(v.creado))) cuentas.push({ user_id: v.creado, nombre: v.por }); });
     // quién fue en una visita; la que llenó una cuenta quitada se busca por el nombre
-    const quienVis = v => { const d = v.data || {}; if(fuera.has(String(v.creado || ''))) return rdmtPersona(d.leader || v.por, '', '', cuentas);
+    const quienVis = v => { const d = v.data || {}; if(fuera.has(String(v.creado || ''))) return rdmtPersona(v.por || d.leader, '', '', cuentas);   // (SIM-1) quien la llenó, no el Leader copiado
+      // (SIM-1) quien fue = quien llenó la hoja (con su cuenta o su nombre); el Leader escrito solo si la hoja no dice quién la llenó
+      if(v.creado || v.por){ const F0 = rdmtPersona('', v.creado, v.por, cuentas); if(F0 && F0.id) return F0; }
       const L = rdmtPersona(d.leader, v.creado, v.por, cuentas);
       // (R727) el Leader que quedó escrito de la visita anterior: si no va en la cuadrilla escrita y quien llenó la hoja sí, fue quien la llenó
       try{ if(L && L.id && v.creado && d.leader){ const F = rdmtPersona('', v.creado, v.por, cuentas), cr = rdmtCrewNombres(d.crew).map(x => rdmtNorm(x)), en = p => !!p && cr.some(c => rdmtMismoNombre(c, rdmtNorm(p.n)));
@@ -104942,8 +104997,15 @@ function lumiIncompleteSpeechReply(text){
     const estuvoHoy = (c, deCasa, pt) => (deCasa || []).some(v => String(v.fecha) === hoy && hojaEnCasa(v, c, pt)) || rutaGps.some(r => misma({ dir_key: r.k, direccion: r.d }, c)) || ubisHoy.some(u => ubiEn(u, c));
     const ultDe = l => l.filter(x => String(x.fecha) <= hoy).reduce((m, x) => String(x.fecha).slice(0, 10) > m ? String(x.fecha).slice(0, 10) : m, '');
     const casas = [], olvidadas = [];
+    // (SIM-9) la casa de una hoja escrita distinto: la calle con un error de dedo (R709), o la misma ficha (cliMismaFicha)
+    const parecidaV = (c, v) => { try{ if(!c || !v || !c.direccion || !v.direccion) return false; const a = casaDe(c.direccion), b = casaDe(v.direccion);
+      if(a && b && rdmtCasaParecida(a, b)) return true;
+      const cli = (c.conteos || []).map(x => x && x.cliente).find(Boolean) || c.cliente;
+      if(a && b && a.num && a.num === b.num && a.nombre && a.nombre === b.nombre && (a.tipo || '') === (b.tipo || '') && (a.pre || '') === (b.pre || '') && (!a.zip || !b.zip || a.zip === b.zip)
+        && !a.unidad !== !b.unidad && rdmtMismoCliente(cli, v.cliente)) return true;   // (D2) la misma casa con y sin la unidad, el mismo cliente
+      return typeof cliMismaFicha === 'function' && !!cliMismaFicha({ nombre: cli || '', direccion: c.direccion }, { nombre: v.cliente || '', direccion: v.direccion }); }catch(e){ return false; } };
     vs.filter(v => v.kind === 'equipment').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).forEach(v => {
-      let c = casas.find(x => misma(x, v));
+      let c = casas.find(x => misma(x, v)) || casas.find(x => rdmtParecidaMismo(x, v, casaDe, true, geo)) || (String(v.fecha).slice(0, 10) === hoy ? casas.find(x => parecidaV(x, v)) : null);   // (SIM-9) (CONEX)
       if(!c){ c = { dir_key: v.dir_key, direccion: v.direccion || '', cliente: v.cliente || '', conteos: [], claves: [v.dir_key] }; casas.push(c); }
       if(v.cliente) c.cliente = v.cliente;
       // (R596) la casa con la clase de calle mal escrita («L1ne»): se queda la dirección bien escrita (y su llave), venga antes o después
@@ -104954,7 +105016,9 @@ function lumiIncompleteSpeechReply(text){
     });
     // (R709, James Hamilton 4-dic) la casa del conteo y la del labor log son la misma aunque la calle tenga un error de dedo («Donver ct»
     // en los conteos, «Dover Ct» en el labor log del pick up): la misma regla que ya junta el trabajo nuevo (R555, rdmtCasaParecida).
-    const mismaP = (x, c) => { if(misma(x, c)) return true; try{ const a = x && x.direccion ? casaDe(x.direccion) : null, b = c && c.direccion ? casaDe(c.direccion) : null; return !!a && !!b && rdmtCasaParecida(a, b); }catch(e){ return false; } };
+    const mismaP = (x, c) => { if(misma(x, c)) return true;
+      try{ const a = x && x.direccion ? casaDe(x.direccion) : null, b = c && c.direccion ? casaDe(c.direccion) : null; if(!a || !b || !rdmtCasaParecida(a, b)) return false;
+        const nx = typeof o.nombreDe === 'function' ? o.nombreDe(x.dir_key, x.direccion) : ''; return !rdmtClienteChoca(nx, c.cliente); }catch(e){ return false; } };
     const trabajos = [], quitadasHoy = [];   // (r19c, BAJO 8) quitadasHoy: las casas del pick up que salieron del mapa hoy (para la llegada)
     casas.forEach(c => {
       const n = c.conteos.length, ult = c.conteos[n - 1], llCasa = idosLL.filter(x => mismaP(x, c)), pkCasa = pickLL.filter(x => mismaP(x, c));
@@ -105238,7 +105302,10 @@ function lumiIncompleteSpeechReply(text){
     if(mgr){
       const de = lideres ? GD.de : new Map();
       if(!lideres) grupos.forEach(g => g.miembros.forEach(x => { if(x.user_id && !de.has(String(x.user_id))) de.set(String(x.user_id), g.id); }));
-      seguir = rdmtSeguir(gTodos, de, regsG.filter(r => r.f === hoy), ubisHoy, vis, misma, lideres ? GD.en : null, lideres ? GD.enCasa : null, finG, J.fin, J.llega);   // (r12, MEDIO-3) (r19) finG (r19b) J.fin (r19c) J.llega
+      // (SIM-8, R690) la hoja de hoy que dice dónde estaba el teléfono cuenta solo a 150 m de la casa; la que no lo dice (app vieja, sin GPS), como antes
+      const conPrueba = r => { if(!r || r.de !== 'v') return true; const u = r.casa && r.casa.data && r.casa.data.ubi; if(!u || !cliPuntoOk(u.lat, u.lng)) return true;
+        const w = vis.find(t => misma(t, r.casa)); return !w || !cliPuntoOk(w.lat, w.lng) || hojaEnCasa(r.casa, w, rdmtPunto(w)); };
+      seguir = rdmtSeguir(gTodos, de, regsG.filter(r => r.f === hoy && conPrueba(r)), ubisHoy, vis, misma, lideres ? GD.en : null, lideres ? GD.enCasa : null, finG, J.fin, J.llega);   // (r12, MEDIO-3) (r19) finG (r19b) J.fin (r19c) J.llega
       seguir.forEach(s => s.hechas.forEach(h => { const w = vis.find(t => t.k === h.k);
         if(w && w.tipo === 'activo' && !w.fue && (w.etapa !== 'pickup' || String(w.retiro) <= hoy)){ w.fue = true; w.vieja = false; }
         if(w && (!w.hoy || h.at > w.hoy.at)) w.hoy = { gid: s.gid, at: h.at }; }));   // si fueron dos grupos, el último
@@ -107303,10 +107370,11 @@ function lumiIncompleteSpeechReply(text){
       const key = rdmtDestDeMsg(m); if(!key) return;
       if(ok && !ok(m)) return;
       const at = Date.parse(m.created_at || '') || 0, y = por.get(key), at0 = y ? Math.min(y.at0, at) : at;
+      const pa = Array.isArray(a.paradas) ? a.paradas : [];
       if(!y || at > y.at) por.set(key, { key, id: String(m.id), at, at0, de: String(m.de_nombre || ''), deId: String(m.de_user_id || ''),
-        nombre: String(a.para_nombre || a.grupo_nombre || m.para_nombre || ''), paradas: Array.isArray(a.paradas) ? a.paradas : [],
-        cambio: a.cambio && typeof a.cambio === 'object' ? a.cambio : null });
-      else y.at0 = at0;
+        nombre: String(a.para_nombre || a.grupo_nombre || m.para_nombre || ''), paradas: pa,
+        cambio: a.cambio && typeof a.cambio === 'object' ? a.cambio : null, antes: y ? (y.antes || []).concat(y.paradas || []) : [] });   // (D3) las paradas de las rutas de antes
+      else { y.at0 = at0; y.antes = (y.antes || []).concat(pa); }
     });
     return [...por.values()].sort((x, y) => (x.at0 - y.at0) || (x.at - y.at));
   }
@@ -107319,7 +107387,13 @@ function lumiIncompleteSpeechReply(text){
   // el grupo del día de quien tiene la ruta (para saber dónde anda: d.seguir): el grupo mismo, o el de esa persona como líder
   function rdmtGidDe(d, key){
     const gs = (d && d.grupos) || [], o = rdmtDestObj(key); if(!o) return '';
-    if(o.t === 'g') return gs.some(g => g && g.id === o.id) ? o.id : '';
+    if(o.t === 'g'){ if(gs.some(g => g && g.id === o.id)) return o.id;
+      // (SIM-2) un grupo de Mensajes: el grupo de hoy de su encargado; si no, el único grupo de hoy donde van sus miembros
+      try{ const mg = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).find(y => y && String(y.id) === o.id); if(!mg) return '';
+        const dq = typeof rdmtGrupoDeQuien === 'function' ? rdmtGrupoDeQuien(mg) : ''; if(/^c:/.test(dq)){ const x = rdmtGidDe(d, dq); if(x) return x; }
+        const ms = new Set((mg.miembros || []).map(m => m && String(m.user_id || '')).filter(Boolean)); let jefe = ''; try{ jefe = String(SES.user_id || ''); }catch(e){} ms.delete(jefe);
+        const ss = ((d && d.seguir) || []).filter(x => x && x.gid && !/^f:/.test(String(x.gid)) && gs.some(y => y && y.id === x.gid) && (x.van || []).some(p => p && ms.has(String(p.id))));
+        return ss.length === 1 ? ss[0].gid : ''; }catch(e){ return ''; } }
     if(o.t === 'c'){ const g = gs.find(g => g && g.id === 'l:' + o.id) || gs.find(g => g && g.lider && String(g.lider.id) === o.id); if(g) return g.id;
       // (R728) sin líder: el grupo de hoy donde va esa persona («Van»), si es uno solo; así su ruta y su grupo son UNA raya
       const ss = ((d && d.seguir) || []).filter(x => x && x.gid && !/^f:/.test(String(x.gid)) && gs.some(y => y && y.id === x.gid) && (x.van || []).some(p => p && String(p.id) === o.id));
@@ -108217,10 +108291,18 @@ function lumiIncompleteSpeechReply(text){
   // a su ruta de hoy (la mandada a esa persona, donde quede más de camino) o una ruta suya nueva, de la bodega, la más cercana primero
   function rdmtAuto(RE, d, ts, hoy){
     const en = new Set(); RE.forEach(r => (r.ws || []).forEach(w => en.add(w.k)));
+    // (SIM-7) el dueño de hoy de una casa sin ruta: el trabajo nuevo, quien lo tomó; lo demás, la ruta mandada hoy donde cabe con menos millas
+    // (persona -> su id, grupo -> 'g:<id>'); sin rutas mandadas hoy, el último que fue (rdmtDuenoDe)
+    const rdmtDuenoHoy = (w, hoy, RE) => { if(!w || w.tipo === 'nuevo') return rdmtDuenoDe(w, hoy);
+      let mejor = null;
+      (RE || []).forEach(r => { if(!r || !r.enviada || /^auto:/.test(String(r.enviada)) || !(r.ws || []).length) return; const o = rdmtDestObj(r.key); if(!o || (o.t !== 'c' && o.t !== 'g')) return;
+        const x = rdmtMejorLugar(r.ws, RDMT.bodega, w); if(x && Number.isFinite(+x.mas) && (!mejor || x.mas < mejor.mas - 1e-9)) mejor = { mas: +x.mas, o }; });
+      return mejor ? (mejor.o.t === 'g' ? 'g:' + mejor.o.id : mejor.o.id) : rdmtDuenoDe(w, hoy); };
     const fuera = (RDMT.plan && RDMT.plan.fuera) || {}, por = new Map();
     rdmtDeHoy(ts, hoy).forEach(w => {
       if(en.has(w.k) || fuera[w.k] || (RDMT.np && RDMT.np.has && RDMT.np.has(w.k)) || ((RDMT.plan && RDMT.plan.sinAuto) || {})[w.k]) return;   // (R680) la de una ruta quitada no regresa sola
-      const id = rdmtDuenoDe(w, hoy); if(!id) return;
+      if(RE.some(r => r && Array.isArray(r.antes) && r.antes.some(x => { try{ return rdmtEsParada(w, x); }catch(e){ return false; } }))) return;   // (D3) la quitó al volver a mandar la ruta: «Sin ruta hoy»
+      const id = rdmtDuenoHoy(w, hoy, RE); if(!id) return;   // (SIM-7) la ruta más cerca; el nuevo, quien lo tomó
       if(!por.has(id)) por.set(id, []); por.get(id).push(w);
     });
     const pers = new Map(((d && d.personas) || []).map(p => [String(p.id), p])), AP = {};
@@ -108244,6 +108326,14 @@ function lumiIncompleteSpeechReply(text){
         ws: ord, rem: ord.filter(w => !rdmtHecha(w, null)), desde: rdmtDesdeDe(d, rdmtGidDe(d, key), RDMT.bodega), enviada: 'auto:' + id, auto: ord.length, sola: true, mi: rdmtLargo(RDMT.bodega, ord) });
     });
   }
+  // (SIM-3) una casa en dos rutas mandadas: se queda en la más nueva (at); de las demás sale (ws, rem y sus millas)
+  function rdmtUnDueno(RE){
+    const de = new Map();
+    (RE || []).forEach((r, i) => (r.ws || []).forEach(w => { const j = de.get(w.k); if(j == null || (+r.at || 0) > (+RE[j].at || 0)) de.set(w.k, i); }));
+    (RE || []).forEach((r, i) => { const fuera = (r.ws || []).filter(w => de.get(w.k) !== i); if(!fuera.length) return;
+      r.ws = r.ws.filter(w => de.get(w.k) === i); r.rem = (r.rem || []).filter(w => de.get(w.k) === i); r.cedidas = fuera.map(w => w.k);
+      try{ r.mi = rdmtLargo(RDMT.bodega, r.ws); }catch(e){} });
+  }
   function rdmtRutasArmar(d, ts, hoy, V, L){
     const lista = (typeof MSG !== 'undefined' && MSG) ? (typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : MSG.lista) : [], RE = [];   // (fr-44) con las rutas directas que ve el asistente
     rdmtEnviadas(lista, hoy, rdmtRutaDeJefe).forEach(e => {
@@ -108261,6 +108351,7 @@ function lumiIncompleteSpeechReply(text){
     rdmtPasesAplicar(RE, rdmtPasadas(lista, hoy), d);   // (parte B) CASA PASADA / RUTA PASADA
     try{ const Q = (RDMT.plan && RDMT.plan.hoy === hoy && RDMT.plan.quitadas) || null;   // (R680) «Quitar la ruta»: la que se quitó ya no cuenta (una más nueva sí)
       if(Q) for(let j = RE.length - 1; j >= 0; j--){ const e = RE[j]; if([e.key].concat(e.otros || []).some(k => Q[k] && (+e.at || 0) <= Q[k])) RE.splice(j, 1); } }catch(e){}
+    try{ rdmtUnDueno(RE); }catch(e){ try{ console.warn('rdmtUnDueno', e); }catch(x){} }   // (SIM-3) una casa en dos rutas: de la más nueva
     try{ rdmtAuto(RE, d, ts, hoy); }catch(e){ try{ console.warn('rdmtAuto', e); }catch(x){} }   // (R673) cada casa con su dueño, sola
     const P = rdmtPlan(d, ts, hoy, RE), R = P.R; RDMT.R = R; RDMT.sugN = P.N; RDMT.sugMax = P.nMax;
     const PV = R.filter(r => !r.enviada && r.ws.length), RT = RE.concat(PV);
@@ -109071,7 +109162,11 @@ function lumiIncompleteSpeechReply(text){
     try{
       const ws = (r.ws || []).filter(w => w && cliPuntoOk(w.lat, w.lng)), Y = typeof RDMT_V1 === 'object' && RDMT_V1 && RDMT_V1.andado ? RDMT_V1 : { andado: { w: 3, op: .45, orilla: false }, otra: .5 };
       const B = RDMT.bodega && cliPuntoOk(RDMT.bodega.lat, RDMT.bodega.lng) ? RDMT.bodega : null, vis = RDMT.rutaSel < 0 || RDMT.rutaSel === i;
-      ws.forEach((w, j) => { if(!w.porFotos) return; const antes = j > 0 ? ws[j - 1] : B; if(!antes) return;
+      // (SIM-5) toda parada ya hecha (no solo la de fotos) que lo andado del grupo de la ruta (rdmtV1Aplicar) no une
+      const d = RDMT.ultimo || {}, s = r.gid ? (d.seguir || []).find(x => x && x.gid === r.gid) : null, g = r.gid ? rdmtGrupoDe(d, r.gid) : null;
+      const v1 = rdmtSoyJefe() && RDMT.colorPor !== 'persona' && !!(g && g.color) && !!s, np = w => typeof rdmtNpSi === 'function' && !!rdmtNpSi(w);
+      ws.forEach((w, j) => { if(!(w.porFotos || (rdmtHecha(w, s) && !np(w)))) return; if(v1 && (s.hechas || []).some(h => h && h.k === w.k)) return;
+        const antes = j > 0 ? ws[j - 1] : B; if(!antes) return;
         V.lineas.push({ color: r.color, pts: [antes, w], op: vis ? Y.andado.op : Y.andado.op * (Y.otra || .5), w: Y.andado.w, orilla: Y.andado.orilla, np: 1 }); });
     }catch(e){}
   }
@@ -109137,18 +109232,25 @@ function lumiIncompleteSpeechReply(text){
     const porK = new Map((d.trabajos || []).map(w => [w.k, w])), ri = new Map();
     (R || []).forEach((r, i) => { if(r && r.gid && !ri.has(r.gid)) ri.set(r.gid, i); });
     const vis = i => RDMT.rutaSel < 0 || i < 0 || RDMT.rutaSel === i;
+    // (SIM-4) la casa de la ruta de otro (mandada o automática): quien ayudó ahí no pinta raya hasta ella ni le cambia el color
+    const duenoDe = new Map(); (R || []).forEach(r => { if(r && r.enviada) (r.ws || []).forEach(w => { if(w && !duenoDe.has(w.k)) duenoDe.set(w.k, r); }); });
+    const ajena = (k, gid) => { const r = duenoDe.get(k); return !!r && (r.gid || '') !== (gid || ''); };
+    V.ajena = ajena;
     const carro = (g, c, p, t, sale, at, sp) => V.carros.push({ lat: +p.lat, lng: +p.lng, c, g: g.nombre, gid: g.id, n: rdmtCortoGrupo(g.nombre), t, sale: !!sale, at: +at || 0,
       con: g.con && g.con.n ? rdmtCorto(g.con.n) : '', sp: !!sp });   // (r14, «Grupos del día») con: el Líder escrito; sp: sin punto hoy (la orilla de rayas)
     const andan = new Set();
     (d.seguir || []).forEach(s => {
       const g = rdmtGrupoDe(d, s.gid); if(!g || !g.color) return;
       const c = g.color, i = ri.has(s.gid) ? ri.get(s.gid) : -1;
-      const hs = (s.hechas || []).map(h => porK.get(h.k)).filter(Boolean);
+      const hs = (s.hechas || []).map(h => porK.get(h.k)).filter(w => w && !ajena(w.k, s.gid));
+      (s.hechas || []).map(h => porK.get(h.k)).filter(w => w && ajena(w.k, s.gid)).forEach(w => { const r = duenoDe.get(w.k); if(r && r.color && !V.hecha.has(w.k)) V.hecha.set(w.k, rdmtClarito(r.color, Y.claro)); V.num.delete(w.k); });   // (SIM-4) hecha, con el color de su dueño
       hs.forEach(w => { V.hecha.set(w.k, rdmtClarito(c, Y.claro)); V.color.set(w.k, c); V.num.delete(w.k); });
       let p = s.carro && cliPuntoOk(s.carro.lat, s.carro.lng) ? { lat: +s.carro.lat, lng: +s.carro.lng } : null;
-      if(s.aqui && porK.get(s.aqui.k)){ const w = porK.get(s.aqui.k); V.aqui.set(w.k, rdmtClarito(c, Y.halo)); if(cliPuntoOk(w.lat, w.lng)) p = { lat: +w.lat, lng: +w.lng }; }   // está en la casa: el carrito, en la casa
+      let pAj = false;   // (SIM-4) el carrito está en la casa de otra ruta (ayudando): sale ahí, pero lo andado no llega a esa casa
+      if(s.aqui && porK.get(s.aqui.k)){ const w = porK.get(s.aqui.k); pAj = ajena(w.k, s.gid); if(!pAj) V.aqui.set(w.k, rdmtClarito(c, Y.halo)); if(cliPuntoOk(w.lat, w.lng)) p = { lat: +w.lat, lng: +w.lng }; }   // está en la casa: el carrito, en la casa
+      if(!pAj && p && !s.aqui){ const wp = (d.trabajos || []).find(t => t && cliPuntoOk(t.lat, t.lng) && Math.abs(+t.lat - p.lat) < 1e-6 && Math.abs(+t.lng - p.lng) < 1e-6); if(wp && ajena(wp.k, s.gid)) pAj = true; }
       const pts = (B ? [B] : []).concat(hs.filter(w => cliPuntoOk(w.lat, w.lng)));
-      if(p){ const u = pts[pts.length - 1]; if(!u || +u.lat !== p.lat || +u.lng !== p.lng) pts.push(p); }
+      if(p && !pAj){ const u = pts[pts.length - 1]; if(!u || +u.lat !== p.lat || +u.lng !== p.lng) pts.push(p); }
       if(pts.length > 1) V.lineas.push({ color: c, pts, op: vis(i) ? Y.andado.op : Y.andado.op * Y.otra, w: Y.andado.w, orilla: Y.andado.orilla });
       if(p){ andan.add(s.gid); const at = s.carro && s.carro.at ? s.carro.at : (s.aqui && s.aqui.llego) || 0; carro(g, c, p, rdmtHora(at), false, at, s.sinPunto); if(typeof rdmtVoyCarro === 'function') rdmtVoyCarro(V, s, p, c, porK);   // (R711) «va a …» y su raya
         const l = V.lineas.find(x => x.r === i && i >= 0); if(l && l.pts.length) l.pts = [p].concat(l.pts.slice(1)); }   // lo que falta sale de donde va
@@ -110210,6 +110312,10 @@ function lumiIncompleteSpeechReply(text){
       // (R689) la raya va directo a la siguiente: sin las paradas con «No se pudo» hoy; esas quedan colgadas aparte, clarito
       const psV = ps.filter(w => !(typeof rdmtNpSi === 'function' && rdmtNpSi(w)));
       if(psV.length && (sale || psV.length > 1)) V.lineas.push({ color, pts: (sale ? [sale] : []).concat(psV) });
+      try{ const l0 = V.lineas[V.lineas.length - 1], Y = RDMT_V1, B = sale && cliPuntoOk(sale.lat, sale.lng) ? sale : null;   // (SIM-6) lo ya hecho hoy: fuera de la raya fuerte, unido con raya clarita
+        if(l0 && psV.length && l0.pts.includes(psV[psV.length - 1])){ l0.pts = l0.pts.filter(w => !(w && w.k && rdmtHecha(w, null))); if(l0.pts.length < 2) V.lineas.pop(); }
+        ps.forEach((w, j) => { if(!rdmtHecha(w, null) || !cliPuntoOk(w.lat, w.lng)) return; const antes = j > 0 ? ps[j - 1] : B; if(!antes) return;
+          V.lineas.push({ color, pts: [antes, w], op: Y.andado.op, w: Y.andado.w, orilla: Y.andado.orilla, np: 1 }); }); }catch(e){}
       if(psV.length !== ps.length && typeof rdmtNpLineas === 'function') rdmtNpLineas(V, { enviada: 'crew', ws: ps, color }, -1);
       // (R689) «Sigue: …» arriba del mapa: la última parada marcada hoy y la que sigue
       RDMT.sigueBan = null;
@@ -112940,7 +113046,7 @@ function lumiIncompleteSpeechReply(text){
       const nom = w => w.cliente || rdmtCalle(w.direccion) || '';
       if(s.va && porK.get(s.va.k)){ const w = porK.get(s.va.k);
         cr.t = rdmtF('va a {c}', { c: nom(w) }) + (s.va.llega ? ' · ' + rdmtHora(s.va.llega) : ''); cr.voy = 1;
-        if(p && cliPuntoOk(w.lat, w.lng)) V.lineas.push({ color: c, pts: [p, { lat: +w.lat, lng: +w.lng }], op: .9, w: 4, dash: 1, orilla: false, voy: 1 }); }
+        if(p && cliPuntoOk(w.lat, w.lng) && !(typeof V.ajena === 'function' && V.ajena(w.k, s.gid))) V.lineas.push({ color: c, pts: [p, { lat: +w.lat, lng: +w.lng }], op: .9, w: 4, dash: 1, orilla: false, voy: 1 }); }   // (SIM-4) a la casa de otra ruta, sin raya
       else if(s.aqui && s.aqui.voy && porK.get(s.aqui.k)){ cr.t = rdmtF('en {c} · {h}', { c: nom(porK.get(s.aqui.k)), h: rdmtHora(s.aqui.llego) }); cr.voy = 1; }
       else if(s.termino && porK.get(s.termino.k) && !(s.carro && +s.carro.at > s.termino.at)){ cr.t = rdmtF('terminó {c} · {h}', { c: nom(porK.get(s.termino.k)), h: rdmtHora(s.termino.at) }); cr.voy = 1; }
     }catch(e){}
@@ -119245,14 +119351,20 @@ function lumiIncompleteSpeechReply(text){
   // ===== (4-dic-2026) LO QUE SE DICE DE UN CLIENTE VA AL MAPA: «recoger el equipo» + el cliente pegado = banderita en esa casa =====
   // -> { c: 'pk'|'ll'|'rv'|'rg', t: texto de la banderita, mapa: la clase de la banderita del mapa } | null
   const MSGB_EQ = /(equipo|equipment|maquina|deshum|dehu|ventil|abanic|air ?mover|fans?\b|scrubber|hepa|tapete|dry ?mat)/;
+  // (CONEX) lo que no es equipo («recoger la basura / las llaves / el cheque»), lo que YA se hizo («ya recogimos», «ya revisé») y un NO
+  // («no hay que recoger», «todavía no»): sin banderita. «No pudimos recoger» SÍ (sigue pendiente).
+  const MSGB_NO_EQ = /\b(basura|trash|garbage|llaves?|keys?|cheques?|pago|dinero|cash|firma|papeles|documentos?|contrato|comida|almuerzo|lonche|muestras?|ninos|kids)\b/;
+  const MSGB_HECHO = /\b(recogimos|recogieron|recogio|recojimos|recojieron|retiraron|levantaron|quitaron|sacaron|picked up|already)\b|\bya\s+(se\s+)?(recog|recoj|levant|quit|sac|retir|revis|chequ|check|medi|llev|instal|pus|dej|termin)\w*/;
+  const MSGB_NO = /\b(no\s+(hay que|tienen que|tiene que|vayan a|van a|vamos a|se va a)?\s*(recog|recoj|levant|quit|sac|retir|llev|instal|revis)\w*|todavia no|aun no|don'?t (pick|bring|remove|check))/;
   const MSGB_TIPOS = [
-    ['pk', t => /\b(recog\w*|pick ?-?up\w*)/.test(t) || (/\b(levant|quit|sac|retir|remov)\w*/.test(t) && MSGB_EQ.test(t)), 'PICK UP', 'PICK UP', 'nota pk'],
+    ['pk', t => (/\b(recog\w*|recoj\w*|pick ?-?up\w*)/.test(t) && (MSGB_EQ.test(t) || !MSGB_NO_EQ.test(t))) || (/\b(levant|quit|sac|retir|remov)\w*/.test(t) && MSGB_EQ.test(t))
+      || (MSGB_EQ.test(t) && /\b(a|para) la (bodega|oficina)\b|\bto the (shop|warehouse)\b/.test(t)), 'PICK UP', 'PICK UP', 'nota pk'],
     ['ll', t => /\bdrop ?-?off\b/.test(t) || (/\b(llev|instal|pon(er|gan|go)\b|bring|install)\w*/.test(t) && MSGB_EQ.test(t)), 'LLEVAR EQUIPO', 'DROP OFF', 'seca'],
-    ['rv', t => /\b(revis\w*|cheque\w*|chequ\w*|check\w*|lecturas?|medir|midan|mediciones|readings?)\b/.test(t), 'REVISAR', 'CHECK', 'inicio'],
+    ['rv', t => /\b(revis\w*|cheque\w*|chequ\w*|check\w*|lecturas?|medir|midan|mediciones|readings?)\b/.test(t) && !/\b(el|un|los|del|al|su|the|a) (cheques?|check)\b/.test(t), 'REVISAR', 'CHECK', 'inicio'],
     ['rg', t => /\b(regres\w*|volver|vuelv\w*|return\w*|go back)\b/.test(t), 'REGRESO', 'RETURN', 'rg']];
   function msgBanderaDe(texto){
     let t = String(texto || '').toLowerCase(); try{ t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }catch(e){}
-    if(!t.trim()) return null; const en = typeof idiEn === 'function' && idiEn();
+    if(!t.trim() || MSGB_HECHO.test(t) || MSGB_NO.test(t)) return null; const en = typeof idiEn === 'function' && idiEn();
     for(const x of MSGB_TIPOS){ if(x[1](t)) return { c: x[0], t: en ? x[3] : x[2], mapa: x[4] }; }
     return null;
   }
@@ -119263,10 +119375,10 @@ function lumiIncompleteSpeechReply(text){
   }
   function msgBanderaVer(id){
     const m = (MSG.lista || []).concat(MSG.pend || []).find(x => x && String(x.id) === String(id)); if(!m || !m.casa) return;
-    const cp = msgCasaPartes(m.casa), c = { dir_key: '', direccion: cp.d || cp.n };
+    const c = msgBanderaCasa(m.casa); if(!c) return;
     try{ rdIr('mapa'); }catch(e){ return; }
     let n = 0; const t = setInterval(() => { n++;
-      try{ const d = RDMT.ultimo, w = d && (d.trabajos || []).find(x => x && x.direccion && rdmtMismaCasa(c, x)); if(w && typeof rdmtVenAbrir === 'function'){ clearInterval(t); rdmtVenAbrir('casa', w.k); return; } }catch(e){}
+      try{ const d = RDMT.ultimo, w = d && (d.trabajos || []).find(x => x && x.direccion && msgBanderaEsCasa(c, x)); if(w && typeof rdmtVenAbrir === 'function'){ clearInterval(t); rdmtVenAbrir('casa', w.k); return; } }catch(e){}
       if(n > 40) clearInterval(t); }, 250);
   }
   document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-msg-bandera]'); if(!b) return; e.preventDefault(); e.stopPropagation(); msgBanderaVer(b.dataset.msgBandera); }, true);
@@ -119283,17 +119395,48 @@ function lumiIncompleteSpeechReply(text){
     L.filter(m => m && !m.borrado_at && m.casa && !String(m.id || '').startsWith('tmp-')).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).forEach(m => {
       const at = Date.parse(m.created_at || '') || 0; if(at < lim) return;
       const fl = msgBanderaDe(m.texto); if(!fl) return;
-      const cp = msgCasaPartes(m.casa); if(!cp.d) return; const c = { dir_key: '', direccion: cp.d };
+      const c = msgBanderaCasa(m.casa); if(!c) return;
       if(ya.some(y => visMismaCasa(y, c))) return; ya.push(c);   // la más nueva de esa casa manda
       if(vs.some(v => v && !v.borrado && vAt(v) > at && visMismaCasa(v, c))) return;   // ya fueron
+      if(L.some(x => msgBanderaTermino(x, at, c))) return;
       out.push({ m, fl, c, at });
     });
     MSGB.firma = firma; MSGB.lista = out; return out;
   }
+  // (CONEX) la casa del cliente pegado: «Nombre · Dirección»; solo la dirección (sin nombre); o solo el nombre -> la dirección de su
+  // ficha (las fichas con ese nombre y apellido son una sola, o la misma por la regla de la misma ficha). -> {dir_key, direccion, cliente} | null
+  function msgBanderaCasa(v){
+    const cp = msgCasaPartes(v); let d = cp.d, n = cp.d ? cp.n : '';
+    if(!d && /^\s*\d/.test(cp.n)) d = cp.n;
+    else if(!d && cp.n){
+      n = cp.n;
+      try{ const L = clientesLeer().filter(x => x && x.direccion && cliMismoNombre(x.nombre, cp.n)), o = cliFichaOficial(L);
+        if(o && L.every(x => x === o || cliMismaFicha(x, o))) d = o.direccion; }catch(e){}
+    }
+    d = String(d || '').trim(); if(!d) return null;
+    return { dir_key: cliNorm(d), direccion: d, cliente: String(n || '').trim() };
+  }
+  // (CONEX) ¿la banderita es de esta casa del mapa? La misma casa (rdmtMismaCasa), una de sus llaves (claves: el conteo escrito de otra
+  // manera, el trabajo nuevo), la calle con un error de dedo sin clientes que choquen, o la misma ficha (el mismo nombre y apellido)
+  function msgBanderaEsCasa(c, w){
+    if(!c || !w) return false;
+    if(rdmtMismaCasa(c, w)) return true;
+    if(c.dir_key && ((w.dir_key && rdmtNorm(w.dir_key) === c.dir_key) || (Array.isArray(w.claves) && w.claves.some(k => rdmtNorm(k) === c.dir_key)))) return true;
+    try{ if(rdmtParecidaMismo({ direccion: c.direccion, cliente: c.cliente }, { direccion: w.direccion, cliente: w.cliente }, rdmtCasaDe)) return true; }catch(e){}
+    try{ return !!(c.cliente && w.cliente && rdmtMismoCliente(c.cliente, w.cliente) && cliMismaFicha({ nombre: c.cliente, direccion: c.direccion }, { nombre: w.cliente, direccion: w.direccion })); }catch(e){ return false; }
+  }
+  // (CONEX) después del mensaje alguien mandó «✅ Terminamos» en esa casa: la banderita ya no va
+  function msgBanderaTermino(x, at, c){
+    try{
+      if(!x || x.borrado_at || (Date.parse(x.created_at || '') || 0) <= at) return false;
+      return (Array.isArray(x.adjuntos) ? x.adjuntos : []).some(z => z && z.tipo === 'voy' && z.f === 'termine'
+        && ((z.k && rdmtNorm(String(z.k).replace(/^c:/, '')) === c.dir_key) || (z.direccion && visMismaCasa({ direccion: String(z.direccion) }, c))));
+    }catch(e){ return false; }
+  }
   function msgBanderaMapa(w){
     try{
       if(!w || !w.direccion) return null; const L = msgBanderaLista(); if(!L.length) return null;
-      const e = L.find(x => { try{ return rdmtMismaCasa(x.c, w); }catch(_){ return false; } }); if(!e) return null;
+      const e = L.find(x => { try{ return msgBanderaEsCasa(x.c, w); }catch(_){ return false; } }); if(!e) return null;
       let h = ''; try{ h = new Date(e.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }catch(_){}
       const q = String(e.m.de_nombre || '').trim().split(/\s+/)[0];
       return [e.fl.t, e.fl.mapa, [q, h].filter(Boolean).join(' ')];
@@ -119301,7 +119444,7 @@ function lumiIncompleteSpeechReply(text){
   }
   // (4-dic) la hoja de la casa en el mapa: qué se dijo, quién, cuándo y en qué plática (+ abrirla)
   function msgBanderaDeCasa(w){
-    try{ if(!w || !w.direccion) return null; const L = msgBanderaLista(); return L.find(x => { try{ return rdmtMismaCasa(x.c, w); }catch(_){ return false; } }) || null; }catch(e){ return null; }
+    try{ if(!w || !w.direccion) return null; const L = msgBanderaLista(); return L.find(x => { try{ return typeof msgBanderaEsCasa === 'function' ? msgBanderaEsCasa(x.c, w) : rdmtMismaCasa(x.c, w); }catch(_){ return false; } }) || null; }catch(e){ return null; }
   }
   function msgBanderaCon(m){
     if(!m) return '';
