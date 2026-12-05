@@ -23510,7 +23510,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-04-R732';
+  const APP_BUILD = '2026-12-05-R734';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -120840,7 +120840,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       if(MSG.primerSinLeer && MSG.primerSinLeer.id === m.id) html += '<div class="msg-noleidos"><span>' + esc(MSG.primerSinLeer.n === 1 ? '1 mensaje no leído' : `${MSG.primerSinLeer.n} mensajes no leídos`) + '</span></div>';
       // como WhatsApp: los mensajes seguidos de la misma persona van pegados y solo el primero lleva la cola (y el nombre, en grupos)
       const quien = (typeof lbtQuien === 'function' ? lbtQuien(m) : msgKeyDe(m)), inicio = nuevoDia || quien !== de; de = quien;
-      html += ((typeof lbtHtml === 'function' && lbtHtml(m, inicio)) || (typeof rdtjHtml === 'function' && rdtjHtml(m)) || (typeof msgVoyHtml === 'function' && msgVoyHtml(m, inicio)) || (msgBurbuja(m, inicio) + (typeof msgPegarHtml === 'function' ? msgPegarHtml(m) : '') + (MSG.acc === m.id ? msgAcciones(m) : '')));   // (R151) Nuevo trabajo; (R646) Voy en camino
+      html += ((typeof lbtHtml === 'function' && lbtHtml(m, inicio)) || (typeof rdtjHtml === 'function' && rdtjHtml(m)) || (typeof msgVoyHtml === 'function' && msgVoyHtml(m, inicio)) || (msgBurbuja(m, inicio) + (typeof msgPegarHtml === 'function' ? msgPegarHtml(m) : '') + (typeof msgTermHtml === 'function' ? msgTermHtml(m) : '') + (MSG.acc === m.id ? msgAcciones(m) : '')));   // (R151) Nuevo trabajo; (R646) Voy en camino
     }
     // si estaba leyendo arriba, se queda ahí; si estaba al final (o recién abre), sigue al final
     const prev = box.scrollTop, abajo = !box.childElementCount || (box.scrollHeight - prev - box.clientHeight) < 40, recien = MSG.irAlAbrir; MSG.irAlAbrir = false;
@@ -124003,6 +124003,57 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const bb = root.querySelector('.msg-burbujas'); if(bb) bb.scrollTop = bb.scrollHeight; voyChips(); }
     catch(e){ if(aviso) aviso.textContent = 'No se pudo mandar. Revise su internet.'; }
   }
+  // ===== (4-dic-2026) «YA TERMINAMOS» ESCRITO A MANO -> «✅ ¿Terminaron en …?» -> la tarjeta ✅ Terminamos (el mapa: ya fue) =====
+  // Solo quien lo escribió ve la pregunta, el mismo día. Lo que ya se terminó (tarjeta mandada) o lo que quitó con la ✕ no pregunta.
+  const MSGT = { no: null };
+  function msgTermNo(){ if(MSGT.no) return MSGT.no; let o = {}; try{ o = JSON.parse(localStorage.getItem('msgTermNo') || '{}') || {}; }catch(e){ o = {}; } return (MSGT.no = o); }
+  function msgTermNoPoner(id){ const o = msgTermNo(); o[id] = Date.now();
+    try{ const ks = Object.keys(o); if(ks.length > 200) ks.sort((a, b) => o[a] - o[b]).slice(0, ks.length - 200).forEach(k => delete o[k]); localStorage.setItem('msgTermNo', JSON.stringify(o)); }catch(e){} }
+  // ¿el texto dice que YA terminaron? (no: «no hemos terminado», «mañana terminamos», «¿ya terminaron?», «vamos a terminar»)
+  function msgTermDice(texto){
+    let t = String(texto || '').toLowerCase(); try{ t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }catch(e){}
+    t = ' ' + t.replace(/\s+/g, ' ').trim() + ' ';
+    if(/\?/.test(t) || t.length > 160) return false;
+    if(/\b(no|todavia|aun|manana|luego|despues|cuando|si|vamos a|voy a|van a|hay que|falta|faltan|casi)\b[^,.;!]*\b(termin|acab|quedo|listo|done|finish)/.test(t)) return false;   // lo que niega va ANTES del verbo
+    return /\b(ya )?(terminamos|termine|terminaron|acabamos|acabe|acabaron)\b/.test(t) || /\bya (quedo|esta listo|estamos listos|esta todo)\b/.test(t)
+      || /\blisto aqui\b|\bya (salimos|nos vamos) de (aqui|la casa)\b/.test(t) || /\b(we'?re|we are|i'?m|all) (done|finished)\b|\bfinished here\b|\bdone here\b/.test(t);
+  }
+  // la casa: la que dijo (cliente pegado o nombrado), la abierta (En camino / Llegamos sin terminar) o la siguiente que le falta
+  function msgTermCasa(m){
+    const ps = voyRuta(); if(!ps.length) return { ps, c: null };
+    const { est, abierta } = voyEstado();
+    let c = null;
+    try{ if(m.casa){ const q = typeof msgBanderaCasa === 'function' ? msgBanderaCasa(m.casa) : null; if(q) c = ps.find(p => visMismaCasa({ dir_key: rdmtNorm(String(p.k || '').replace(/^c:/, '')), direccion: p.direccion }, q)) || null; } }catch(e){}
+    if(!c){ try{ const L = ps.map(p => ({ dir_key: String(p.k || ''), nombre: p.cliente, direccion: p.direccion, p })); const x = msgMencionDe(m.texto, L, MSGP.gente || new Set()); if(x) c = x.p; }catch(e){} }
+    if(!c && abierta) c = ps.find(p => p.k === abierta.k) || null;
+    if(!c){ let ult = -1; ps.forEach((p, i) => { if(est.get(p.k) === 'termine') ult = i; }); c = ps.slice(ult + 1).find(p => est.get(p.k) !== 'termine') || null; }
+    return { ps, c, est };
+  }
+  function msgTermHtml(m){
+    try{
+      if(!m || m.borrado_at || !m.texto || !voyMio(m) || !voyHoy(m) || voyAdj(m) || !voyPuede() || String(m.id || '').startsWith('tmp-')) return '';
+      if(msgTermNo()[m.id] || !msgTermDice(m.texto)) return '';
+      const { ps, c, est } = msgTermCasa(m), nos = voyGrupo(), id = esc(String(m.id));
+      if(!ps.length) return '';
+      // ¿ya mandó la tarjeta de terminar después de este mensaje? entonces ya no pregunta
+      const despues = MSG.lista.some(x => x && !x.borrado_at && String(x.created_at) >= String(m.created_at) && (voyAdj(x) || {}).f === 'termine' && voyMio(x));
+      if(despues || (c && est && est.get(c.k) === 'termine')) return '';
+      const x = '<button type="button" class="msg-peg-x" data-msg-termno="' + id + '" aria-label="Quitar">✕</button>';
+      if(!c) return '<div class="msg-peg term out" data-msg-term="' + id + '">' + x + '<b class="msg-peg-t">✅ ' + (nos ? '¿En qué casa terminaron?' : '¿En qué casa terminaste?') + '</b>'
+        + '<span class="msg-peg-s">Así sale «ya fue» en el mapa.</span><span class="msg-peg-bt"><button type="button" class="si" data-msg-termotra="' + id + '">Escoger la casa</button></span></div>';
+      return '<div class="msg-peg term out" data-msg-term="' + id + '">' + x + '<b class="msg-peg-t">✅ ' + (nos ? '¿Terminaron en ' : '¿Terminaste en ') + '<span data-no-idioma>' + esc(voyLugar(c)) + '</span>?</b>'
+        + '<span class="msg-peg-s">' + (c.t ? 'Casa ' + (+c.n) + ' de ' + (+c.t) + ' de la ruta · ' : '') + 'sale «ya fue» en el mapa.</span>'
+        + '<span class="msg-peg-bt"><button type="button" data-msg-termotra="' + id + '">Otra casa</button><button type="button" class="si" data-msg-termsi="' + id + '" data-k="' + esc(c.k) + '">Sí, ya fue</button></span></div>';
+    }catch(e){ return ''; }
+  }
+  document.addEventListener('click', e => { const t = e.target, b = t && t.closest && t.closest('[data-msg-termsi],[data-msg-termotra],[data-msg-termno]'); if(!b) return; e.preventDefault(); e.stopPropagation();
+    if(b.dataset.msgTermno){ msgTermNoPoner(b.dataset.msgTermno); try{ msgPintarChat(); }catch(er){} return; }
+    if(b.dataset.msgTermotra){ voyHoja('termine', true); return; }
+    const c = voyRuta().find(p => p.k === b.dataset.k); if(!c) return; b.disabled = true; voyMandar('termine', c); }, true);
+  (function(){ try{ const st = document.createElement('style'); st.id = 'msgTerm';
+    st.textContent = '.msg-peg.term{position:relative;border-color:#22a45d;padding-right:44px}.msg-peg.term .msg-peg-bt button.si{background:#22a45d}.msg-peg.term .msg-peg-bt button:not(.si){background:#e9f7ef;color:#16803f}'
+      + '.msg-peg-x{position:absolute;top:2px;right:2px;width:44px;height:44px;border:0;background:transparent;color:#8a8f98;font-size:18px;cursor:pointer}';
+    document.head.appendChild(st); }catch(e){} })();
   // la tarjeta en la plática: la burbuja de siempre (hora, palomitas, reacciones, menú) con la tarjeta adentro
   function msgVoyHtml(m, inicio){
     const a = voyAdj(m); if(!a || m.borrado_at) return '';
@@ -124085,12 +124136,12 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   }, true);
   // la hoja de abajo: ¿a qué casa? (o ¿cuánto tarde?)
   function voyHojaCerrar(){ const h = document.getElementById('voyHoja'); if(h) h.remove(); }
-  async function voyHoja(f){
+  async function voyHoja(f, escoger){
     voyHojaCerrar();
     if(f !== 'tarde' && !voyRuta().length && typeof rdmtLoCargar === 'function'){ try{ await Promise.race([rdmtLoCargar(), new Promise(r => setTimeout(r, 5000))]); }catch(e){} }   // (R709) la ruta de ayer que sigue todavía no había cargado
     const ps = voyRuta(), { est, abierta } = voyEstado();
     // Ya llegué / Terminé sobre la casa abierta: sin preguntar
-    if((f === 'llegue' && abierta && abierta.f === 'camino') || (f === 'termine' && abierta)){ const c = ps.find(p => p.k === abierta.k) || Object.assign({}, abierta.a); voyMandar(f, c); return; }
+    if(!escoger && ((f === 'llegue' && abierta && abierta.f === 'camino') || (f === 'termine' && abierta))){ const c = ps.find(p => p.k === abierta.k) || Object.assign({}, abierta.a); voyMandar(f, c); return; }
     const v = document.createElement('div'); v.id = 'voyHoja'; v.className = 'voy-velo'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true');
     const nos = voyGrupo();
     const tit = f === 'camino' ? (nos ? '¿A qué casa van?' : '¿A qué casa vas?') : f === 'llegue' ? (nos ? '¿A qué casa llegaron?' : '¿A qué casa llegaste?') : f === 'termine' ? (nos ? '¿En qué casa terminaron?' : '¿En qué casa terminaste?') : '¿Cuánto tarde?';
