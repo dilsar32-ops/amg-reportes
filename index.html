@@ -24019,7 +24019,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-06-R744';
+  const APP_BUILD = '2026-12-06-R745';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -68385,7 +68385,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       + '</svg>'
       + rdCabPiezas()
       + '<div class="rdlh-marca">RESTORATION <span>DOCTOR</span></div><div class="rdlh-tipo">COMMUNICATION LOG</div></div>'
-      + '<div class="rdeh-info" data-nocorte><table>' + fila('Date', d.fecha) + fila('Client', d.cliente) + fila('Address', d.dir)
+      + '<div class="rdeh-info" data-nocorte><table>' + fila('Date', d.fecha) + fila('Client', typeof r745Cli === 'function' ? r745Cli(d.cliente, 'comms') : d.cliente) /* (R745) */ + fila('Address', d.dir)
       + fila('Crew Leader', d.lider) + '</table></div>';
     h += lista('Client Requests', d.solicitudes || []) + lista('Problems / Complications', d.problemas || []) + lista('Things to Check', d.checar || []);
     // lo opcional sale solo si lo llenaron (como en la pantalla)
@@ -68669,7 +68669,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // arriba, como en su maqueta: la visita a la casa a la izquierda y la prioridad a la derecha
       + '<div class="rdsh-top" data-nocorte><span class="rdsh-vis">VISIT ' + e(d.visita || '1') + '</span><span class="rdsh-pri ' + pri[0] + '">' + pri[1] + '</span></div>'
       + '<div class="rdsh-datos" data-nocorte><table>'
-      + par('Client:', e(d.cliente || '—'), 'Phone:', e(d.tel || '—'))
+      + par('Client:', e((typeof r745Cli === 'function' ? r745Cli(d.cliente, 'readings') : d.cliente) || '—'), 'Phone:', e(d.tel || '—'))   /* (R745) */
       + par('Job Address:', e(d.dir || '—'), 'Area:', d.area ? rdhjCuarto(e(d.area)) : '—')
       + par('Surface:', e(d.superficie || '—'), 'Material:', e(d.material || '—'))
       + par('Crew Leader:', e(d.lider || '—'), 'Report Date:', e(d.reporte || '—'))
@@ -81884,7 +81884,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return (base + (tab === 'contenidos' ? ' - Contents' : '')).trim();
   }
   async function ccOfrecerCrear(cliente, tab, motivo){
-    const sugerido = ccNombreNuevo(cliente.nombre, tab);
+    const sugerido = arguments[3] || ccNombreNuevo(cliente.nombre, tab);   // (R745) el nombre del 2do daño
     if(!cliente.direccion){ alert('Para crear el perfil en CompanyCam hace falta la dirección (número y calle). Escríbala en Información del Trabajo y vuelva a intentar.'); return null; }
     let nombre;
     if(rdEnPantalla()){   // (R135) en RD una sola pregunta de la app con el nombre ya puesto (antes un cuadro gris y otro para escribir)
@@ -81929,7 +81929,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!signedIn()){ alert('Inicie sesión en la app para mandar a CompanyCam.'); return null; }
     { const FF = { equipment: ['#e-date', 'El conteo de equipo'], comms: ['#c-date', 'Comunicación'], drying: ['#d-reportdate', 'El reporte de secado'], materials: ['#m-date', 'La hoja de materiales'] }[tab];   // (R615)
       if(FF && window.__fechaFutura && !(await window.__fechaFutura($(FF[0]), FF[1]))) return null; }
+    if(tab === 'equipment') try{ r745Cuadrar(); }catch(e){}   // (R745)
     const cliente = fuente.cliente || ccClienteDe(tab);
+    const r745d = r745DanoDeTab(tab), r745n = r745d > 1 ? r745NombreCC(cliente.nombre || String(cliente.direccion || '').split(',')[0], r745d) : '';   // (R745) el proyecto del 2do daño
     if(!cliente.nombre && !cliente.direccion){ alert('Falta el nombre del cliente y la dirección.\n\nLlénelos en Información del Trabajo y vuelva a tocar Enviar.'); return null; }
     if(navigator.onLine === false){ alert('Sin internet. Conéctese para buscar al cliente en CompanyCam (las fotos se siguen subiendo aunque después se vaya la señal).'); return null; }
     ccMandando = true;
@@ -81944,7 +81946,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       try{ r = await ccLlamar({ accion: 'buscar_proyecto', nombre: cliente.nombre, direccion: cliente.direccion }); }
       catch(e){ hideOverlay(); alert('No se pudo buscar en CompanyCam.\n\n' + e.message); return null; }
       hideOverlay();
-      if(!r.candidatos || !r.candidatos.length){
+      if(r745n){   // (R745) 2do daño: su proyecto si ya está; si no, se ofrece crearlo con ese nombre (la persona lo ve y lo puede cambiar)
+        const ya = (r.candidatos || []).filter(c => r745EsDano(c.nombre, r745d));
+        const motivo = r745F('Este es el {d} daño de esta casa: va en su propio proyecto de CompanyCam.', { d: r745D(r745d) });
+        proyecto = ya.length ? await ccEscoger(ya, cliente, ya.length === 1) : await ccOfrecerCrear(cliente, tab, motivo, r745n);
+        if(proyecto && proyecto.crear) proyecto = await ccOfrecerCrear(cliente, tab, motivo, r745n);
+        if(!proyecto) return null;
+      } else if(!r.candidatos || !r.candidatos.length){
         // CLIENTE NUEVO (10 oct 2026): se ofrece crear el perfil ahi mismo.
         proyecto = await ccOfrecerCrear(cliente, tab);
         if(!proyecto) return null;
@@ -87596,14 +87604,15 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const fechas = [...new Set(visitas.filter(v => !v.borrado).map(v => v.fecha).concat(fecha ? [fecha] : []))].sort();
     return fecha ? fechas.indexOf(fecha) + 1 : fechas.length;
   }
-  const visNumeroPara = (casa, fecha) => visNumeroEn(visDeCasa(casa), fecha);
+  // (R745) el 2do daño cuenta sus visitas aparte (r745DesdeDano)
+  const visNumeroPara = (casa, fecha) => visNumeroEn(typeof r745DesdeDano === 'function' ? r745DesdeDano(casa, fecha, visDeCasa(casa)) : visDeCasa(casa), fecha);
 
   // ---- lo que queda en la casa de un renglon de equipo ----
   // On Site si lo pusieron; si no, lo instalado menos lo quitado.
   function visEnSitio(it){
     if(!it) return 0;
     const o = String(it.onsite == null ? '' : it.onsite).trim();
-    if(o !== '') return Math.max(0, +o || 0);
+    if(o !== '') return Math.max(0, +o || 0, (+it.install || 0) - (+it.removed || 0));   // (R745) En sitio nunca menos de lo que se puso hoy (Kenneth: Pone 18, En sitio 0)
     return Math.max(0, (+it.install || 0) - (+it.removed || 0));
   }
 
@@ -87618,7 +87627,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         const n = $('.eq-name', tr); const nombre = visCorto((n && n.value) || '', 200);
         return { es: nombre, en: tr.dataset.en || '', fijo: !!(n && n.type === 'hidden'),
                  install: String($('.eq-install', tr).value || ''), removed: String($('.eq-removed', tr).value || ''), onsite: String($('.eq-onsite', tr).value || '') };
-      }).filter(it => it.es).slice(0, 200)
+      }).filter(it => it.es).slice(0, 200), ...(typeof r745Datos === 'function' ? r745Datos() : {})   // (R745) { continua, dano } de la vuelta después del pick up
     };
   }
   function visFotoMateriales(){
@@ -87720,6 +87729,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     opts = opts || {};
     const tras = opts.tras === 'companycam';
     const avisar = t => { if(tras) ccAviso(esc(t), 6000); else alert(t); };
+    if(kind === 'equipment' && typeof r745Cuadrar === 'function') r745Cuadrar();   // (R745) En sitio imposible -> antes + Pone − Saca
     let f = visDeForm(kind); if(!f) return null;
     if(!f.direccion){ avisar('No se guardó como visita: falta la dirección del cliente.'); return null; }
     const data = visFotoDe(kind);
@@ -87767,7 +87777,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(kind === 'equipment'){
       const el = document.getElementById('e-visit');
       if(el && (!visLleno(el.value) || el.dataset.auto === '1')){
-        const n0 = visNumeroEn(visDeCasa(casaForm, lista), f.fecha);
+        const n0 = visNumeroEn(typeof r745DesdeDano === 'function' ? r745DesdeDano(casaForm, f.fecha, visDeCasa(casaForm, lista)) : visDeCasa(casaForm, lista), f.fecha);   // (R745)
         el.value = String(n0); el.dataset.auto = '1'; data.visita = String(n0);
       }
     }
@@ -88044,6 +88054,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(b.value === '') b.value = '0';
       });
     }
+    if(!mismoDia && rec && typeof r745Mirar === 'function') r745Mirar();   // (R745) la última hoja fue el pick up: ¿sigue el mismo daño o es uno nuevo?
   }
   // Equipo: con la visita anterior puesta, Install y Removed mueven On Site solos.
   if(typeof equipmentBody !== 'undefined' && equipmentBody) equipmentBody.addEventListener('input', e => {
@@ -103270,13 +103281,16 @@ function lumiIncompleteSpeechReply(text){
     const card = $('#eqJobCard'), vi = $('#rdeVisita'); if(!card || !vi) return;
     const n = parseInt((($('#e-visit') || {}).value) || '', 10);
     const seg = !!(n > 1 && String((($('#e-address') || {}).value) || '').trim());
-    card.classList.toggle('rde-seguimiento', seg); vi.hidden = !seg;
-    if(seg){
+    const seg7 = seg || !!(String((($('#e-address') || {}).value) || '').trim() && typeof r745Pill === 'function' && r745Pill());   // (R745) la Visita 1 del 2do daño también lleva su pastilla
+    card.classList.toggle('rde-seguimiento', seg7); vi.hidden = !seg7;
+    if(seg7){
       let desde = '';
       try{ const f = visDeForm('equipment'), vs = visDeCasa(visCasaDeForm(f)).filter(v => !v.borrado).map(v => v.fecha).filter(Boolean).sort(); if(vs[0]) desde = rdFechaTxt(vs[0]); }catch(e){}
       const t1 = (idiEn() ? 'Visit ' : 'Visita ') + n, t2 = desde ? (idiEn() ? 'Since ' : 'Desde ') + desde : (idiEn() ? 'Follow-up' : 'Seguimiento');
       const a = vi.querySelector('.rde-lbl'), s = vi.querySelector('.rde-sub');
-      if(a && a.textContent !== t1) a.textContent = t1; if(s && s.textContent !== t2) s.textContent = t2;
+      const p7 = typeof r745Pill === 'function' ? r745Pill() : null; if(s){ s.classList.toggle('r745-pill', !!p7); s.classList.toggle('r745-rojo', !!(p7 && p7.rojo)); }   // (R745) la vuelta después del pick up
+      const t2b = p7 ? p7.t : t2;
+      if(a && a.textContent !== t1) a.textContent = t1; if(s && s.textContent !== t2b) s.textContent = t2b;
     }
     const fv = $('#rdeFecha'); if(fv){ const t = rdFechaTxt((($('#e-date') || {}).value)) || (idiEn() ? 'Pick a date' : 'Seleccionar fecha'); if(fv.textContent !== t) fv.textContent = t; }
     const c = $('#e-cause'); if(c && c.dataset.rdePh !== '1'){ c.dataset.rdePhAntes = (c.__idiA && c.__idiA.placeholder && c.__idiA.placeholder[0]) || c.placeholder || ''; c.dataset.rdePh = '1'; c.placeholder = 'Describir causa'; }
@@ -103427,7 +103441,7 @@ function lumiIncompleteSpeechReply(text){
       + '</svg>'
       + rdCabPiezas()
       + '<div class="rdlh-marca">RESTORATION <span>DOCTOR</span></div><div class="rdlh-tipo">EQUIPMENT COUNT</div></div>'
-      + '<div class="rdeh-info" data-nocorte><table>' + fila('Date', d.fecha) + fila('Client', d.cliente) + fila('Address', d.dir) + fila('Cause of Loss', d.causa)
+      + '<div class="rdeh-info" data-nocorte><table>' + fila('Date', d.fecha) + fila('Client', typeof r745Cli === 'function' ? r745Cli(d.cliente, 'equipment') : d.cliente) /* (R745) */ + fila('Address', d.dir) + fila('Cause of Loss', d.causa)
       + (d.visita ? fila('Visit', d.visita) : '') + '</table></div>';
     if((d.crew || []).length) h += '<section class="rdlh-caja rdeh-caja" data-nocorte><div class="rdlh-banda"><i></i><span>Crew Names</span></div>'
       + '<div class="rdlh-chips rdeh-chips' + rdlChipsTam(d.crew.length) + '">' + d.crew.map(n => '<span class="rdlh-chip">' + e(n) + '</span>').join('') + '</div></section>';   // (28-nov, hojas) como el labor log
@@ -103758,7 +103772,7 @@ function lumiIncompleteSpeechReply(text){
     const b = document.querySelector('#cJobCard .rdn-cli'); if(!b) return;
     const v = id => String(((document.getElementById(id) || {}).value) || '').trim();
     const nom = v('c-client'), dir = v('c-address');
-    const t = nom || dir || rdnEs('Seleccionar cliente', 'Select client'), s = nom && dir ? dir : '';
+    const t = (nom ? nom + (typeof r745Suf === 'function' ? r745Suf('comms') : '') : '') || dir || rdnEs('Seleccionar cliente', 'Select client'), s = nom && dir ? dir : '';   // (R745) · 2do daño
     const bb = b.querySelector('b'), sm = b.querySelector('small');
     if(bb.textContent !== t) bb.textContent = t; if(sm.textContent !== s) sm.textContent = s;
   }
@@ -103848,7 +103862,7 @@ function lumiIncompleteSpeechReply(text){
     const b = document.querySelector('#dJobCard .rds-cli b'), d = document.querySelector('#dJobCard .rds-dir'); if(!b || !d) return;
     const v = id => String(((document.getElementById(id) || {}).value) || '').trim();
     const nom = v('d-client'), dir = v('d-address');
-    const t = nom || dir || rdsEs('Seleccionar cliente', 'Select client'), s = nom && dir ? dir : '';
+    const t = (nom ? nom + (typeof r745Suf === 'function' ? r745Suf('readings') : '') : '') || dir || rdsEs('Seleccionar cliente', 'Select client'), s = nom && dir ? dir : '';   // (R745) · 2do daño
     if(b.textContent !== t) b.textContent = t; if(d.textContent !== s) d.textContent = s;
   }
   // la fecha de cada lectura ya no se ve: la que tiene su % y no tiene fecha (escrita, dictada, de un borrador) toma la del reporte
@@ -104284,7 +104298,7 @@ function lumiIncompleteSpeechReply(text){
       + rdCabPiezas() + '<div class="rdlh-marca">RESTORATION <span>DOCTOR</span></div><div class="rdlh-tipo">MATERIALS USAGE</div></div>'
       + '<div class="rdsh-top" data-nocorte><span class="rdsh-vis">VISIT ' + e(d.visita || '1') + '</span></div>'
       + '<div class="rdsh-datos" data-nocorte><table>'
-      + par('Client:', e(d.cliente || '—'), 'Date:', e(d.fecha || '—'))
+      + par('Client:', e((typeof r745Cli === 'function' ? r745Cli(d.cliente, 'materials') : d.cliente) || '—'), 'Date:', e(d.fecha || '—'))   /* (R745) */
       + par('Job Address:', e(d.dir || '—'), 'Crew Leader:', e(d.lider || '—'))
       + '<tr><th>Items:</th><td colspan="3">' + e(lineas || '—') + '</td></tr>'
       + '</table></div>';
@@ -106112,8 +106126,14 @@ function lumiIncompleteSpeechReply(text){
       }
       if(pkLL) q = 0;
       while(i > 0 && quedan(c.conteos[i - 1]) > 0) i--;
+      // (R745) la hoja i es la primera después de un pick up (i > 0): «sigue» (data.continua, o sin decir menos de 7 días) junta la racha de
+      // antes (los días siguen y la casa es de los mismos); «daño nuevo» empieza aquí (Día 1). r745Dano: 1, 2 (2do daño)…
+      const r745Sig = k => { const v = c.conteos[k], p = c.conteos[k - 1], d = (v && v.data) || {}; if(d.continua === true) return true; if(d.continua === false) return false; return (dia(String(v.fecha).slice(0, 10)) - dia(String(p.fecha).slice(0, 10))) / 864e5 < 7; };
+      let r745Reg = i > 0 ? (r745Sig(i) ? 'sigue' : 'nuevo') : '', r745Dano = 1;
+      for(let k = 1; k <= i; k++){ if(quedan(c.conteos[k - 1]) > 0 || quedan(c.conteos[k]) <= 0) continue; const dx = +((c.conteos[k].data || {}).dano); if(!r745Sig(k)) r745Dano = dx >= 1 ? Math.round(dx) : r745Dano + 1; else if(dx >= 1) r745Dano = Math.round(dx); }
+      while(i > 0 && quedan(c.conteos[i]) > 0 && r745Sig(i)){ let s0 = i - 1; while(s0 > 0 && quedan(c.conteos[s0 - 1]) > 0) s0--; i = s0; }
       const racha = c.conteos.slice(i);
-      const parcial = q > 0 && renglones(ult).some(it => (+it.removed || 0) > 0 || (String(it.onsite == null ? '' : it.onsite).trim() !== '' && (+it.onsite || 0) < (+it.install || 0)));
+      const parcial = q > 0 && renglones(ult).some(it => (+it.removed || 0) > 0 || (String(it.onsite == null ? '' : it.onsite).trim() !== '' && (+enSitio(it) || 0) < (+it.install || 0))   /* (R745) En sitio imposible no es retiro */);
       const etapa = q <= 0 ? 'pickup' : parcial ? 'parcial' : (racha.length === 1 && dias(racha[0].fecha) <= 0) ? 'instalacion' : 'secando';
       const deCasa = vs.filter(v => misma(v, c)), rs = regsDe(deCasa, llCasa);
       // (r11) la última vez que alguien fue: una visita o (el manager) un turno de labor log en esa casa
@@ -106137,7 +106157,7 @@ function lumiIncompleteSpeechReply(text){
       const ini2 = typeof rdmtLoDesde === 'function' ? rdmtLoDesde(c, ini, rs.concat(deCasa, llCasa), misma, i > 0 ? String(c.conteos[i - 1].fecha).slice(0, 10) : '') : ini,   // (3-dic) el día desde que empezó el trabajo
         etapa2 = etapa === 'instalacion' && ini2 < ini ? 'secando' : etapa;
       regsPorK.set('c:' + c.dir_key, rs);
-      trabajos.push({ k: 'c:' + c.dir_key, tipo: 'activo', gente: rdmtGente(idos.filter(Boolean), hoy), cliente: c.cliente, direccion: c.direccion, dir_key: c.dir_key, ciudad: rdmtCiudad(c.direccion),
+      trabajos.push({ k: 'c:' + c.dir_key, tipo: 'activo', regreso: r745Reg, dano: r745Dano, /* (R745) */ gente: rdmtGente(idos.filter(Boolean), hoy), cliente: c.cliente, direccion: c.direccion, dir_key: c.dir_key, ciudad: rdmtCiudad(c.direccion),
         lat: pt ? pt.lat : null, lng: pt ? pt.lng : null, dia: dias(ini2) + 1, etapa: etapa2, paso: RDMT_ETAPAS[etapa2][1], quedan: q, eq: typeof rcxEqDe === 'function' ? rcxEqDe(renglones(ult), enSitio) : [], eqDet: renglones(ult).map(it => ({ n: String((it && (it.en || it.es || it.name)) || '').trim().slice(0, 60), p: Math.round(+(it && it.install) || 0), r: Math.round(+(it && it.removed) || 0), s: Math.round(+enSitio(it) || 0) })).filter(x => x.n && (x.p || x.r || x.s)), eqAt: (ult && (+ult.at || String(ult.fecha || ''))) || '', eqPor: (ult && (ult.por || (ult.data && ult.data.leader))) || '',  retiro: q <= 0 ? pk.f : '', pkAt: q <= 0 && pk.f === hoy ? (pk.at || 0) : 0,
         fue, vieja: q > 0 && dias(ultCont) >= 7 && !fue, hace: dias(ult.fecha), grupoId: g ? g.id : '', mio: racha.some(esMio),
         deMisGrupos: grupos.some(gr => misGrupos.includes(gr.id) && racha.some(v => deGrupo(v, gr))) });
@@ -107765,7 +107785,7 @@ function lumiIncompleteSpeechReply(text){
       // (r8) dónde queda cada trabajo nuevo: lo que dice el despacho (trabajo_despacho_lugar) y, si no, lo que la nube deja ver a todos (fr-36)
       const lug = Object.assign({}, RDMT.lugares || {});
       (RDMT.nuevos || []).forEach(n => { if(n && n.id && !(lug[n.id] && lug[n.id].direccion)) lug[n.id] = { card_id: n.id, cliente: n.cliente, direccion: n.direccion, lat: n.lat, lng: n.lng }; });
-      return rdmtRgAplicar(rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: RDMT.grupos || [],
+      return rdmtRgAplicar(rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: (typeof rdmtGruposMapa === 'function' ? rdmtGruposMapa(RDMT.grupos || []) : (RDMT.grupos || [])), /* (R745) sin los grupos que juntan a varios teams */
         turnos: (typeof rdmtTurnosVivos === 'function' ? rdmtTurnosVivos() : (RDMT.turnos || [])), /* (R744) turnos vivos */ lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(),
         nuevosOk: RDMT.nuevosOk === true, fuera: RDMT.anulados || null, vivos: RDMT.tomados || null, /* (R744) la parada «n:» que ya no va */ geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
         colGuardados: RDMT.colG || null, idos: RDMT.idos || [], pickLL: RDMT.pickLL || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtConAuto(rdmtMandadasOk(todayStr())), esMia: rdmtSoyJefe() ? null : (typeof rdmtRutaEsMia === 'function' ? rdmtRutaEsMia : null),   // (R709) rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
@@ -107787,7 +107807,7 @@ function lumiIncompleteSpeechReply(text){
     if(w.tipo === 'nuevo') return rdmtT('Nuevo · falta instalar');
     if(w.tipo === 'parada') return (w.dia ? rdmtF('Día {n}', { n: w.dia }) + ' · ' : '') + rdmtT('En la ruta que mandó el manager');
     const e = w.etapa === 'parcial' ? rdmtF('Retiro parcial · quedan {n}', { n: w.quedan }) : rdmtT(RDMT_ETAPAS[w.etapa][0]);
-    return rdmtF('Día {n}', { n: w.dia }) + ' · ' + e;
+    return (typeof r745PreMapa === 'function' ? r745PreMapa(w) : '') + rdmtF('Día {n}', { n: w.dia }) + ' · ' + e;   // (R745)
   }
   function rdmtPasos(w){
     if(w.tipo === 'parada' || w.etapa === 'labor') return '';   // (r11) sin conteo de equipo no hay pasos
@@ -114517,7 +114537,7 @@ function lumiIncompleteSpeechReply(text){
   // después INICIO · DÍA N si alguien lo tomó o ya fue, o SIN EMPEZAR · DÍA N si nadie. -> [texto, clase, n]
   // (R668) lo de rutina (secando o instalación de un trabajo que ya va) no pide nada: va chico junto al nombre («día 8»), no en banderita
   function rdmtRutina(w, t){ return !!w && !!t && (t[1] === 'seca' || t[1] === 'inicio'); }   // (dueño) el nuevo que ya tomaron también: solo «día N»
-  function rdmtDiaChico(w){ try{ const t = rdmtLoTagDe(w, true); const n = w.tipo === 'nuevo' && typeof rdmtNuevoDia === 'function' ? rdmtNuevoDia(w)[2] : w.dia; return t && rdmtRutina(w, t) && n ? rdmtF('día {n}', { n }) : ''; }catch(e){ return ''; } }
+  function rdmtDiaChico(w){ try{ const t = rdmtLoTagDe(w, true); const n = w.tipo === 'nuevo' && typeof rdmtNuevoDia === 'function' ? rdmtNuevoDia(w)[2] : w.dia; return t && rdmtRutina(w, t) && n ? (typeof r745DiaMapa === 'function' ? r745DiaMapa(w, n) : rdmtF('día {n}', { n })) : ''; /* (R745) «regresó · día 3» / «2do daño · día 1» */ }catch(e){ return ''; } }
   // (R668) LA FILA DE QUIÉN (solo el manager): una tarjetita por ruta de hoy, de arriba a abajo, con su color, el nombre y «2 de 4» (lo hecho
   // de lo mandado); la que no se ha mandado, con orilla de rayas y «sin mandar». Tocar una = ver solo esa ruta (otra vez = todas).
   // (R680) LA RUTA DE UNA PERSONA: tocar su nombre (la fila de la izquierda o «Ya tienen ruta») abre su hoja chica: Ver su ruta en el mapa,
@@ -115688,6 +115708,278 @@ function lumiIncompleteSpeechReply(text){
   }, true);
   document.addEventListener('keydown', e => { if(e.key === 'Escape'){ const v = $('#rdecVelo'); if(v && !v.hidden) rdeHojaCerrar(); } });
   window.__rdec = { lista: () => rdeDescuadres(), abrir: () => { const l = rdeDescuadres(); if(l.length) rdeHojaAbrir(l[0]); } };   // para las pruebas
+  // ===================== (6-dic-2026, R745) REGRESAR A UNA CASA DESPUÉS DEL PICK UP =====================
+  // Diseño aprobado (disenos/regreso.html). Caso real: Kenneth Tomlinson, 9302 Shari Dr: pick up el 3-dic (todo en 0), el 4-dic regresaron
+  // y pusieron 18 equipos con «En sitio» en 0; el mapa la daba por recogida. Al empezar Equipo en una casa cuya ÚLTIMA hoja no dejó nada
+  // (pick up hecho) sale UNA vez la hoja «Esta casa ya tuvo pick up»: Sigue el mismo daño (menos de 7 días, marcado solo) o Daño nuevo
+  // (7 días o más: 2do, 3er… daño, empieza en Día 1 y con su propio proyecto en CompanyCam). Nunca frena: cerrar o guardar sin tocar deja
+  // lo marcado. La hoja guarda data.continua (true/false) y data.dano (el número del daño); las hojas que siguen guardan data.dano.
+  // El mapa (rdmtCalcular), Hoy, Novedades, Secado, Materiales y los PDF leen lo mismo.
+  const R745_ORD_ES = ['', '1er', '2do', '3er', '4to', '5to', '6to', '7mo', '8vo', '9no', '10mo'];
+  function r745Ord(n, en){ n = Math.max(1, Math.round(+n || 1)); if(en){ const d = n % 10, c = n % 100; return n + ((c >= 11 && c <= 13) ? 'th' : d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'); } return R745_ORD_ES[n] || (n + 'º'); }
+  Object.assign(IDI_DICC, { "Esta casa ya tuvo pick up": "This house already had a pickup", "¿Qué están haciendo hoy?": "What are you doing today?",
+    "Pick up hoy": "Pickup today", "Pick up hace 1 día": "Pickup 1 day ago", "Pick up hace {n} días": "Pickup {n} days ago",
+    "Se sacó 1 equipo": "1 item removed", "Se sacaron {n} equipos": "{n} items removed", "Día {n} de secado": "Day {n} of drying",
+    "Sigue el mismo daño": "Same damage continues", "Continúa el secado · Día {n}": "Drying continues · Day {n}", "Daño nuevo": "New damage",
+    "{d} daño · empieza en Día 1": "{d} damage · starts at Day 1", "Seguir": "Continue",
+    "Marcado solo: fue hace menos de 7 días": "Marked for you: it was less than 7 days ago", "Marcado solo: fue hace 7 días o más": "Marked for you: it was 7 days ago or more",
+    "Día {n} · sigue": "Day {n} · continues", "{d} daño · Día {n}": "{d} damage · Day {n}", "{d} daño · día {n}": "{d} damage · day {n}", "{d} daño": "{d} damage",
+    "regresó · día {n}": "came back · day {n}", "Regresó": "Came back",
+    "En sitio se llena solo": "On site fills itself", "con lo que ponen. La casa regresa al mapa y sigue en la misma ruta.": "with what you put. The house comes back to the map on the same route.",
+    "Fotos en el mismo proyecto de CompanyCam": "Photos in the same CompanyCam project", "Proyecto nuevo en CompanyCam": "New CompanyCam project", "Proyecto en CompanyCam": "CompanyCam project",
+    "El daño anterior queda cerrado con su pick up. Este se cuenta aparte: días, equipo y reportes.": "The previous damage stays closed with its pickup. This one is counted separately: days, equipment and reports.",
+    "Este es el {d} daño de esta casa: va en su propio proyecto de CompanyCam.": "This is the {d} damage at this house: it goes in its own CompanyCam project." });
+  const r745T = s => { try{ return (idiEn() && IDI_DICC[s]) || s; }catch(e){ return s; } };
+  const r745F = (s, o) => r745T(s).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null) ? String(o[k]) : '');
+  const r745D = d => r745Ord(d, idiEn());
+  // lo que una hoja deja en la casa: En sitio (o Pone − Saca si En sitio es imposible), como visEnSitio
+  const r745Q = v => ((v && v.data && Array.isArray(v.data.items)) ? v.data.items : []).reduce((s, it) => s + (+visEnSitio(it) || 0), 0);
+  const r745Dias = (a, b) => Math.round((Date.parse(String(b).slice(0, 10) + 'T12:00:00Z') - Date.parse(String(a).slice(0, 10) + 'T12:00:00Z')) / 864e5);
+  // ¿la hoja v (la primera después del pick up p) sigue el mismo daño? Lo escogido; si no, menos de 7 días
+  function r745Sigue(v, p){ const d = (v && v.data) || {}; if(d.continua === true) return true; if(d.continua === false) return false; return r745Dias(p.fecha, v.fecha) < 7; }
+  // la memoria de lo escogido en este teléfono: {llave de la hoja del pick up: 's' | 'n'}
+  const r745MemK = () => 'r745regreso:' + visEmpresa();
+  function r745Mem(){ try{ return JSON.parse(localStorage.getItem(r745MemK()) || '{}') || {}; }catch(e){ return {}; } }
+  let R745_VER = 0;
+  function r745MemPoner(k, x){ try{ const m = r745Mem(); m[k] = x; const ks = Object.keys(m); if(ks.length > 300) delete m[ks[0]]; localStorage.setItem(r745MemK(), JSON.stringify(m)); }catch(e){} R745_VER++; }
+  // Pura sobre las hojas de Equipo de UNA casa (en orden): el daño de cada una y desde cuándo se cuenta el día
+  function r745Historia(l){
+    let dano = 1, ini = l.length ? String(l[0].fecha).slice(0, 10) : '', out = [];
+    l.forEach((v, k) => {
+      if(k > 0 && r745Q(l[k - 1]) <= 0 && r745Q(v) > 0){
+        const s = r745Sigue(v, l[k - 1]), dx = +((v.data || {}).dano);
+        if(!s){ dano = dx >= 1 ? Math.round(dx) : dano + 1; ini = String(v.fecha).slice(0, 10); } else if(dx >= 1) dano = Math.round(dx);
+      }
+      out.push({ v, dano, ini });
+    });
+    return out;
+  }
+  // La casa y la fecha de una hoja -> null (sin hojas de Equipo antes) | { regreso: true, continua, pre, elegido, dano, prev, hace, diaPick, diaSigue, sacados, ini }
+  //   | { regreso: false, dano, ini, dia }
+  function r745Estado(casa, fecha){
+    try{
+      if(!casa || !casa.direccion || !fecha) return null;
+      const l = visDeCasa(casa).filter(v => v.kind === 'equipment' && !v.borrado).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || ((+a.at || 0) - (+b.at || 0)));
+      const antes = l.filter(v => String(v.fecha) < fecha), hoyV = l.filter(v => String(v.fecha) === fecha).pop() || null;
+      if(!antes.length) return null;
+      const H = r745Historia(antes), ult = H[H.length - 1], prev = ult.v;
+      if(r745Q(prev) <= 0 && visTieneDatos('equipment', prev.data)){
+        const m = r745Mem()[prev.k], hd = (hoyV && hoyV.data) || {}, hace = r745Dias(prev.fecha, fecha), pre = hace < 7;
+        const continua = m ? m === 's' : typeof hd.continua === 'boolean' ? hd.continua : pre;
+        const dano = continua ? ult.dano : (+hd.dano >= 2 && hd.continua === false ? Math.round(+hd.dano) : ult.dano + 1);
+        const sacados = ((prev.data && prev.data.items) || []).reduce((s, it) => s + Math.max(0, +it.removed || 0), 0);
+        return { regreso: true, continua, pre, elegido: !!m || typeof hd.continua === 'boolean', dano, prev, hace, diaPick: r745Dias(ult.ini, prev.fecha) + 1, diaSigue: r745Dias(ult.ini, fecha) + 1, sacados,
+          ini: continua ? ult.ini : String(fecha).slice(0, 10) };
+      }
+      return { regreso: false, dano: ult.dano, ini: ult.ini, dia: r745Dias(ult.ini, fecha) + 1 };
+    }catch(e){ return null; }
+  }
+  // lo mismo para la hoja abierta de cada pantalla (equipment, readings, comms, materials), con memoria corta
+  const R745_C = {};
+  function r745EstadoDe(kind){
+    try{
+      const f = visDeForm(kind || 'equipment'); if(!f || !f.direccion) return null;
+      const casa = visCasaDeForm(f), raw = localStorage.getItem(visKey()) || '', llave = casa.dir_key + '|' + f.direccion + '|' + f.fecha + '|' + raw.length + '|' + R745_VER;
+      const c = R745_C[kind]; if(c && c.llave === llave && Date.now() - c.t < 5000) return c.est;
+      const est = r745Estado(casa, f.fecha); R745_C[kind] = { llave, est, t: Date.now() }; return est;
+    }catch(e){ return null; }
+  }
+  // lo que la hoja de Equipo guarda (visFotoEquipo)
+  function r745Datos(){
+    const est = r745EstadoDe('equipment'); if(!est) return {};
+    if(est.regreso) return { continua: !!est.continua, dano: est.dano };
+    return est.dano > 1 ? { dano: est.dano } : {};
+  }
+  // el número de visita de un daño nuevo empieza en su primera hoja (visNumeroPara / visRegistrar)
+  function r745DesdeDano(casa, fecha, l){ try{ const est = r745Estado(casa, fecha); if(!est || est.dano < 2 || !est.ini) return l; return (l || []).filter(v => String(v.fecha) >= est.ini); }catch(e){ return l; } }
+  // la pastilla de Equipo (en la casilla de la visita): «Día 3 · sigue» o «2do daño · Día 1»
+  function r745Pill(){
+    const est = r745EstadoDe('equipment'); if(!est) return null;
+    if(est.regreso) return est.continua ? { t: r745F('Día {n} · sigue', { n: est.diaSigue }) } : { t: r745F('{d} daño · Día {n}', { d: r745D(est.dano), n: 1 }), rojo: true };
+    return est.dano > 1 ? { t: r745F('{d} daño · Día {n}', { d: r745D(est.dano), n: est.dia }), rojo: true } : null;
+  }
+  // el cliente de las otras pantallas y de los PDF (en inglés): «Kenneth Tomlinson · 2do daño»
+  function r745Suf(kind){ const est = r745EstadoDe(kind); return est && est.dano > 1 ? ' · ' + r745F('{d} daño', { d: r745D(est.dano) }) : ''; }
+  function r745Cli(nombre, kind){ try{ const est = r745EstadoDe(kind); return nombre && est && est.dano > 1 ? nombre + ' – ' + r745Ord(est.dano, true) + ' damage' : nombre; }catch(e){ return nombre; } }
+  // CompanyCam: el proyecto de un daño nuevo se llama «<Cliente> – 2do daño»
+  function r745DanoDeTab(tab){ const k = VIS_KIND_DE_TAB[tab]; if(!k) return 1; const est = r745EstadoDe(k); return est ? est.dano : 1; }
+  const r745NombreCC = (nombre, d) => String(nombre || '').replace(/\s+/g, ' ').trim() + ' – ' + r745Ord(d, false) + ' daño';
+  function r745EsDano(nombre, d){ const t = String(nombre || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); return new RegExp('(^|[^0-9])' + d + '\\s*(do|ro|er|to|mo|vo|no|nd|rd|th|st|º)?\\.?\\s*(dano|damage)').test(t); }
+  // «En sitio» imposible (menos de lo que se puso hoy): se llena con lo de antes + Pone − Saca (al guardar y al mandar)
+  function r745Cuadrar(){
+    let n = 0;
+    try{
+      $$('tr', equipmentBody).forEach(tr => {
+        const os = $('.eq-onsite', tr); if(!os) return; const v = String(os.value || '').trim(); if(v === '') return;
+        const inst = +(($('.eq-install', tr) || {}).value) || 0, rem = +(($('.eq-removed', tr) || {}).value) || 0, b = $('.eq-base', tr), base = b ? (+b.value || 0) : 0;
+        if((+v || 0) < inst - rem){ os.value = String(Math.max(0, base + inst - rem)); os.dataset.auto = os.value; n++; }
+      });
+      if(n){ try{ if(typeof saveDraft === 'function') saveDraft(); }catch(e){} try{ rdeTodo(); }catch(e){} }
+    }catch(e){}
+    return n;
+  }
+  // ---- la hoja de abajo (copia del diseño) ----
+  function r745Css(){
+    if(document.getElementById('r745Css')) return;
+    const st = document.createElement('style'); st.id = 'r745Css';
+    st.textContent = '.r745-velo{position:fixed; inset:0; z-index:100001; display:flex; align-items:flex-end; background:rgba(10,12,14,.42); -webkit-tap-highlight-color:transparent;}'
+      + '.r745-velo[hidden]{display:none;}'
+      + '.r745-hoja{box-sizing:border-box; width:100%; max-width:560px; margin:0 auto; padding:10px 14px calc(18px + env(safe-area-inset-bottom)); background:#fff; border-radius:22px 22px 0 0; box-shadow:0 -6px 24px rgba(0,0,0,.15); max-height:calc(100% - 12px); overflow-y:auto; overscroll-behavior:contain; color:#16181b; font:15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; animation:r745-sube .26s cubic-bezier(.2,.8,.2,1);}'
+      + '@keyframes r745-sube{from{transform:translateY(40px); opacity:.4;} to{transform:none; opacity:1;}}'
+      + '@media (prefers-reduced-motion: reduce){.r745-hoja{animation:none;}}'
+      + '.r745-asa{width:38px; height:5px; border-radius:3px; background:#d4d7db; margin:0 auto 10px;}'
+      + '.r745-hoja h3{margin:0 0 2px; font-size:17px; font-weight:700;}'
+      + '.r745-q{color:#6b7178; font-size:13px; margin:0 0 12px;}'
+      + '.r745-ult{display:flex; gap:10px; align-items:center; background:#f4f5f7; border-radius:12px; padding:9px 11px; margin-bottom:12px; font-size:13px; min-width:0;}'
+      + '.r745-ult .r745-ic{width:30px; height:30px; border-radius:9px; background:#fff; display:grid; place-items:center; font-size:16px; flex:0 0 30px;}'
+      + '.r745-ult > div:last-child{min-width:0; overflow-wrap:anywhere;} .r745-u2{color:#6b7178;}'
+      + '.r745-op{display:flex; width:100%; align-items:center; gap:11px; border:1.5px solid #e6e8eb; border-radius:14px; padding:11px 12px; margin:0 0 9px; min-height:58px; background:#fff; color:inherit; font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:border-color .15s, background-color .15s;}'
+      + '.r745-op.sel{border-color:#1f8a4c; background:#f3fbf6;} .r745-op.sel.r{border-color:#e3242b; background:#fff5f5;}'
+      + '.r745-op .r745-oi{width:36px; height:36px; border-radius:11px; display:grid; place-items:center; font-size:18px; flex:0 0 36px; font-weight:700;}'
+      + '.r745-v{background:#e7f6ee; color:#1f8a4c;} .r745-r{background:#fde8e9; color:#e3242b;}'
+      + '.r745-tx{flex:1; min-width:0;} .r745-t1{display:block; font-weight:650; font-size:15px;} .r745-t2{display:block; color:#6b7178; font-size:12.5px;}'
+      + '.r745-ok{width:22px; height:22px; border-radius:50%; border:2px solid #c9cdd2; flex:0 0 22px; box-sizing:border-box; display:grid; place-items:center; color:#fff; font-size:13px; font-weight:800;}'
+      + '.r745-op.sel .r745-ok{border:0; background:#1f8a4c;} .r745-op.sel.r .r745-ok{background:#e3242b;}'
+      + '.r745-btn{display:block; width:100%; height:48px; border:0; border-radius:14px; background:#16181b; color:#fff; font-family:inherit; font-size:16px; font-weight:700; line-height:1; margin-top:6px; cursor:pointer;}'
+      + '.r745-btn:active, .r745-op:active{transform:scale(.985);}'
+      + '.r745-nota{font-size:12px; color:#6b7178; text-align:center; margin-top:8px;}'
+      + '.r745-op:focus-visible, .r745-btn:focus-visible, .r745-info:focus-visible{outline:3px solid #106efa; outline-offset:2px;}'
+      // la pastilla en la casilla de la visita y la tarjeta de abajo de Datos del trabajo
+      + 'html body.rd-equipo #rdeVisita .rde-sub.r745-pill{display:inline-block !important; width:auto; justify-self:start; align-self:flex-start; max-width:100%; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:top; font-size:11.5px; line-height:1.25; font-weight:700; padding:3px 8px; border-radius:999px; background:#e7f6ee; color:#1f8a4c;}'
+      + 'html body.rd-equipo #rdeVisita .rde-sub.r745-pill.r745-rojo{background:#fde8e9; color:#e3242b;}'
+      + '@media (max-width: 359px){html body.rd-equipo #rdeVisita .rde-sub.r745-pill{font-size:10.5px; padding:1px 6px; letter-spacing:-.1px;}}'
+      + '.r745-info{display:none;} html body.rd-equipo .r745-info:not([hidden]){display:block; margin:10px 0 0; cursor:pointer; -webkit-tap-highlight-color:transparent; font:13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; color:#16181b;}'
+      + '.r745-aviso{display:flex; gap:8px; align-items:flex-start; font-size:12.5px; color:#1f8a4c; background:#f3fbf6; border-radius:12px; padding:8px 10px; margin:0 0 8px;}'
+      + '.r745-aviso.gris{color:#16181b; background:#f4f5f7;}'
+      + '.r745-cc{display:flex; gap:10px; align-items:center; border:1px solid #e6e8eb; border-radius:14px; padding:10px 12px; margin:0; font-size:13px; background:#fff; min-height:44px; box-sizing:border-box;}'
+      + '.r745-cc > div:last-child{min-width:0; overflow-wrap:anywhere;} .r745-cc small{color:#6b7178; font-size:13px;}'
+      + '.r745-lg{width:30px; height:30px; border-radius:8px; background:#1d6ef2; color:#fff; display:grid; place-items:center; font-weight:800; font-size:13px; flex:0 0 30px;}';
+    document.head.appendChild(st);
+  }
+  function r745HojaArmar(){
+    let v = document.getElementById('r745Velo'); if(v) return v;
+    r745Css();
+    v = document.createElement('div'); v.id = 'r745Velo'; v.className = 'r745-velo'; v.hidden = true; v.setAttribute('data-no-idioma', '');
+    v.innerHTML = '<div class="r745-hoja" role="dialog" aria-modal="true" aria-labelledby="r745Tit"><div class="r745-asa" aria-hidden="true"></div>'
+      + '<h3 id="r745Tit"></h3><p class="r745-q"></p>'
+      + '<div class="r745-ult"><div class="r745-ic" aria-hidden="true">🚚</div><div><b class="r745-u1"></b> · <span class="r745-uf"></span><br><span class="r745-u2"></span></div></div>'
+      + '<div role="radiogroup" aria-labelledby="r745Tit">'
+      + '<button type="button" class="r745-op" role="radio" data-r745="s"><span class="r745-oi r745-v" aria-hidden="true">↻</span><span class="r745-tx"><span class="r745-t1"></span><span class="r745-t2"></span></span><span class="r745-ok" aria-hidden="true"></span></button>'
+      + '<button type="button" class="r745-op r" role="radio" data-r745="n"><span class="r745-oi r745-r" aria-hidden="true">💧</span><span class="r745-tx"><span class="r745-t1"></span><span class="r745-t2"></span></span><span class="r745-ok" aria-hidden="true"></span></button>'
+      + '</div><button type="button" class="r745-btn" data-r745="seguir"></button><div class="r745-nota"></div></div>';
+    document.body.appendChild(v);
+    v.addEventListener('click', e => {
+      const b = e.target.closest('[data-r745]');
+      if(!b){ if(e.target === v) r745HojaCerrar(); return; }
+      const k = b.getAttribute('data-r745');
+      if(k === 'seguir'){ r745HojaCerrar(); return; }
+      if(v.__k){ r745MemPoner(v.__k, k); r745HojaPintar(); r745Refrescar(); try{ rdzvVibra(1); }catch(x){} }
+    });
+    document.addEventListener('keydown', e => { if(e.key === 'Escape' && !v.hidden) r745HojaCerrar(); });
+    return v;
+  }
+  function r745HojaCerrar(){ const v = document.getElementById('r745Velo'); if(v && !v.hidden){ v.hidden = true; r745Refrescar(); } }
+  // lo escogido cambia el número de visita (el 2do daño cuenta aparte), la pastilla y la tarjeta
+  function r745Refrescar(){ R745_VER++; try{ visLlenarNumeroEquipo(); }catch(e){} try{ rdeTodo(); }catch(e){} r745Pintar(); }
+  function r745HojaPintar(){
+    const v = document.getElementById('r745Velo'); if(!v) return;
+    R745_VER++; const est = r745EstadoDe('equipment'); if(!est || !est.regreso) return;
+    const q = s => v.querySelector(s), fe = (() => { try{ const d = new Date(String(est.prev.fecha).slice(0, 10) + 'T12:00:00'); return idiEn() ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : d.getDate() + '-' + ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][d.getMonth()]; }catch(e){ return ''; } })();
+    q('#r745Tit').textContent = r745T('Esta casa ya tuvo pick up');
+    q('.r745-q').textContent = r745T('¿Qué están haciendo hoy?');
+    q('.r745-u1').textContent = est.hace <= 0 ? r745T('Pick up hoy') : est.hace === 1 ? r745T('Pick up hace 1 día') : r745F('Pick up hace {n} días', { n: est.hace });
+    q('.r745-uf').textContent = fe;
+    q('.r745-u2').textContent = [est.sacados > 0 ? (est.sacados === 1 ? r745T('Se sacó 1 equipo') : r745F('Se sacaron {n} equipos', { n: est.sacados })) : '', r745F('Día {n} de secado', { n: est.diaPick })].filter(Boolean).join(' · ');
+    const ops = v.querySelectorAll('.r745-op'), s = ops[0], n = ops[1];
+    s.querySelector('.r745-t1').textContent = r745T('Sigue el mismo daño'); s.querySelector('.r745-t2').textContent = r745F('Continúa el secado · Día {n}', { n: est.diaSigue });
+    n.querySelector('.r745-t1').textContent = r745T('Daño nuevo'); n.querySelector('.r745-t2').textContent = r745F('{d} daño · empieza en Día 1', { d: r745D(est.continua ? est.dano + 1 : est.dano) });
+    [[s, est.continua], [n, !est.continua]].forEach(([b, on]) => { b.classList.toggle('sel', on); b.setAttribute('aria-checked', String(on)); b.querySelector('.r745-ok').textContent = on ? '✓' : ''; });
+    q('.r745-btn').textContent = r745T('Seguir');
+    q('.r745-nota').textContent = est.pre ? r745T('Marcado solo: fue hace menos de 7 días') : r745T('Marcado solo: fue hace 7 días o más');
+  }
+  // después de llenar Equipo con la última hoja (visAplicarEquipo): si esa hoja fue el pick up, se pregunta UNA vez
+  let R745_T = 0;
+  function r745Mirar(intento){
+    clearTimeout(R745_T);
+    R745_T = setTimeout(() => {
+      try{
+        if(!vccAbierta('equipment')){ if((intento || 0) < 12) r745Mirar((intento || 0) + 1); return; }
+        R745_VER++; const est = r745EstadoDe('equipment');
+        if(!est || !est.regreso || est.elegido){ r745Pintar(); return; }
+        r745MemPoner(est.prev.k, est.pre ? 's' : 'n');   // lo marcado ya queda: cerrar o guardar sin tocar lo deja
+        const v = r745HojaArmar(); v.__k = est.prev.k; r745HojaPintar(); v.hidden = false;
+        try{ if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); }catch(e){}
+        try{ v.querySelector('.r745-op.sel').focus({ preventScroll: true }); }catch(e){}
+        r745Refrescar();
+      }catch(e){ console.warn('r745Mirar', e); }
+    }, intento ? 300 : 450);
+  }
+  // la tarjeta de debajo de Datos del trabajo (la de la maqueta): tocarla vuelve a abrir la hoja
+  function r745Pintar(){
+    try{
+      if(!rdeEn()) return;
+      r745Css();
+      let el = document.getElementById('r745Info');
+      const conteo = document.getElementById('eqConteoCard'); if(!conteo || !conteo.parentElement) return;
+      const est = r745EstadoDe('equipment'), ver = !!(est && (est.regreso || est.dano > 1));
+      if(!ver){ if(el && !el.hidden) el.hidden = true; return; }
+      if(!el){
+        el = document.createElement('div'); el.id = 'r745Info'; el.className = 'r745-info'; el.hidden = true; el.setAttribute('data-no-idioma', ''); el.setAttribute('role', 'button'); el.tabIndex = 0;
+        el.addEventListener('click', r745Reabrir); el.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); r745Reabrir(); } });
+      }
+      if(el.nextElementSibling !== conteo) conteo.before(el);
+      const nom = String((($('#e-clientname') || {}).value) || '').trim() || String((($('#e-address') || {}).value) || '').split(',')[0];
+      let h;
+      if(est.regreso && est.continua) h = '<div class="r745-aviso"><span aria-hidden="true">✓</span><span><b>' + esc(r745T('En sitio se llena solo')) + '</b> ' + esc(r745T('con lo que ponen. La casa regresa al mapa y sigue en la misma ruta.')) + '</span></div>'
+        + '<div class="r745-cc"><div class="r745-lg" aria-hidden="true">CC</div><div>' + esc(r745T('Fotos en el mismo proyecto de CompanyCam')) + '</div></div>';
+      else h = '<div class="r745-cc"><div class="r745-lg" aria-hidden="true">CC</div><div><b>' + esc(r745T(est.regreso ? 'Proyecto nuevo en CompanyCam' : 'Proyecto en CompanyCam')) + '</b><br><small>«' + esc(r745NombreCC(nom, est.dano)) + '»</small></div></div>'
+        + (est.regreso ? '<div class="r745-aviso gris" style="margin:8px 0 0"><span aria-hidden="true">ⓘ</span><span>' + esc(r745T('El daño anterior queda cerrado con su pick up. Este se cuenta aparte: días, equipo y reportes.')) + '</span></div>' : '');
+      if(el._h !== h){ el.innerHTML = h; el._h = h; }
+      if(el.hidden) el.hidden = false;
+    }catch(e){}
+  }
+  function r745Reabrir(){
+    const est = r745EstadoDe('equipment'); if(!est || !est.regreso) return;
+    const v = r745HojaArmar(); v.__k = est.prev.k; if(!r745Mem()[est.prev.k]) r745MemPoner(est.prev.k, est.continua ? 's' : 'n');
+    r745HojaPintar(); v.hidden = false; try{ v.querySelector('.r745-op.sel').focus({ preventScroll: true }); }catch(e){}
+  }
+  setInterval(() => { try{ if(rdeEn()) r745Pintar(); else { const el = document.getElementById('r745Info'); if(el && !el.hidden) el.hidden = true; } }catch(e){} }, 900);
+  // (R745) EL MAPA: los grupos de Mensajes que NO son una cuadrilla («Líderes 24/7»: el chat de los líderes de cada team). Regla de
+  // estructura, no del nombre: un grupo que no recibe trabajos nuevos (despacho no es true) y en el que casi todos sus
+  // miembros (3 de cada 4) ya están en OTRO grupo, de por lo menos 2 grupos distintos, es una plática entre equipos: no es dueño de casas ni tiene
+  // color en el mapa. Quien está en todos los grupos (el manager que los hizo) no cuenta. Se quita uno a la vez (el más mezclado primero)
+  // y se vuelve a mirar: así un team con un ayudante que también está en otro team se queda.
+  function rdmtGruposMapa(gs){
+    try{
+      const L = (gs || []).filter(g => g && g.id);
+      const ids = new Map(L.map(g => [g, new Set((Array.isArray(g.miembros) ? g.miembros : []).map(x => x && (x.user_id ? 'u:' + x.user_id : x.casual_id ? 'k:' + x.casual_id : '')).filter(Boolean))]));
+      let vivos = L.slice(); const fuera = new Set();
+      for(let paso = 0; paso < 20; paso++){
+        const ns = vivos.length; if(ns < 3) break;
+        const en = id => vivos.filter(g => ids.get(g).has(id)).length;
+        let peor = null, pf = 0, pk = 0;
+        vivos.forEach(g => {
+          if(g.despacho === true) return;
+          const propios = [...ids.get(g)].filter(id => en(id) < ns); if(propios.length < 2) return;
+          const otros = new Set(); let conOtro = 0;
+          propios.forEach(id => { let si = false; vivos.forEach(h => { if(h !== g && ids.get(h).has(id)){ otros.add(h.id); si = true; } }); if(si) conOtro++; });
+          const fr = conOtro / propios.length;
+          if(otros.size >= 2 && fr >= 0.75 && (fr > pf || (fr === pf && otros.size > pk))){ peor = g; pf = fr; pk = otros.size; }
+        });
+        if(!peor) break;
+        fuera.add(peor.id); vivos = vivos.filter(g => g !== peor);
+      }
+      return fuera.size ? L.filter(g => !fuera.has(g.id)) : (gs || []);
+    }catch(e){ return gs || []; }
+  }
+  // el mapa: «regresó · día 3» / «2do daño · día 1» junto al nombre, y en la ficha
+  function r745DiaMapa(w, n){
+    if(w && w.tipo === 'activo' && +w.dano > 1) return rdmtF('{d} daño · día {n}', { d: r745D(w.dano), n });
+    if(w && w.tipo === 'activo' && w.regreso === 'sigue') return rdmtF('regresó · día {n}', { n });
+    return rdmtF('día {n}', { n });
+  }
+  function r745PreMapa(w){ return w && +w.dano > 1 ? rdmtF('{d} daño', { d: r745D(w.dano) }) + ' · ' : (w && w.regreso === 'sigue' ? rdmtT('Regresó') + ' · ' : ''); }
+  window.__r745 = { diaMapa: r745DiaMapa, preMapa: r745PreMapa, estado: k => r745EstadoDe(k || 'equipment'), mem: r745Mem, grupos: rdmtGruposMapa, cuadrar: r745Cuadrar, historia: r745Historia, esDano: r745EsDano, nombreCC: r745NombreCC };   // para las pruebas
   // ===================== (5-nov-2026, R159) EQUIPO: LA RULETA EN CADA CUADRITO DEL CONTEO =====================
   // Su pedido: "ponle ruleta a todos los cuadritos para que no salga el teclado enfrente ... si ellos solo tocan ahí, se activa para que
   // ellos le den con la ruleta ... excepto en lugares donde tienen que escribir como nombres". Tocar Inst. / Ret. / En sitio prende
