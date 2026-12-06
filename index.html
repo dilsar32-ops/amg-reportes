@@ -24019,7 +24019,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-06-R743';
+  const APP_BUILD = '2026-12-06-R744';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -106188,7 +106188,7 @@ function lumiIncompleteSpeechReply(text){
     const empezo = (dir, llego, pt) => {
       if(!dir && !pt) return null;
       const c = { dir_key: rdmtNorm(dir), direccion: dir || '' }, t0 = Date.parse(llego || '') || 0, d0 = t0 ? diaLocal(t0) : '';
-      const es = regs.filter(r => dir && (!d0 || r.f >= d0) && r.f <= hoy && misma(r.casa, c)).map(r => ({ at: r.at, n: r.lider.n }))
+      const es = regs.filter(r => dir && (!d0 || r.f >= d0) && r.f <= hoy && (!t0 || r.de !== 'v' || !r.at || r.at >= t0) && misma(r.casa, c)).map(r => ({ at: r.at, n: r.lider.n }))   // (R744) la hoja de antes de la tarjeta (el mismo día) no cuenta (el turno de labor log, sin hora segura, como antes)
         .concat(ubisHoy.filter(u => u.at >= t0 && ((dir && ubiEn(u, c)) || junto(u, pt))).map(u => ({ at: u.at, n: u.n, u }))).sort((a, b) => a.at - b.at);
       return es.length ? es : null;   // (r19c, BAJO 7) la lista: después de rdmtJornada se queda lo primero que cuenta
     };
@@ -106196,13 +106196,21 @@ function lumiIncompleteSpeechReply(text){
     const porCard = new Map();
     (o.turnos || []).forEach(t => { if(!t || !t.card_id) return; const l = porCard.get(t.card_id) || []; l.push(t); porCard.set(t.card_id, l); });
     // (R555) la misma casa (visMismaCasa) o, si no, la misma casa con un error de dedo en la calle (rdmtCasaParecida)
+    // (R744) la misma casa con la unidad escrita en una sola de las dos («1200 Main St» / «1200 Main St Unit 108»): el mismo número y calle, los
+    // zips sin chocar, y una sin unidad (o la misma con un carácter distinto). Solo se usa con el MISMO cliente (nombre y apellido).
+    const sinUnidad = (da, db) => { try{ if(typeof visCasaDe !== 'function' || typeof cliMismaCasa !== 'function' || typeof visUnidad !== 'function') return false;
+      const ca = visCasaDe(da), cb = visCasaDe(db); if(!ca || !cb || ca.num === null || cb.num === null || String(ca.num) !== String(cb.num) || !cliMismaCasa(ca, cb)) return false;
+      if(typeof visZip === 'function'){ const za = visZip(da), zb = visZip(db); if(za && zb && za !== zb) return false; }
+      const ua = visUnidad(da), ub = visUnidad(db); return !ua || !ub || ua === ub || (typeof cliUnDedo === 'function' && cliUnDedo(ua, ub)); }catch(e){ return false; } };   // (R744)
+    const mismoCli = (a, b) => !!a && !!b && (typeof rdmtMismoCliente === 'function' ? rdmtMismoCliente(a, b) : rdmtNorm(a) === rdmtNorm(b));   // (R744)
     const yaActivo = (dir, cli) => {
       const c = { dir_key: rdmtNorm(dir), direccion: dir || '' }, act = trabajos.filter(w => w.tipo === 'activo' && !w.soloLL);   // (r11) una casa de solo labor log no se traga al nuevo
       const igual = act.find(w => misma(w, c)); if(igual) return igual;
       const cd = dir ? casaDe(dir) : null;
       const par = (cd && act.find(w => rdmtCasaParecida(casaDe(w.direccion), cd))) || null; if(par) return par;
       // (R681) la misma clienta (nombre y apellido) en la misma casa con el apartamento o la ciudad mal escritos (la captura): su casa de siempre
-      return (cli && dir && typeof cliMismoEdificio === 'function' && typeof rdmtMismoCliente === 'function' && act.find(w => w.cliente && rdmtMismoCliente(w.cliente, cli) && cliMismoEdificio(w.direccion, dir))) || null;
+      return (cli && dir && typeof cliMismoEdificio === 'function' && typeof rdmtMismoCliente === 'function' && act.find(w => w.cliente && rdmtMismoCliente(w.cliente, cli) && cliMismoEdificio(w.direccion, dir)))
+        || (cli && dir && act.find(w => w.cliente && mismoCli(w.cliente, cli) && sinUnidad(w.direccion, dir))) || null;   // (R744) la unidad en una sola
     };
     const alias = (w, id, dir, p) => { try{ if(!Array.isArray(w.claves)) w.claves = [];
       [ 'n:' + id, dir ? rdmtNorm(dir) : '' ].forEach(k => { if(k && !w.claves.includes(k)) w.claves.push(k); });   // (R684) + su dirección: la banderita «No se pudo» puesta ahí la sigue
@@ -106214,7 +106222,7 @@ function lumiIncompleteSpeechReply(text){
       const L = (o.lugares && o.lugares[id]) || {}, O = (o.ofertas && o.ofertas[id]) || {}, dir = String(L.direccion || ''), pl = rdmtPunto(L) || (dir ? rdmtPunto(geo(rdmtNorm(dir), dir)) : null);
       const llego = String(L.at || ts.reduce((m, t) => (t && t.created_at && (!m || String(t.created_at) < m)) ? String(t.created_at) : m, '') || '');
       const act = dir ? yaActivo(dir, L.cliente || O.cliente || '') : null;
-      if(act){ if(va) act.grupoId = va.grupo_id; alias(act, id, dir, pl); return; }   // ya se instaló: es un trabajo activo más, del grupo que lo tomó
+      if(act){ if(va) act.grupoId = va.grupo_id; alias(act, id, dir, pl); if(va && !act.vaNuevo) act.vaNuevo = va; return; }   // (R744) vaNuevo: quién tomó el nuevo de esta casa (rdmtDuenoHoy)   // ya se instaló: es un trabajo activo más, del grupo que lo tomó
       const mia = ts.find(t => misGrupos.includes(t.grupo_id)) || null;
       const abierto = !!(va || of || ts.some(t => t.estado === 'fila' || t.estado === 'espera'));
       trabajos.push({ k: 'n:' + id, tipo: 'nuevo', cardId: id, cliente: L.cliente || O.cliente || '', direccion: dir, dir_key: rdmtNorm(dir),
@@ -106223,12 +106231,23 @@ function lumiIncompleteSpeechReply(text){
     });
     (o.tarjetas || []).forEach(x => {
       if(!x || !x.id || porCard.has(x.id)) return;
-      const ya = yaActivo(x.direccion, x.cliente); if(ya){ alias(ya, x.id, x.direccion, rdmtPunto(x)); return; }   // (R681) (R684)
+      const ya = yaActivo(x.direccion, x.cliente); if(ya){ alias(ya, x.id, x.direccion, rdmtPunto(x)); if(x.va && !ya.vaNuevo) ya.vaNuevo = x.va; return; }   // (R681) (R684) (R744) vaNuevo
       const px = rdmtPunto(x);
       trabajos.push({ k: 'n:' + x.id, tipo: 'nuevo', cardId: x.id, cliente: x.cliente || '', direccion: x.direccion || '', dir_key: rdmtNorm(x.direccion), ciudad: rdmtCiudad(x.direccion),
         lat: px ? px.lat : null, lng: px ? px.lng : null,
         dia: 0, etapa: 'nuevo', paso: 0, fue: false, vieja: false, grupoId: (x.va && x.va.grupo_id) || '', turnos: [], va: x.va || null, of: null, mia: null, sinTurno: true, llego: String(x.at || ''), empezo: empezo(x.direccion, x.at, px) });
     });
+    // (R744) LA MISMA CASA MANDADA DOS VECES (dos tarjetas abiertas: la misma dirección, o el mismo cliente con la unidad en una sola): un solo
+    // punto, el de la tarjeta más nueva. La otra queda como su llave (claves: la ruta que la mandó la encuentra) y, si nadie va en la nueva,
+    // el «va» de la otra pasa a la nueva (quien la tomó sigue siendo el dueño).
+    { const ns = trabajos.filter(w => w && w.tipo === 'nuevo').sort((a, b) => String(b.llego || '').localeCompare(String(a.llego || '')));
+      const quedan = [];
+      ns.forEach(n => { const q = quedan.find(y => misma(y, n) || (mismoCli(y.cliente, n.cliente) && sinUnidad(y.direccion, n.direccion))); if(!q){ quedan.push(n); return; }
+        if(!Array.isArray(q.claves)) q.claves = []; [ 'n:' + n.cardId, n.dir_key ].forEach(k => { if(k && !q.claves.includes(k)) q.claves.push(k); });
+        if(!q.va && n.va){ q.va = n.va; q.grupoId = n.grupoId; q.nadie = false; }
+        if(!q.empezo && n.empezo) q.empezo = n.empezo;
+        if(!rdmtPunto(q) && rdmtPunto(n)){ q.lat = n.lat; q.lng = n.lng; }
+        const i = trabajos.indexOf(n); if(i >= 0) trabajos.splice(i, 1); }); }
     // (r11, 4c/4d) la casa de solo labor log que es un trabajo nuevo: queda el nuevo (con su turno y «Mandar aquí»), sin brillar (empezo)
     for(let i = trabajos.length - 1; i >= 0; i--){ const w = trabajos[i]; if(w.soloLL && trabajos.some(n => n.tipo === 'nuevo' && misma(n, w))) trabajos.splice(i, 1); }
     // (28-nov, revisión de Tamiz, MEDIO 1) LA RUTA QUE EL MANAGER LE MANDÓ HOY A MI GRUPO (o.mandadas = {grupo_id: {paradas}}, solo las
@@ -106245,6 +106264,11 @@ function lumiIncompleteSpeechReply(text){
         let w = trabajos.find(t => rdmtEsParada(t, x));
         if(!w){
           if(!px) return;
+          // (R744) la parada «n:<tarjeta>» sin su trabajo nuevo (ni su casa, rdmtEsParada ya buscó por la dirección): si la nube dice que esa
+          // tarjeta ya no va (o.fuera: cancelada, cerrada sin nadie, borrada) o ya contestó la lista de los nuevos abiertos (o.nuevosOk) y no
+          // está ahí ni la tomó nadie (o.vivos), no se pinta: el manager tampoco la ve.
+          { const nid = /^n:/.test(String(x.k || '')) ? String(x.k).slice(2) : '', tiene = (S, id) => !!S && (typeof S.has === 'function' ? S.has(id) : Array.isArray(S) && S.includes(id));
+            if(nid && (tiene(o.fuera, nid) || (o.nuevosOk === true && !tiene(o.vivos, nid)))) return; }
           const dir = String(x.direccion || ''), dk = /^c:/.test(String(x.k || '')) ? String(x.k).slice(2) : rdmtNorm(dir), c = { dir_key: dk, direccion: dir };
           if(x.sg && !x.rg && casas.some(cc => misma(cc, c))) return;   // (R709) sigue de ayer y la casa ya terminó (pick up hecho): no revive
           w = { k: String(x.k || ('p:' + rdmtNorm(dir))), tipo: 'parada', gente: [], cliente: String(x.cliente || ''), direccion: dir, dir_key: dk, ciudad: rdmtCiudad(dir),
@@ -106725,7 +106749,10 @@ function lumiIncompleteSpeechReply(text){
   function rdmtEsParada(t, x){
     if(!t || !x) return false; if(t.k === x.k) return true; if(!x.k) return false;
     const kx = rdmtNorm(String(x.k).replace(/^c:/, ''));
-    return rdmtNorm(t.dir_key) === kx || (Array.isArray(t.claves) && t.claves.some(c => rdmtNorm(c) === kx));
+    if(rdmtNorm(t.dir_key) === kx || (Array.isArray(t.claves) && t.claves.some(c => rdmtNorm(c) === kx))) return true;
+    // (R744) la parada de un trabajo nuevo («n:<tarjeta>») que ya se instaló: la tarjeta pasó de 2 días y ya nadie la trae; su dirección es la casa
+    if(/^n:/.test(String(x.k)) && x.direccion && t.tipo !== 'nuevo'){ const kd = rdmtNorm(x.direccion); if(kd && (rdmtNorm(t.dir_key) === kd || (Array.isArray(t.claves) && t.claves.some(c => rdmtNorm(c) === kd)))) return true; }
+    return false;
   }
   // (MEDIO 2) la firma de una ruta: sus casas con punto, en su orden (dos rutas iguales tienen la misma firma)
   function rdmtRutaFirma(ps){ return (ps || []).filter(p => p && cliPuntoOk(p.lat, p.lng)).map(p => String(p.k || '')).join('|'); }
@@ -107412,7 +107439,7 @@ function lumiIncompleteSpeechReply(text){
       colVa.then(ok => { if(ok) rdmtColClarosPedir(); }).catch(() => {});   // (r17b) el manager: ¿ya están los 5 claros (fr-47b)? sin esperar
       const desde = new Date(Date.now() - 2 * 864e5).toISOString();
       const [rg, rt] = await Promise.all([
-        authFetch('/rest/v1/rpc/trabajo_grupos_mapa', { method: 'POST', headers: cloudHeaders(), body: '{}' }),
+        (typeof rdmtGruposPedir === 'function' ? rdmtGruposPedir() : authFetch('/rest/v1/rpc/trabajo_grupos_mapa', { method: 'POST', headers: cloudHeaders(), body: '{}' })),   // (R744) todos los grupos de equipo
         authFetch('/rest/v1/trabajo_grupo?select=card_id,grupo_id,grupo_nombre,orden,millas,desde,estado,hasta,quien_nombre,respondio_at,va_at,created_at'
           + '&created_at=gte.' + encodeURIComponent(desde) + '&order=created_at.desc&limit=300', { headers: cloudHeaders() })
       ]);
@@ -107422,13 +107449,41 @@ function lumiIncompleteSpeechReply(text){
       else if(rt.status === 404 || rt.status === 400){ RDMT.turnosOk = false; RDMT.turnos = []; }
       // (R742) un trabajo CANCELADO no sale en el mapa de nadie: su turno del despacho (trabajo_grupo) se queda «va» aunque la nube lo
       // canceló (mensajes_trabajo_toma.cancelada). Se pregunta cuáles de estas tarjetas están canceladas y se quitan (caso Christine 5-dic).
+      // (R744) y tampoco el CERRADO sin que nadie lo tomara ni la tarjeta BORRADA. Se le pregunta a la nube (fr-69: mapa_trabajos_fuera, security
+      // definer: la cuadrilla en fila u ofrecido también se entera, aunque no pueda leer mensajes_trabajo_toma) por TODAS las tarjetas que el mapa
+      // conoce (turnos, pláticas, nuevos, tomados y las paradas «n:» de las rutas), de 100 en 100. Sin fr-69 (404/400): como R742, a
+      // mensajes_trabajo_toma (cancelada, o cerrada sin tomar). Cancelada o borrada: RDMT.anulados (para siempre); cerrada sin tomar:
+      // RDMT.cerradas (cada vuelta; sale solo si nadie va: rdmtTurnosVivos, rdmtTarjetas).
       try{
-        const cids = [...new Set((RDMT.turnos || []).map(t => t && t.card_id).filter(Boolean))].slice(0, 100);
-        if(cids.length){
-          const rc = await authFetch('/rest/v1/mensajes_trabajo_toma?select=card_id&cancelada=is.true&card_id=in.(' + cids.map(encodeURIComponent).join(',') + ')', { headers: cloudHeaders() });
-          if(rc.ok){ const xs = await rc.json(), an = RDMT.anulados || (RDMT.anulados = new Set()); (Array.isArray(xs) ? xs : []).forEach(x => { if(x && x.card_id) an.add(String(x.card_id)); }); }
+        const an = RDMT.anulados || (RDMT.anulados = new Set()), cer = new Set(), ks = new Set(); let supo = false;
+        const mete = x => { const k = String(x || ''); if(k && !/^(tmp-|n:)/.test(k)) ks.add(k); };
+        (RDMT.turnos || []).forEach(t => { if(t) mete(t.card_id); });
+        if(typeof MSG !== 'undefined' && MSG && Array.isArray(MSG.lista) && typeof rdtjAdj === 'function') MSG.lista.forEach(m => { const t = m && !m.responde_a && rdtjAdj(m, 'trabajo'); if(!t) return;
+          if(m.borrado_at){ an.add(String(m.id)); return; } if(Date.now() - (Date.parse(m.created_at) || 0) < 3 * 864e5) mete(m.id); });   // la tarjeta borrada en la plática
+        (RDMT.nuevos || []).forEach(n => { if(n) mete(n.id); });
+        if(RDMT.tomados && typeof RDMT.tomados.forEach === 'function') RDMT.tomados.forEach((v, k) => mete(k));
+        if(typeof rdmtMandadasOk === 'function' && typeof todayStr === 'function'){ let M = null; try{ M = rdmtMandadasOk(todayStr()); if(typeof rdmtConAuto === 'function') M = rdmtConAuto(M); }catch(e2){ M = null; }
+          Object.keys(M || {}).forEach(g => ((M[g] && M[g].paradas) || []).forEach(p => { const k = String((p && p.k) || ''); if(/^n:/.test(k)) mete(k.slice(2)); })); }
+        const ids = [...ks].filter(k => !an.has(k));
+        for(let i = 0; i < ids.length; i += 100){
+          const parte = ids.slice(i, i + 100); let listo = false;
+          if(RDMT.fueraOk !== false || Date.now() - (RDMT.fueraAt || 0) > 600000){
+            const rf = await authFetch('/rest/v1/rpc/mapa_trabajos_fuera', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_cards: parte }) }).catch(() => null);
+            if(rf && rf.ok){ RDMT.fueraOk = true; listo = true; supo = true; const xs = await rf.json().catch(() => []);
+              (Array.isArray(xs) ? xs : []).forEach(x => { if(!x || !x.card_id) return; if(x.motivo === 'cerrada') cer.add(String(x.card_id)); else an.add(String(x.card_id)); }); }
+            else if(rf && rf.status === 404){ RDMT.fueraOk = false; RDMT.fueraAt = Date.now(); }   // falta correr fr-69: como R742 (se vuelve a probar en 10 min)
+          }
+          if(!listo){
+            const rc = await authFetch('/rest/v1/mensajes_trabajo_toma?select=card_id,cancelada,cerrada,tomado_at&or=(cancelada.is.true,and(cerrada.is.true,tomado_at.is.null))&card_id=in.('
+              + parte.map(encodeURIComponent).join(',') + ')', { headers: cloudHeaders() }).catch(() => null);
+            if(rc && rc.ok){ supo = true; const xs = await rc.json().catch(() => []);
+              (Array.isArray(xs) ? xs : []).forEach(x => { if(!x || !x.card_id) return; const id = String(x.card_id);
+                if(x.cancelada === true || (x.cancelada === undefined && x.cerrada === undefined)) an.add(id);
+                else if(x.cerrada === true && !x.tomado_at) cer.add(id); }); }
+          }
         }
-        if(RDMT.anulados && RDMT.anulados.size) RDMT.turnos = (RDMT.turnos || []).filter(t => !(t && RDMT.anulados.has(String(t.card_id))));
+        if(supo) RDMT.cerradas = cer;
+        if(an.size) RDMT.turnos = (RDMT.turnos || []).filter(t => !(t && an.has(String(t.card_id))));
       }catch(e){}
       // la dirección y el punto de los trabajos nuevos: lo que la nube deja ver a esta persona, y solo en la memoria
       const ids = [...new Set((RDMT.turnos || []).map(t => t && t.card_id).filter(Boolean))].slice(0, 100);
@@ -107599,6 +107654,42 @@ function lumiIncompleteSpeechReply(text){
       Promise.resolve(visGeocodificar(faltan)).then(() => { rdmtPintar(); subir(); }).catch(() => {});
     }catch(e){}
   }
+  // (R744) LOS GRUPOS DEL MAPA: TODOS los grupos de equipo de Mensajes con sus miembros (fr-69: mapa_grupos_equipo), reciban trabajos
+  // nuevos o no («Recibe trabajos nuevos» = mensajes_grupos.despacho: solo dice a quién se le ofrece). Así la casa de Team Vero es de Team
+  // Vero y no se adivina (Brendan Mchugh 6-dic). Sin fr-69 (404/400): trabajo_grupos_mapa, como antes (solo los que reciben trabajos).
+  async function rdmtGruposPedir(){
+    const h = { method: 'POST', headers: cloudHeaders(), body: '{}' };
+    if(RDMT.eqOk !== false || Date.now() - (RDMT.eqAt || 0) > 600000){
+      const r = await authFetch('/rest/v1/rpc/mapa_grupos_equipo', h).catch(() => null);
+      if(r && r.ok){ RDMT.eqOk = true; return r; }
+      if(r && (r.status === 404 || r.status === 400)){ RDMT.eqOk = false; RDMT.eqAt = Date.now(); }
+    }
+    return authFetch('/rest/v1/rpc/trabajo_grupos_mapa', h);
+  }
+  // (R744) ¿el grupo recibe trabajos nuevos? lo dice mensajes_grupos.despacho (con fr-69); sin fr-69, estar en la lista (trabajo_grupos_mapa)
+  function rdmtGrupoRecibe(id){ const g = (RDMT.grupos || []).find(x => x && x.id === id); return !!g && g.despacho !== false; }
+  // (R744) ¿alguien va a esta tarjeta? un turno «va» del despacho, quien la tomó según la nube (fr-53) o un «Yo voy» de la plática
+  function rdmtAlguienVa(id){
+    const k = String(id || ''); if(!k) return false;
+    if((RDMT.turnos || []).some(t => t && String(t.card_id) === k && t.estado === 'va')) return true;
+    const tm = RDMT.tomados && typeof RDMT.tomados.get === 'function' ? RDMT.tomados.get(k) : null; if(tm && (tm.quien || tm.user_id || tm.casual_id || tm.grupo_id)) return true;
+    try{ const m = (typeof MSG !== 'undefined' && MSG && Array.isArray(MSG.lista)) ? MSG.lista.find(x => x && String(x.id) === k) : null; if(m && typeof rdtjEstado === 'function' && (rdtjEstado(m).van || []).length) return true; }catch(e){}
+    return false;
+  }
+  // (R744) los turnos del despacho que siguen: sin los de las tarjetas canceladas o borradas, ni los de la cerrada que nadie tomó
+  function rdmtTurnosVivos(){
+    const ts = RDMT.turnos || [], an = RDMT.anulados, cer = RDMT.cerradas;
+    if(!(an && an.size) && !(cer && cer.size)) return ts;
+    return ts.filter(t => { if(!t) return false; const k = String(t.card_id || ''); if(an && an.has(k)) return false; return !(cer && cer.has(k) && !rdmtAlguienVa(k)); });
+  }
+  // (R744) la parada «n:<tarjeta>» de una ruta (la tarjeta RUTA DE HOY, «Abrir en Mapas») cuya tarjeta ya no va, salvo que su casa siga en el mapa
+  function rdmtParadaFuera(p){
+    try{
+      const k = String((p && p.k) || ''); if(!/^n:/.test(k)) return false; const id = k.slice(2);
+      if(!((RDMT.anulados && RDMT.anulados.has(id)) || (RDMT.cerradas && RDMT.cerradas.has(id) && !rdmtAlguienVa(id)))) return false;
+      return !(((RDMT.ultimo || {}).trabajos) || []).some(t => t && t.tipo !== 'nuevo' && t.tipo !== 'parada' && rdmtEsParada(t, p));
+    }catch(e){ return false; }
+  }
   // las tarjetas NUEVO TRABAJO sin turno a la vista: (r8) PARA TODOS, no solo el manager (lo pidió el dueño: el nuevo lo ve todo el
   // equipo desde que se manda la tarjeta). Las de las pláticas ya leídas y las que la nube deja ver a todos (fr-36: RDMT.nuevos).
   // Solo cliente, dirección y punto: nunca el teléfono del cliente.
@@ -107606,12 +107697,13 @@ function lumiIncompleteSpeechReply(text){
     const out = [], ya = new Set();
     try{
       if(typeof MSG !== 'undefined' && Array.isArray(MSG.lista)) MSG.lista.forEach(m => {
-        const t = m && !m.borrado_at && rdtjAdj(m, 'trabajo'); if(RDMT.anulados && t && RDMT.anulados.has(String(m.id))){ ya.add(m.id); return; } if(!t || !(Date.now() - Date.parse(m.created_at) < 2 * 864e5)) return;
+        const t = m && !m.borrado_at && rdtjAdj(m, 'trabajo'); if(RDMT.anulados && t && RDMT.anulados.has(String(m.id))){ ya.add(m.id); return; }
+        if(t && RDMT.cerradas && RDMT.cerradas.has(String(m.id)) && typeof rdmtAlguienVa === 'function' && !rdmtAlguienVa(m.id)){ ya.add(m.id); return; }   /* (R744) cerrada sin nadie */ if(!t || !(Date.now() - Date.parse(m.created_at) < 2 * 864e5)) return;
         ya.add(m.id);
         // (r14, MEDIO-1 de Tamiz) sin despacho, «Yo voy» (trabajo_r voy) también llega al mapa: el último que dijo que va (y su grupo)
         let va = null;
         try{ const est = rdtjEstado(m); if(est.cancelado || (est.cerrado && !(est.van || []).length && !(RDMT.tomados && RDMT.tomados.get && RDMT.tomados.get(String(m.id))))) return;   /* (R737) cancelado no sale; cerrado sale si alguien va */ const u = (est.van || [])[est.van.length - 1];
-          if(u) va = { grupo_id: String(u.grupo_id || ''), quien_nombre: String(u.nombre || ''), grupo_nombre: String(u.grupo || '') }; }catch(e){}
+          if(u) va = { grupo_id: String(u.grupo_id || ''), quien_nombre: String(u.nombre || ''), grupo_nombre: String(u.grupo || ''), user_id: /^c:/.test(String(u.k || '')) ? String(u.k).slice(2) : '' }; }catch(e){}   // (R744) + su cuenta (el dueño)
         if(typeof rdmtTomadoJunta === 'function') va = rdmtTomadoJunta(va, m.id);   // (2-dic) lo que dice la nube: quién, su cuenta, a qué hora y la llegada
         const n = (RDMT.nuevos || []).find(x => x && x.id === m.id);
         const p = rdmtPunto(t) || rdmtPunto(n) || rdmtPunto(rdmtGeo(cliNorm(t.direccion), t.direccion));
@@ -107674,7 +107766,8 @@ function lumiIncompleteSpeechReply(text){
       const lug = Object.assign({}, RDMT.lugares || {});
       (RDMT.nuevos || []).forEach(n => { if(n && n.id && !(lug[n.id] && lug[n.id].direccion)) lug[n.id] = { card_id: n.id, cliente: n.cliente, direccion: n.direccion, lat: n.lat, lng: n.lng }; });
       return rdmtRgAplicar(rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: RDMT.grupos || [],
-        turnos: RDMT.turnos || [], lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(), geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
+        turnos: (typeof rdmtTurnosVivos === 'function' ? rdmtTurnosVivos() : (RDMT.turnos || [])), /* (R744) turnos vivos */ lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(),
+        nuevosOk: RDMT.nuevosOk === true, fuera: RDMT.anulados || null, vivos: RDMT.tomados || null, /* (R744) la parada «n:» que ya no va */ geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
         colGuardados: RDMT.colG || null, idos: RDMT.idos || [], pickLL: RDMT.pickLL || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtConAuto(rdmtMandadasOk(todayStr())), esMia: rdmtSoyJefe() ? null : (typeof rdmtRutaEsMia === 'function' ? rdmtRutaEsMia : null),   // (R709) rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
         ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe, mover: rdmtSoyJefe() ? rdmtMoverHoy() : null, llDia: rdmtSoyJefe() ? (RDMT.llDia || []) : null, pausa: rdmtSoyJefe() ? (RDMT.pausa || null) : null }));   // (R705) + rdmtRgAplicar   // (r11) (r14: lo movido hoy en Grupos de hoy) (r19: quién terminó su día; r19c: las cuentas en pausa)
     }catch(e){ console.warn('rdmtDatos', e); return { trabajos: [], grupos: [], misGrupos: [], personas: [], seguir: [], olvidadas: [] }; }
@@ -109374,6 +109467,8 @@ function lumiIncompleteSpeechReply(text){
     // (SIM-7) el dueño de hoy de una casa sin ruta: el trabajo nuevo, quien lo tomó; lo demás, la ruta mandada hoy donde cabe con menos millas
     // (persona -> su id, grupo -> 'g:<id>'); sin rutas mandadas hoy, el último que fue (rdmtDuenoDe)
     const rdmtDuenoHoy = (w, hoy, RE) => { if(!w || w.tipo === 'nuevo') return rdmtDuenoDe(w, hoy);
+      if(w.vaNuevo){ const dn = rdmtDuenoDe({ tipo: 'nuevo', va: w.vaNuevo }, hoy); if(dn) return dn; }   // (R744) el nuevo de esta casa: quien lo tomó
+      if(w.grupoId && rdmtRecibe(w.grupoId) && ((d && (d.gruposTodos || d.grupos)) || []).some(g => g && g.id === w.grupoId)) return 'g:' + w.grupoId;   // (R744) la casa de un grupo de equipo: de ese grupo (su ruta, o una suya)
       let mejor = null;
       (RE || []).forEach(r => { if(!r || !r.enviada || /^auto:/.test(String(r.enviada)) || !(r.ws || []).length) return; const o = rdmtDestObj(r.key); if(!o || (o.t !== 'c' && o.t !== 'g')) return;
         const x = rdmtMejorLugar(r.ws, RDMT.bodega, w); if(x && Number.isFinite(+x.mas) && (!mejor || x.mas < mejor.mas - 1e-9)) mejor = { mas: +x.mas, o }; });
@@ -109395,12 +109490,13 @@ function lumiIncompleteSpeechReply(text){
       const esG = /^g:/.test(id), key = esG ? id : 'c:' + id, deMiGrupo = x => { if(esG) return false; try{ return [x.key].concat(x.otros || []).some(k => { const o = rdmtDestObj(k); if(!o || o.t !== 'g') return false;   // (R697) la ruta de su grupo
           const g = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).find(y => y && String(y.id) === o.id); return !!g && (g.miembros || []).some(m => m && String(m.user_id || '') === id); })
           || (!!x.gid && x.gid === 'l:' + id); }catch(e){ return false; } };
-      const r = RE.find(x => x && (x.key === key || (x.otros || []).includes(key) || (esG && x.gid === id.slice(2)))) || RE.find(x => x && x.enviada && !/^auto:/.test(String(x.enviada)) && deMiGrupo(x));
+      const r = RE.find(x => x && (x.key === key || (x.otros || []).includes(key) || (esG && x.gid === id.slice(2)))) || RE.find(x => x && x.enviada && !/^auto:/.test(String(x.enviada)) && deMiGrupo(x))
+        || (esG ? RE.find(x => { if(!x || !x.enviada || /^auto:/.test(String(x.enviada))) return false; const o = rdmtDestObj(x.key); return !!o && o.t === 'c' && miembrosDe(id.slice(2)).includes(o.id); }) : null);   // (R744) el grupo sin ruta suya: la de uno de sus miembros
       if(r){ ws.forEach(w => { const x = rdmtMejorLugar(r.rem || [], r.desde || RDMT.bodega, w); const i = x ? x.i : (r.rem || []).length;
         const pos = i < (r.rem || []).length ? r.ws.indexOf(r.rem[i]) : r.ws.length; if(!rdmtHecha(w, null)) r.rem.splice(i, 0, w); /* (R726) lo ya hecho no es «lo que falta» */ r.ws.splice(pos < 0 ? r.ws.length : pos, 0, w); });
         r.auto = (r.auto || 0) + ws.length; r.mi = rdmtLargo(RDMT.bodega, r.ws); return; }
       const p = pers.get(id), g0 = (ws[0].gente || []).find(x => x && String(x.id) === id);
-      const nombre = (esG && ws[0].va && ws[0].va.grupo_nombre) || (p && p.n) || (g0 && g0.n) || (ws[0].va && ws[0].va.quien_nombre) || '';   // (R698) la del grupo: su nombre
+      const nombre = (esG && ws[0].va && ws[0].va.grupo_nombre) || (esG && (rdmtGrupoDe(d, id.slice(2)) || {}).nombre) /* (R744) */ || (p && p.n) || (g0 && g0.n) || (ws[0].va && ws[0].va.quien_nombre) || '';   // (R698) la del grupo: su nombre
       const ord = rdmtOrdenCorto(RDMT.bodega, ws), t = Date.now();   // (R674) el orden más corto
       RE.push({ key, id: 'auto:' + id, at: t, at0: t, de: '', deId: '', nombre, paradas: [], cambio: null, firma: '', otros: [], nombres: [], gid: rdmtGidDe(d, key),
         ws: ord, rem: ord.filter(w => !rdmtHecha(w, null)), desde: rdmtDesdeDe(d, rdmtGidDe(d, key), RDMT.bodega), enviada: 'auto:' + id, auto: ord.length, sola: true, mi: rdmtLargo(RDMT.bodega, ord) });
@@ -109463,6 +109559,7 @@ function lumiIncompleteSpeechReply(text){
       ws.forEach((w, j) => { en.add(w.k); V.color.set(w.k, R.color); V.num.set(w.k, j + 1); if(V.nueva) V.nueva.add(w.k); });
       if(ws.length) V.lineas.push({ color: R.color, pts: (sale ? [sale] : []).concat(ws), op: .9, cr: true }); });
     rdmtV1Aplicar(V, RT, d);
+    if(typeof rdmtTelarana === 'function') rdmtTelarana(V, RT, d);   // (R744) lo ya andado de cada ruta, unido y clarito (nunca se tira)
     if(typeof rdmtTomadoLineas === 'function') rdmtTomadoLineas(V, d);   // (2-dic) la raya de puntos de quien tomó el nuevo   // (r11) V1 de Ruta: dónde va cada quien, lo hecho clarito y lo que falta con número
     const fuera = rdmtFueraDeRuta(RT, d, Date.now()), nuevos = ts.filter(w => w.tipo === 'nuevo' && !w.va && !w.empezo && cliPuntoOk(w.lat, w.lng) && !en.has(w.k));
     (V.carros || []).forEach(c => { if(fuera.some(f => f.r.gid && f.r.gid === c.gid)) c.fuera = true; });   // su carrito, en ámbar
@@ -110236,7 +110333,9 @@ function lumiIncompleteSpeechReply(text){
   // (R726) las fotos de CompanyCam EN la casa hoy (a 250 m) = alguien fue: «ya fue hoy» en cualquier casa, no solo en las de una ruta mandada
   // (rdmtFrRutas). Las «lejos de la casa» no cuentan. Solo el manager (rdmtFotosDe).
   function rdmtFotosFue(d){
-    try{ ((d && d.trabajos) || []).forEach(w => { if(!w || w.fue) return; const f = rdmtFotosDe(w); if(f && f.enCasa && (f.ultima || f.primera)){ w.fue = true; w.vieja = false; w.porFotos = true; } }); }catch(e){}
+    try{ ((d && d.trabajos) || []).forEach(w => { if(!w || w.fue) return; const f = rdmtFotosDe(w); if(f && f.enCasa && (f.ultima || f.primera)){
+      if(w.tipo === 'nuevo' && w.llego){ const t0 = Date.parse(w.llego), fu = typeof f.ultima === 'number' ? f.ultima : Date.parse(f.ultima); if(t0 && !(fu >= t0)) return; }   // (R744) las de antes de la tarjeta (la inspección) no cuentan
+      w.fue = true; w.vieja = false; w.porFotos = true; } }); }catch(e){}
   }
   function rdmtFotosLineas(V, r, i){
     try{
@@ -110248,6 +110347,40 @@ function lumiIncompleteSpeechReply(text){
       ws.forEach((w, j) => { if(!(w.porFotos || (rdmtHecha(w, s) && !np(w)))) return; if(v1 && (s.hechas || []).some(h => h && h.k === w.k)) return;
         const antes = j > 0 ? ws[j - 1] : B; if(!antes) return;
         V.lineas.push({ color: r.color, pts: [antes, w], op: vis ? Y.andado.op : Y.andado.op * (Y.otra || .5), w: Y.andado.w, orilla: Y.andado.orilla, np: 1 }); });
+    }catch(e){}
+  }
+  // (R744) LA TELARAÑA DE CADA RUTA (regla del dueño: toda parada unida, lo andado clarito, nunca se tira). Cuando lo que falta ya no sale
+  // de la bodega (V1 la pone a salir del carrito o de la casa donde está), el tramo bodega -> lo hecho de la ruta -> ese punto se pinta
+  // clarito con el color de la ruta, si nadie lo pintó ya (V1 no lo pinta cuando su grupo del día no es el de la ruta o no tiene color).
+  // Caso 6-dic: la ruta de team anibal (bodega -> Wilson Dolan), Aníbal ya en Wilson: la raya salía de Wilson y el tramo de la bodega no salía.
+  function rdmtTelarana(V, RT, d){
+    try{
+      if(!V || !rdmtSoyJefe()) return;
+      const B = RDMT.bodega && cliPuntoOk(RDMT.bodega.lat, RDMT.bodega.lng) ? RDMT.bodega : null; if(!B) return;
+      const Y = typeof RDMT_V1 === 'object' && RDMT_V1 && RDMT_V1.andado ? RDMT_V1 : { andado: { w: 3, op: .45, orilla: false }, otra: .5 };
+      const mismo = (a, b) => !!a && !!b && Math.abs(+a.lat - +b.lat) < 1e-6 && Math.abs(+a.lng - +b.lng) < 1e-6;
+      const hay = (a, b, c) => (V.lineas || []).some(l => { const p = (l && l.color === c && l.pts) || []; for(let j = 1; j < p.length; j++) if((mismo(p[j - 1], a) && mismo(p[j], b)) || (mismo(p[j - 1], b) && mismo(p[j], a))) return true; return false; });
+      (RT || []).forEach((r, i) => {
+        if(!r) return; const l = (V.lineas || []).find(x => x && x.r === i);
+        const g = r.gid && r.enviada ? rdmtGrupoDe(d, r.gid) : null;   // lo andado que V1 pintó con el color del grupo, con el de SU ruta (una ruta, un color)
+        if(g && g.color && r.color && g.color !== r.color && (RT || []).filter(x => x && x.gid === r.gid).length === 1)
+          (V.lineas || []).forEach(x => { if(x && x.r == null && !x.np && x.color === g.color && Array.isArray(x.pts) && x.pts.length > 1
+            && x.pts.slice(1).every(q => (r.ws || []).some(w => mismo(w, q)))) x.color = r.color; });   // lo andado y el «va a» del grupo, solo si van a casas de esta ruta
+        // toda parada ya hecha de la ruta, unida con el color de SU ruta (V1 la une con el del grupo del día cuando dos rutas comparten grupo)
+        { const s0 = r.gid ? ((d && d.seguir) || []).find(x => x && x.gid === r.gid) : null, wsP = (r.ws || []).filter(w => w && cliPuntoOk(w.lat, w.lng)), vis0 = RDMT.rutaSel < 0 || RDMT.rutaSel === i;
+          wsP.forEach((w, j) => { if(!rdmtHecha(w, s0) || (typeof rdmtNpSi === 'function' && rdmtNpSi(w))) return;
+            if((V.lineas || []).some(x => x && x.color === r.color && Array.isArray(x.pts) && x.pts.length > 1 && x.pts.some(q => mismo(q, w)))) return;
+            const antes = j > 0 ? wsP[j - 1] : B; if(antes) V.lineas.push({ color: r.color, pts: [antes, w], op: vis0 ? Y.andado.op : Y.andado.op * (Y.otra || .5), w: Y.andado.w, orilla: Y.andado.orilla, np: 1 }); }); }
+        if(!l || !Array.isArray(l.pts) || !l.pts.length) return;
+        const ini = l.pts[0]; if(!ini || mismo(ini, B)) return;
+        if(!(r.ws || []).some(w => w && mismo(w, ini))) return;   // solo cuando ya está en una casa de SU ruta (el carrito en otra parte o ayudando en otra casa: lo pinta V1, o no se une)
+        const s = r.gid ? ((d && d.seguir) || []).find(x => x && x.gid === r.gid) : null;
+        const camino = [B].concat((r.ws || []).filter(w => w && cliPuntoOk(w.lat, w.lng) && rdmtHecha(w, s) && !l.pts.slice(1).includes(w)));
+        if(!mismo(camino[camino.length - 1], ini)) camino.push(ini);
+        const vis = RDMT.rutaSel < 0 || RDMT.rutaSel === i;
+        for(let j = 1; j < camino.length; j++){ const a = camino[j - 1], b = camino[j]; if(mismo(a, b) || hay(a, b, r.color)) continue;
+          V.lineas.push({ color: r.color, pts: [a, b], op: vis ? Y.andado.op : Y.andado.op * (Y.otra || .5), w: Y.andado.w, orilla: Y.andado.orilla, np: 1 }); }
+      });
     }catch(e){}
   }
   function rdmtFotosPinHtml(w){ return rdmtFotosDe(w) ? '<span class="rdmt-pin-fc" aria-hidden="true">' + rdmtSvg(RDMT_FOTO_SV, '#fff') + '</span>' : ''; }
@@ -111260,7 +111393,7 @@ function lumiIncompleteSpeechReply(text){
     RDMT.verF = f; rdmtEncuadrarVen(); return true;
   }
   // (r15) con «Cambiar ruta» abierta: solo las rutas que cambian (cr)
-  function rdmtEncuadrarVen(){ const L0 = RDMT.lineas || [], cr = L0.filter(l => l && l.cr && l.pts && l.pts.length > 1), L = cr.length ? cr : L0; rdmtEncuadrar(L.some(l => l && l.pts && l.pts.length > 1) ? [].concat(...L.map(l => l.pts)) : (RDMT.ptsVisibles || [])); }
+  function rdmtEncuadrarVen(){ const L0 = RDMT.lineas || [], cr = L0.filter(l => l && l.cr && l.pts && l.pts.length > 1), L = cr.length ? cr : L0; rdmtEncuadrar(L.some(l => l && l.pts && l.pts.length > 1) ? [].concat(...L.map(l => l.pts)).concat(!cr.length && RDMT.rutaSel < 0 ? (RDMT.ptsVisibles || []) : []) /* (R744) + todas las casas */ : (RDMT.ptsVisibles || [])); }
   function rdmtVenPintar(d, modo, L, ps, desde){
     const root = document.getElementById('rdMapa'), el = root && root.querySelector('.rdmt-ven'); if(!el) return;
     let V = RDMT.ven;
@@ -112357,7 +112490,8 @@ function lumiIncompleteSpeechReply(text){
   // y en cada parada «Ya fue», «Nueva» o «Antes 3.ª»; la de antes se ve apagada. Sin cambio, la tarjeta de siempre (solo se apaga si
   // llegó otra más nueva).
   function rdmtRutaCardHtml(m, a){
-    const ps = Array.isArray(a.paradas) ? a.paradas : [], hoy = String(a.fecha) === todayStr();
+    const psT = Array.isArray(a.paradas) ? a.paradas : [], hoy = String(a.fecha) === todayStr();
+    const ps = psT.filter(p => !(typeof rdmtParadaFuera === 'function' && rdmtParadaFuera(p)));   // (R744) sin el nuevo cancelado / cerrado sin nadie / borrado
     let hora = ''; try{ hora = new Date(m.created_at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }catch(e){}
     // (R681) sin las paradas con «No se pudo» hoy (RDMT.np: lo que ya leyó el mapa; sin eso, la ruta entera como antes)
     const npP = p => { try{ const M = RDMT.np; if(!M || !M.size) return false; const t = ((RDMT.ultimo || {}).trabajos || []).find(t => rdmtEsParada(t, p)); return !!t && M.has(t.k); }catch(e){ return false; } };
@@ -112371,7 +112505,7 @@ function lumiIncompleteSpeechReply(text){
       + '<div class="rdmt-rc' + (mia ? ' mia' : '') + (sig.vieja ? ' vieja' : '') + '" data-msg-id="' + esc(m.id || '') + '"><div class="rdmt-rc-cab">' + rdmtSvg(RDMT_SV.nav, '#fff') + '<b>' + esc(hoy ? rdmtT('RUTA DE HOY') : rdmtF('RUTA DEL {f}', { f: String(a.fecha || '').slice(5).replace('-', '/') })) + '</b><small>' + esc(hora) + '</small></div>'
       + '<div class="rdmt-rc-t"><span data-no-idioma>' + esc(a.grupo_nombre || '') + '</span>' + (a.grupo_nombre ? ' · ' : '') + esc(rdmtF(ps.length === 1 ? '{n} parada' : '{n} paradas', { n: ps.length })) + (a.millas ? ' · ' + esc(rdmtMi(a.millas)) : '') + '</div>' + rdmtRutaCardPasada(m, a) + cam
       + (a.bodega && !cam ? '<div class="rdmt-rc-f bod"><span class="rdmt-rc-ic">' + rdmtSvg(RDMT_SV2.bodega, '#fff') + '</span><span class="rdmt-fx"><b>' + esc(rdmtT('Salen de la bodega')) + '</b></span></div>' : '')
-      + ps.map((p, i) => '<div class="rdmt-rc-f' + (mk.hechas.has(String(p.k || '')) ? ' ya' : '') + (typeof rcxFilaCls === 'function' ? rcxFilaCls(m, a, p) : '') + '"' + (typeof rcxFilaAttr === 'function' ? rcxFilaAttr(m, a, i) : '') + '><span class="rdmt-nm">' + (i + 1) + '</span><span class="rdmt-fx">'
+      + ps.map((p, i, _l, io = psT.indexOf(p) /* (R744) */) => '<div class="rdmt-rc-f' + (mk.hechas.has(String(p.k || '')) ? ' ya' : '') + (typeof rcxFilaCls === 'function' ? rcxFilaCls(m, a, p) : '') + '"' + (typeof rcxFilaAttr === 'function' ? rcxFilaAttr(m, a, io) : '') + '><span class="rdmt-nm">' + (i + 1) + '</span><span class="rdmt-fx">'
         + (tag(p) ? '<span class="rdmt-rc-n"><b data-no-idioma>' + nom(p) + '</b>' + tag(p) + '</span>' : '<b data-no-idioma>' + nom(p) + '</b>') + '<small data-no-idioma>'
         + esc([rdmtCalle(p.direccion), rdmtCiudad(p.direccion)].filter(Boolean).join(', ')) + '</small>' + (typeof rcxFilaExtra === 'function' ? rcxFilaExtra(m, a, p) : '') + '</span>' + (p.dia ? '<em>' + esc(rdmtF('Día {n}', { n: p.dia })) + '</em>' : '') + (typeof rcxFilaMas === 'function' ? rcxFilaMas(m, a) : '') + '</div>').join('')
       + '<div class="rdmt-rc-b">' + (goo[0] ? '<a class="rdmt-azul" href="' + esc(goo[0].url) + '" target="_blank" rel="noopener">' + rdmtSvg(RDMT_SV.nav, '#fff') + esc(rdmtT('Abrir en Mapas')) + '</a>' : '')
@@ -112862,7 +112996,7 @@ function lumiIncompleteSpeechReply(text){
     // la tarjeta de una ruta (no su menú de grupo): la ruta sola en el mapa y en la lista; otra vez = todas
     if((b = t.closest('[data-rdmt-rsel]'))){
       const i = +b.dataset.rdmtRsel; RDMT.rutaSel = RDMT.rutaSel === i ? -1 : i;
-      rdmtPintar(); rdmtEncuadrar(RDMT.rutaSel >= 0 ? ((RDMT.lineas || []).filter(l => l.op === .9)[0] || { pts: [] }).pts : [].concat(...(RDMT.lineas || []).map(l => l.pts))); return;
+      rdmtPintar(); rdmtEncuadrar(RDMT.rutaSel >= 0 ? ((RDMT.lineas || []).filter(l => l.op === .9)[0] || { pts: [] }).pts : [].concat(...(RDMT.lineas || []).map(l => l.pts)).concat(RDMT.ptsVisibles || [])); return;   // (R744) + todas las casas
     }
     // una casa (su renglón en Rutas, Mi ruta o Notas; lo que te ofrecen): su ventana; al regresar, la ventana de antes
     // (r8d) el renglón de «Aquí hay N trabajos»: armando, la pone en la ruta
@@ -113169,15 +113303,16 @@ function lumiIncompleteSpeechReply(text){
     RDMT.pasar.q = String(i.value || ''); rdmtPasarParcial(i.closest('.rdmt-ven'), null);
   }, true);
   // Info del grupo (solo el manager): «Recibe trabajos nuevos»
+  Object.assign(IDI_DICC, {"El trabajo nuevo les llega a todos: el primero que dice «Yo voy» se lo lleva.": "New jobs go to everyone: the first one to say «Yo voy» takes it."});   // (R744)
   function rdmtGrupoInfo(pnl, g){
     try{
       if(!pnl || !g || msgEsCasual() || !rdmtSoyJefe() || RDMT.gruposOk === false) return;
       let f = pnl.querySelector('.rdmt-gi');
       if(!f){ const top = pnl.querySelector('.rdgi-top'); if(!top) return; top.insertAdjacentHTML('afterend', '<label class="rdmt-gi"><span><b></b><small></small></span><input type="checkbox" role="switch" data-rdmt-gi></label>'); f = pnl.querySelector('.rdmt-gi'); }
       f.querySelector('b').textContent = rdmtT('Recibe trabajos nuevos');
-      f.querySelector('small').textContent = rdmtT('Sale en Mapa de trabajos y se le ofrece el trabajo nuevo cuando es el grupo más cerca.');
-      const i = f.querySelector('input'); i.dataset.grupo = g.id; i.checked = (RDMT.grupos || []).some(x => x.id === g.id);
-      if(RDMT.gruposOk === null) Promise.resolve(rdmtCargar(true)).then(() => { if(RDMT.gruposOk === false){ f.remove(); return; } i.checked = (RDMT.grupos || []).some(x => x.id === g.id); }).catch(() => {});
+      f.querySelector('small').textContent = rdmtT('El trabajo nuevo les llega a todos: el primero que dice «Yo voy» se lo lleva.');   // (R744) fr-70: ya no es por cercanía
+      const i = f.querySelector('input'); i.dataset.grupo = g.id; i.checked = rdmtGrupoRecibe(g.id);   // (R744) despacho, no estar en la lista
+      if(RDMT.gruposOk === null) Promise.resolve(rdmtCargar(true)).then(() => { if(RDMT.gruposOk === false){ f.remove(); return; } i.checked = rdmtGrupoRecibe(g.id); }).catch(() => {});
     }catch(e){}
   }
   document.addEventListener('change', async e => {
@@ -113186,7 +113321,7 @@ function lumiIncompleteSpeechReply(text){
     try{
       const r = await authFetch('/rest/v1/rpc/trabajo_despacho_poner', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_grupo: i.dataset.grupo, p_si: si }) });
       if(!r.ok) throw new Error('HTTP ' + r.status);
-      RDMT.at = 0; await rdmtCargar(true); i.checked = (RDMT.grupos || []).some(x => x.id === i.dataset.grupo);
+      RDMT.at = 0; await rdmtCargar(true); i.checked = rdmtGrupoRecibe(i.dataset.grupo);   // (R744)
     }catch(er){ i.checked = !si; alert(rdmtT('No se pudo guardar. Revise su internet.')); }
     finally{ i.disabled = false; }
   }, true);
@@ -113236,8 +113371,8 @@ function lumiIncompleteSpeechReply(text){
       if(r.status === 404 || r.status === 400){ RDMT.tmOk = false; RDMT.tomados = new Map(); return true; }
       if(!r.ok) return false;
       const x = await r.json(), m = new Map();
-      (Array.isArray(x) ? x : []).forEach(t => { if(t && t.card_id && !t.cerrado) m.set(String(t.card_id), { quien: String(t.quien || ''), user_id: String(t.user_id || ''), casual_id: String(t.casual_id || ''),
-        grupo: String(t.grupo || ''), grupo_id: String(t.grupo_id || ''), va_at: String(t.va_at || ''), llega: String(t.llega || '') }); });
+      (Array.isArray(x) ? x : []).forEach(t => { if(t && t.card_id) m.set(String(t.card_id), { quien: String(t.quien || ''), user_id: String(t.user_id || ''), casual_id: String(t.casual_id || ''),
+        grupo: String(t.grupo || ''), grupo_id: String(t.grupo_id || ''), va_at: String(t.va_at || ''), llega: String(t.llega || ''), cerrado: !!t.cerrado }); });   // (R744) el cerrado que alguien tomó se queda (cerrar no le quita el trabajo)
       RDMT.tomados = m; RDMT.tmOk = true; return true;
     }catch(e){ return false; }
   }
