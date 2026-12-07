@@ -24019,7 +24019,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-06-R745';
+  const APP_BUILD = '2026-12-07-R746';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -36201,6 +36201,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(x.dir && Math.abs(x.dir.x * ux + x.dir.y * uy) < 0.9) return;     // es de la pared de al lado (cerca de la esquina)
       const esV = x.tipo === 'window';
       if(dentro.some(y => (y.tipo === 'window') === esV && Math.hypot(y.p.x - x.p.x, y.p.y - x.p.y) < 0.75)) return;
+      // (7-dic) con su tamaño: lo que de veras cae en ESTA pared. La que sigue en la pared de al lado (la misma línea, otro
+      // tramo) se reparte: cada pared resta su pedazo. La misma puerta vista dos veces (de los dos cuartos, o una puerta dentro del paso grande
+      // que la cubre) cuenta UNA: antes se restaban las dos y la pared salía «la puerta ocupa toda la pared» (Kenneth Tomlinson:
+      // 8.48 ft de pared, 10.25 de aberturas encimadas).
+      if(conTam(x)){
+        const w = +x.ancho, lo = Math.max(0, t - w / 2), hi = Math.min(L, t + w / 2), en = Math.max(0, hi - lo);
+        if(en < 0.2) return;
+        if(dentro.some(y => y.iv && (y.tipo === 'window') === esV && Math.min(hi, y.iv[1]) - Math.max(lo, y.iv[0]) >= 0.6 * Math.min(en, y.iv[1] - y.iv[0]))) return;
+        x = Object.assign({}, x, { iv: [lo, hi] });
+        if(w - en > 0.25) x.enPared = en;   // la que sigue en la pared de al lado (la misma línea): aquí solo su pedazo
+      }
       dentro.push(x);
     });
     const con = dentro.filter(conTam);
@@ -36208,15 +36219,31 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   // Lo que se resta de una pared entera (del piso a su alto): la puerta y el paso empiezan en el piso; la ventana sin altura
   // del piso solo se resta en una pared de 6.5 ft o más. Nunca más que la pared. Igual que restaDeLaPared de la cámara.
+  // (7-dic) El área de varias aberturas en una pared SIN contar dos veces lo que se enciman (dos puertas que se tapan un poco):
+  // cada una es un rectángulo [x0, x1] × [y0, y1] en la pared; se suma su unión, por franjas.
+  function medPPAreaUnion(rs){
+    if(!rs.length) return 0;
+    const xs = [...new Set(rs.reduce((l, r) => l.concat([r[0], r[1]]), []))].sort((a, b) => a - b);
+    let A = 0;
+    for(let i = 0; i + 1 < xs.length; i++){
+      const m = (xs[i] + xs[i + 1]) / 2, ys = rs.filter(r => r[0] <= m && r[1] >= m).map(r => [r[2], r[3]]);
+      if(ys.length) A += (xs[i + 1] - xs[i]) * mepUnirY(ys);
+    }
+    return A;
+  }
+  function mepUnirY(iv){ const s = iv.slice().sort((x, y) => x[0] - y[0]); let t = 0, a = null, b = null;
+    s.forEach(([p, q]) => { if(a == null || p > b){ if(a != null) t += b - a; a = p; b = q; } else b = Math.max(b, q); }); if(a != null) t += b - a; return t; }
   function medPPResta(largo, alto, ab){
     if(!(largo > 0)) return 0;
     const H = alto > 0 ? alto : Infinity;
-    let r = 0;
+    let r = 0; const rs = [];
     (ab || []).forEach(x => {
       const piso = x.abajo >= 0 ? x.abajo : (x.tipo === 'window' ? null : 0);
       const h = piso != null ? Math.max(0, Math.min(piso + x.alto, H) - piso) : (H >= 6.5 ? Math.min(x.alto, H) : 0);
-      r += Math.min(x.ancho, largo) * h;
+      const w = Math.min(x.enPared != null ? x.enPared : x.ancho, largo);
+      if(x.iv && piso != null && h > 0) rs.push([x.iv[0], x.iv[0] + w, piso, piso + h]); else r += w * h;
     });
+    r += medPPAreaUnion(rs);
     return alto > 0 ? Math.min(r, largo * alto) : r;
   }
   // "1 door 2'8" × 6'8"", "2 windows 3'0" × 4'0"": en inglés, va al PDF del seguro.
@@ -45559,14 +45586,15 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // DENTRO del corte. La ventana que empieza arriba del corte no resta. La ventana sin altura del piso, como la cámara y la
   // pared del plano (medPPResta): entera, solo en un corte de 6.5 ft o más.
   function mepResta(it, H){
-    let sf = 0; const partes = [], arriba = [];
+    let sf = 0; const partes = [], arriba = [], rs = [];
     (it.aberturas || []).forEach(x => {
-      const ancho = Math.min(x.ancho, it.largo);
+      const ancho = Math.min(x.enPared != null ? x.enPared : x.ancho, it.largo);
       const piso = x.abajo >= 0 ? x.abajo : (x.tipo === 'window' ? null : 0);
       const h = piso == null ? (H >= 6.5 ? Math.min(x.alto, H) : 0) : Math.max(0, Math.min(piso + x.alto, H) - piso);
-      if(h > 0){ sf += ancho * h; partes.push({ tipo: x.tipo, ancho, alto: h }); }
+      if(h > 0){ if(x.iv && piso != null) rs.push([x.iv[0], x.iv[0] + ancho, piso, piso + h]); else sf += ancho * h; partes.push({ tipo: x.tipo, ancho, alto: h }); }
       else arriba.push(x);
     });
+    sf += medPPAreaUnion(rs);   // (7-dic) lo encimado de dos aberturas se resta una vez
     sf = Math.round(Math.min(sf, it.largo * H) * 10) / 10;
     return { sf, partes, arriba, que: partes.length ? medPPTextoAberturas(partes) : '' };
   }
@@ -45600,7 +45628,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         out.push([{ x: it.a.x + s.ux * a.x, y: it.a.y + s.uy * a.x }, { x: it.a.x + s.ux * (a.x + a.w), y: it.a.y + s.uy * (a.x + a.w) }]); }); });
     return out;
   }
-  function mepAnchoPiso(it){ return (it.aberturas || []).filter(x => x.tipo !== 'window' && !(x.tipo === 'opening' && x.abajo >= 2.5)).reduce((t, x) => t + Math.min(x.ancho, it.largo), 0); }
+  function mepAnchoPiso(it){
+    let t = 0; const iv = [];
+    (it.aberturas || []).filter(x => x.tipo !== 'window' && !(x.tipo === 'opening' && x.abajo >= 2.5)).forEach(x => {
+      const w = Math.min(x.enPared != null ? x.enPared : x.ancho, it.largo); if(x.iv) iv.push([x.iv[0], x.iv[0] + w]); else t += w; });
+    return t + mepUnirY(iv);   // (7-dic) dos puertas encimadas: lo encimado una vez
+  }
   function mepFilasBase(it){ const L = Math.max(0, (+it.largo || 0) - mepAnchoPiso(it)); return L > 0.04 ? [{ material: 'Baseboard', length: mepR2(L), rol: 'bb' }] : []; }
   // (28-nov) Las molduras de una pared: Baseboard y Shoe Molding corren lo mismo (el largo menos las puertas y los pasos que
   // llegan al piso) y van juntas, el shoe justo debajo de su baseboard (su compañero en Medidas); el Crown Molding corre la
@@ -45623,9 +45656,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function mepAbsPared(it){
     const L = Math.max(0.5, +it.largo || 0), H = Math.max(1, +it.alto || 8), s0 = mepSeg(it.a, it.b);
     return (it.aberturas || []).map(x => {
-      const t = x.p ? (x.p.x - it.a.x) * s0.ux + (x.p.y - it.a.y) * s0.uy : L / 2, w = Math.min(x.ancho, L);
+      const t = x.p ? (x.p.x - it.a.x) * s0.ux + (x.p.y - it.a.y) * s0.uy : L / 2, w = Math.min(x.enPared != null ? x.enPared : x.ancho, L);
       const s = x.abajo >= 0 ? x.abajo : (x.tipo === 'window' ? Math.max(0, (H - x.alto) / 2) : 0);
-      return { x: Math.max(0, Math.min(L - w, t - w / 2)), w, h: Math.min(x.alto, H - s), s, tipo: x.tipo };
+      return { x: Math.max(0, Math.min(L - w, x.iv ? x.iv[0] : t - w / 2)), w, h: Math.min(x.alto, H - s), s, tipo: x.tipo };
     });
   }
   function mepCortesPared(it, pz){
