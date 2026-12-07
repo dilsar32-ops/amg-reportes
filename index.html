@@ -24019,7 +24019,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-07-R748';
+  const APP_BUILD = '2026-12-07-R749';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -36197,22 +36197,31 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const dentro = [];
     cand.filter(conTam).concat(cand.filter(x => !conTam(x))).forEach(x => {
       const vx = x.p.x - a.x, vy = x.p.y - a.y, t = vx * ux + vy * uy, lado = Math.abs(vx * uy - vy * ux);
-      if(lado > 1.0 || t < -0.5 || t > L + 0.5) return;
+      if(lado > 1.0) return;
       if(x.dir && Math.abs(x.dir.x * ux + x.dir.y * uy) < 0.9) return;     // es de la pared de al lado (cerca de la esquina)
+      // (7-dic) el centro fuera del largo: sigue siendo de esta pared si va en su mismo sentido y un pedazo (0.2 ft o más) cae
+      // aquí (puerta sobre la unión de dos paredes en línea: Konstantin Silov, Kate Janich…)
+      if(t < -0.5 || t > L + 0.5){
+        const w0 = conTam(x) ? +x.ancho : 0, en0 = Math.min(L, t + w0 / 2) - Math.max(0, t - w0 / 2);
+        if(!(w0 > 0 && en0 >= 0.2 && (x.dir || lado < 0.35))) return;
+      }
       const esV = x.tipo === 'window';
-      if(dentro.some(y => (y.tipo === 'window') === esV && Math.hypot(y.p.x - x.p.x, y.p.y - x.p.y) < 0.75)) return;
-      // (7-dic) con su tamaño: lo que de veras cae en ESTA pared. La que sigue en la pared de al lado (la misma línea, otro
-      // tramo) se reparte: cada pared resta su pedazo. La misma puerta vista dos veces (de los dos cuartos, o una puerta dentro del paso grande
-      // que la cubre) cuenta UNA: antes se restaban las dos y la pared salía «la puerta ocupa toda la pared» (Kenneth Tomlinson:
-      // 8.48 ft de pared, 10.25 de aberturas encimadas).
+      // (7-dic) la misma abertura vista dos veces: se queda la más ancha en esta pared (antes la primera que llegaba; la puerta
+      // doble agregada a mano perdía contra una angosta: Andrew Dunn, Brian Barbarash Hallway, Nashat Sorial)
+      const enDe = z => z.iv ? z.iv[1] - z.iv[0] : 0;
+      let xx = x;
       if(conTam(x)){
         const w = +x.ancho, lo = Math.max(0, t - w / 2), hi = Math.min(L, t + w / 2), en = Math.max(0, hi - lo);
         if(en < 0.2) return;
-        if(dentro.some(y => y.iv && (y.tipo === 'window') === esV && Math.min(hi, y.iv[1]) - Math.max(lo, y.iv[0]) >= 0.6 * Math.min(en, y.iv[1] - y.iv[0]))) return;
-        x = Object.assign({}, x, { iv: [lo, hi] });
-        if(w - en > 0.25) x.enPared = en;   // la que sigue en la pared de al lado (la misma línea): aquí solo su pedazo
+        xx = Object.assign({}, x, { iv: [lo, hi] });
+        if(w - en > 0.25) xx.enPared = en;   // la que sigue en la pared de al lado (la misma línea): aquí solo su pedazo
       }
-      dentro.push(x);
+      const igual = dentro.find(y => (y.tipo === 'window') === esV && (Math.hypot(y.p.x - x.p.x, y.p.y - x.p.y) < 0.75
+        || (y.iv && xx.iv && Math.min(xx.iv[1], y.iv[1]) - Math.max(xx.iv[0], y.iv[0]) >= 0.6 * Math.min(enDe(xx), enDe(y)))));
+      if(igual){ if(xx.iv && enDe(xx) > enDe(igual) + 0.05) dentro[dentro.indexOf(igual)] = xx; return; }
+      // (7-dic) con su tamaño: lo que de veras cae en ESTA pared; la que sigue en la pared de al lado (la misma línea) se
+      // reparte. La misma puerta vista dos veces cuenta UNA (Kenneth Tomlinson: 8.48 ft de pared, 10.25 de aberturas encimadas).
+      dentro.push(xx);
     });
     const con = dentro.filter(conTam);
     return { con, sin: dentro.length - con.length };
@@ -45623,16 +45632,24 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   // El baseboard corre lo que corre la pared menos las puertas y los pasos que llegan al piso.
   // (28-nov, ronda 4) las puertas y pasos que llegan al piso, como tramos en el plano: ahí va una transición, no tackless
+  // (7-dic) ¿corta el baseboard? La puerta siempre; el paso si empieza en el piso (sin altura del piso = en el piso); la
+  // ventana solo si llega al piso (puerta de vidrio, ventanal: «abajo» menos de 0.3 ft). Antes el paso a 0.3–2.5 ft cortaba y
+  // el ventanal no (Brendan Mchugh, Otis Walton: baseboard corrido debajo de una ventana que llega al piso).
+  function mepLlegaAlPiso(tipo, abajo){
+    if(tipo === 'window') return abajo != null && abajo >= 0 && abajo < 0.3;
+    if(tipo === 'opening') return !(abajo >= 0.3);
+    return true;
+  }
   function mepPuertasDe(its){
     const out = [];
     its.forEach(it => { if(!it || !it.a || !it.b) return; const s = mepSeg(it.a, it.b);
-      mepAbsPared(it).forEach(a => { if(a.tipo === 'window' || (a.tipo === 'opening' && a.s >= 2.5)) return;
+      mepAbsPared(it).forEach(a => { if(!mepLlegaAlPiso(a.tipo, a.piso)) return;
         out.push([{ x: it.a.x + s.ux * a.x, y: it.a.y + s.uy * a.x }, { x: it.a.x + s.ux * (a.x + a.w), y: it.a.y + s.uy * (a.x + a.w) }]); }); });
     return out;
   }
   function mepAnchoPiso(it){
     let t = 0; const iv = [];
-    (it.aberturas || []).filter(x => x.tipo !== 'window' && !(x.tipo === 'opening' && x.abajo >= 2.5)).forEach(x => {
+    (it.aberturas || []).filter(x => mepLlegaAlPiso(x.tipo, x.abajo)).forEach(x => {
       const w = Math.min(x.enPared != null ? x.enPared : x.ancho, it.largo); if(x.iv) iv.push([x.iv[0], x.iv[0] + w]); else t += w; });
     return t + mepUnirY(iv);   // (7-dic) dos puertas encimadas: lo encimado una vez
   }
@@ -45660,7 +45677,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return (it.aberturas || []).map(x => {
       const t = x.p ? (x.p.x - it.a.x) * s0.ux + (x.p.y - it.a.y) * s0.uy : L / 2, w = Math.min(x.enPared != null ? x.enPared : x.ancho, L);
       const s = x.abajo >= 0 ? x.abajo : (x.tipo === 'window' ? Math.max(0, (H - x.alto) / 2) : 0);
-      return { x: Math.max(0, Math.min(L - w, x.iv ? x.iv[0] : t - w / 2)), w, h: Math.min(x.alto, H - s), s, tipo: x.tipo };
+      return { x: Math.max(0, Math.min(L - w, x.iv ? x.iv[0] : t - w / 2)), w, h: Math.min(x.alto, H - s), s, tipo: x.tipo, piso: x.abajo >= 0 ? x.abajo : null };
     });
   }
   function mepCortesPared(it, pz){
@@ -45683,7 +45700,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Baseboard (y su Shoe Molding) solo en los cortes que tocan el piso, por su largo y sin las puertas.
   function mepBasePz(it, pz){
     const ab = mepAbsPared(it), iv = mepUnir(pz.filter(p => +p[1] < 0.02 && +p[2] > 0).map(p => [+p[0], +p[0] + +p[2]]));
-    const puertas = mepUnir(ab.filter(a => a.tipo !== 'window' && !(a.tipo === 'opening' && a.s >= 2.5)).map(a => [a.x, a.x + a.w]));
+    const puertas = mepUnir(ab.filter(a => mepLlegaAlPiso(a.tipo, a.piso)).map(a => [a.x, a.x + a.w]));
     let L = 0;
     iv.forEach(([p, q]) => { L += q - p; puertas.forEach(([a, b]) => { L -= Math.max(0, Math.min(q, b) - Math.max(p, a)); }); });
     return L > 0.04 ? [{ material: 'Baseboard', length: mepR2(L), rol: 'bb' }] : [];
@@ -47384,14 +47401,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(a.w * k + 20 > anchoTxt(tx, 11)) s += '<text x="' + X(a.x + a.w / 2) + '" y="' + mepF(+Y(a.s + a.h) - 4) + '" font-size="11" ' + T + ' fill="#2a2a2e" text-anchor="middle">' + mepE(tx) + '</text>';
     });
     if(corte){
-      const segs = mepRestar(L, ab.filter(a => a.tipo !== 'window' && !(a.tipo === 'opening' && a.s >= 2.5)).map(a => [a.x, a.x + a.w]));
+      const segs = mepRestar(L, ab.filter(a => mepLlegaAlPiso(a.tipo, a.piso)).map(a => [a.x, a.x + a.w]));
       if(est.bb || est.sh) segs.forEach(([p, q]) => { s += '<rect x="' + X(p) + '" y="' + Y(est.sh ? 0.42 : 0.3) + '" width="' + mepF((q - p) * k) + '" height="' + mepF((est.sh ? 0.42 : 0.3) * k) + '" fill="' + R + '" fill-opacity=".8"/>'; });
       if(est.cr) s += '<rect x="' + X(0) + '" y="' + Y(H) + '" width="' + mepF(L * k) + '" height="' + mepF(0.3 * k) + '" fill="' + R + '" fill-opacity=".8"/>';
       s += '<g ' + T + ' font-size="12" fill="#c8141c"><line x1="' + mepF(+X(L) + 7) + '" y1="' + Y(corte) + '" x2="' + mepF(+X(L) + 7) + '" y2="' + Y(0) + '" stroke="' + R + '" stroke-width="1.6"/><text x="' + mepF(+X(L) + 11) + '" y="' + mepF(+Y(corte / 2) + 4) + '">' + mepE(mepPi(corte)) + '</text></g>';
     }
     if(pzv){
       const lista = pzv.lista.map(p => p.slice()); if(pzv.ed >= 0 && pzv.dr) lista[pzv.ed] = pzv.dr.slice();
-      const puertas = ab.filter(a => a.tipo !== 'window' && !(a.tipo === 'opening' && a.s >= 2.5)).map(a => [a.x, a.x + a.w]);
+      const puertas = ab.filter(a => mepLlegaAlPiso(a.tipo, a.piso)).map(a => [a.x, a.x + a.w]);
       lista.forEach((p, i) => {
         const on = i === pzv.ed, x0 = +p[0], y0 = +p[1], w = +p[2], h = +p[3];
         s += '<g' + (on ? ' data-mep-drag="w" data-mep-dq="m"' : '') + '><rect x="' + X(x0) + '" y="' + Y(y0 + h) + '" width="' + mepF(w * k) + '" height="' + mepF(h * k) + '" fill="url(#mepEh)" stroke="' + R + '" stroke-width="2"' + (on ? '' : ' stroke-dasharray="5 3"') + '/>';
