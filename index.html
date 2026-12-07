@@ -24019,7 +24019,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-07-R749';
+  const APP_BUILD = '2026-12-07-R750';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -45138,7 +45138,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // El piso de un cuarto: lo que dice Plano menos los espacios con nombre que Plano todavía le deja adentro.
   function mepPisoDelCuarto(ent, planta, c){
     let disp = 0; try{ disp = fpRoomDisplayAreaSqFt(c.room) || 0; }catch(e){}
-    const quita = mepEspacios(ent, planta).filter(e => e.tipo === 'sub' && e.padre === c && !e.aparte);
+    // (7-dic) solo el espacio que de verdad está en el cuarto: el renombrado que quedó fuera del contorno (el «Hola» de Denny
+    // Chung, 20.7 sq ft a 8 ft del Living Room) no es piso de este cuarto y no se le resta (antes daba 110 con Plano en 130.7)
+    let pg = null; try{ pg = fpOrderedRoomPolygon(c.room); }catch(e){}
+    const quita = mepEspacios(ent, planta).filter(e => e.tipo === 'sub' && e.padre === c && !e.aparte && !(pg && pg.length >= 3 && !fpPointInPolygon({ x: +e.sa.cx, y: +e.sa.cy }, pg)));
     const q = quita.reduce((t, e) => t + e.area, 0);
     if(!(q > 0) || q >= disp * 0.5) return { area: disp, quita: [], plano: disp };
     return { area: Math.round((disp - q) * 10) / 10, quita, plano: disp };
@@ -45273,7 +45276,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const A = { ent, planta, key, c: x, room, enNivel: C.enNivel, poly, todos: ent.d.merged === false ? null : C.enNivel,
       cand: medPPCandidatas(room, C.enNivel), nombre: x.nombre, cuarto: x.carta, items: [], closets: [] };
     ent.an.set(llave, A);
-    A.closets = mepEspacios(ent, planta).filter(e => e.tipo === 'sub' && e.padre === x).map(e => mepEspacioDe(A, e)).filter(Boolean);
+    const subs = mepEspacios(ent, planta).filter(e => e.tipo === 'sub' && e.padre === x);
+    // (7-dic) las cajas de todos sus espacios antes de sus lados: el lado que da a OTRO clóset del mismo cuarto no da al cuarto
+    A.cajas = subs.map(e => { const k = mepCajaSub(A, e.sa); return k ? { e, rect: k.rect } : null; }).filter(Boolean);
+    A.closets = subs.map(e => mepEspacioDe(A, e)).filter(Boolean);
     const enCloset = p => A.closets.some(cl => cl.rect && fpPointInPolygon(p, cl.rect));
     const dentroCuarto = p => poly.length >= 3 && fpPointInPolygon(p, poly) && !enCloset(p);
     // Las paredes del cuarto: las mismas de «Pared del plano» (medPPParedes), que ya vienen recortadas a su cuarto (sin el
@@ -45380,17 +45386,28 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // El marco del clóset: u a lo largo de la boca, v del centro hacia el fondo. Del lado del contorno que es su fondo
   // (fpMarcoDelCloset); si no lo hay (el clóset de rincón dibujado con su rótulo: no tiene paredes propias), de su rótulo,
   // con el fondo del lado que queda fuera del cuarto. u se escoge para que los lados vayan en el sentido del reloj.
-  function mepMarcoCloset(sa, poly){
+  function mepMarcoCloset(sa, poly, walls){
     let v = null;
     try{ const mc = fpMarcoDelCloset(sa, poly); if(mc) v = mc.v; }catch(e){}
     if(!v){
       const r = sa._rotulo; let ux = r ? +r.ux : 0, uy = r ? +r.uy : 0;
       if(!(Math.hypot(ux || 0, uy || 0) > 0.5)){
         // sin rótulo: el lado del contorno más cerca del centro es su fondo
-        const P = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => ({ x, y, d: fpDistToPolygon({ x: sa.cx + x * (sa.w / 2), y: sa.cy + y * (sa.d / 2) }, poly) }));
+        // (7-dic) w es el largo de la boca, que puede correr en x o en y: el clóset contra una pared que corre en y (Esther
+        // Boas, 7.65 × 2.27 contra x = 2.92) salía acostado, medio fuera del cuarto, con tres paredes inventadas. Se prueban
+        // las dos: se queda la que cae dentro del cuarto y tiene sus lados sobre paredes del cuarto (w en y solo si queda
+        // claramente mejor; si no, como antes).
+        const ws = (walls || []).filter(w => w && w.start && w.end && !w._ajena && !w._invisible).map(w => { let t = null; try{ t = fpRecorteVigente(w); }catch(e){} return t || w; });
+        const pegado = q => ws.some(w => { const vx = w.end.x - w.start.x, vy = w.end.y - w.start.y, l2 = vx * vx + vy * vy, t = l2 ? Math.max(0, Math.min(1, ((q.x - w.start.x) * vx + (q.y - w.start.y) * vy) / l2)) : 0;
+          return Math.hypot(q.x - w.start.x - vx * t, q.y - w.start.y - vy * t) <= 0.4; });
+        const nota = (hx, hy) => { let k = 0, p = 0; for(let i = 1; i < 10; i++) for(let j = 1; j < 10; j++) if(fpPointInPolygon({ x: sa.cx + (i / 5 - 1) * hx, y: sa.cy + (j / 5 - 1) * hy }, poly)) k++;
+          for(let i = 1; i < 10; i++){ const t = i / 5 - 1; [[t * hx, hy], [t * hx, -hy], [hx, t * hy], [-hx, t * hy]].forEach(([x, y]) => { if(pegado({ x: sa.cx + x, y: sa.cy + y })) p++; }); }
+          return k / 81 + p / 36; };
+        const wy = nota(sa.d / 2, sa.w / 2) > nota(sa.w / 2, sa.d / 2) + 0.2, hx = wy ? sa.d / 2 : sa.w / 2, hy = wy ? sa.w / 2 : sa.d / 2;
+        const P = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => ({ x, y, d: fpDistToPolygon({ x: sa.cx + x * hx, y: sa.cy + y * hy }, poly) }));
         P.sort((p, q) => p.d - q.d); v = { x: P[0].x, y: P[0].y };
-        // el ancho (w) va a lo largo de la boca: si el fondo mira en x, la boca corre en y
-        if(Math.abs(v.x) > 0.5) return { u: { x: -v.y, y: v.x }, v, gira: true };
+        // el ancho (w) va a lo largo de la boca: gira = la boca corre por el lado de d (el fondo mira en x con w en x, o en y con w en y)
+        if((Math.abs(v.x) > 0.5) !== wy) return { u: { x: -v.y, y: v.x }, v, gira: true };
         return { u: { x: -v.y, y: v.x }, v };
       }
       const n = Math.hypot(ux, uy); ux /= n; uy /= n;
@@ -45400,6 +45417,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       else v = fpDistToPolygon(fondo(1), poly) <= fpDistToPolygon(fondo(-1), poly) ? n1 : { x: -n1.x, y: -n1.y };
     }
     return { u: { x: -v.y, y: v.x }, v };
+  }
+  // (7-dic) La caja de un espacio dentro de su cuarto (su marco y su rectángulo), aparte para saberla también de los vecinos.
+  function mepCajaSub(A, sa){
+    const m = A.poly.length >= 3 ? mepMarcoCloset(sa, A.poly, A.room && A.room.walls) : null; if(!m) return null;
+    const hw = m.gira ? sa.d / 2 : sa.w / 2, hd = m.gira ? sa.w / 2 : sa.d / 2;
+    const P = (s, t) => ({ x: sa.cx + m.u.x * s * hw + m.v.x * t * hd, y: sa.cy + m.u.y * s * hw + m.v.y * t * hd });
+    return { m, P, rect: [P(-1, 1), P(1, 1), P(1, -1), P(-1, -1)] };
   }
   // El espacio listo para medir: su rectángulo, sus lados con pared y qué hay del otro lado de cada uno.
   function mepEspacioDe(A, e){
@@ -45411,11 +45435,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       cl.paredes = A.enNivel.reduce((l, room) => l.concat(room.walls || []), []);
       [['arriba', r[0], r[1]], ['der', r[1], r[2]], ['abajo', r[2], r[3]], ['izq', r[3], r[0]]].forEach(([lado, a, b]) => { const l = mepLado(A, cl, lado, a, b, 0.9); if(l) cl.lados.push(l); });
     } else {
-      const m = A.poly.length >= 3 ? mepMarcoCloset(sa, A.poly) : null;
-      if(m){
-        const hw = m.gira ? sa.d / 2 : sa.w / 2, hd = m.gira ? sa.w / 2 : sa.d / 2;
-        const P = (s, t) => ({ x: sa.cx + m.u.x * s * hw + m.v.x * t * hd, y: sa.cy + m.u.y * s * hw + m.v.y * t * hd });
-        cl.u = m.u; cl.v = m.v; cl.P = P; cl.rect = [P(-1, 1), P(1, 1), P(1, -1), P(-1, -1)];
+      const k = mepCajaSub(A, sa);
+      if(k){
+        const m = k.m, P = k.P;
+        cl.u = m.u; cl.v = m.v; cl.P = P; cl.rect = k.rect;
         cl.paredes = A.room.walls || [];
         [['fondo', P(-1, 1), P(1, 1)], ['der', P(1, 1), P(1, -1)], ['boca', P(1, -1), P(-1, -1)], ['izq', P(-1, -1), P(-1, 1)]].forEach(([lado, a, b]) => {
           const l = mepLado(A, cl, lado, a, b, 0.35); if(l) cl.lados.push(l);
@@ -45438,7 +45461,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     let nx = m.x - cl.sa.cx, ny = m.y - cl.sa.cy; const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
     const afuera = { x: m.x + nx * 0.6, y: m.y + ny * 0.6 };
     let fuera = 'nada', vecino = null;
-    if(cl.tipo === 'sub' && A.poly.length >= 3 && fpPointInPolygon(afuera, A.poly)) fuera = 'cuarto';
+    // (7-dic) del otro lado está OTRO clóset del mismo cuarto (Esther Boas: tres en fila): esa pared es de los dos clósets, por
+    // dentro cada uno; no es pared del cuarto (salía dos veces: la cara de adentro del vecino y una «de afuera» inventada)
+    const hermano = cl.tipo === 'sub' ? (A.cajas || []).find(k => k.e !== cl.e && fpPointInPolygon(afuera, k.rect)) : null;
+    if(hermano){ fuera = 'vecino'; vecino = { key: hermano.e.dueno, room: null }; }
+    else if(cl.tipo === 'sub' && A.poly.length >= 3 && fpPointInPolygon(afuera, A.poly)) fuera = 'cuarto';
     else {
       const c2 = mepCuartoEn(A.ent, A.planta, afuera, A.room), e2 = c2 ? null : mepSueltoEn(A.ent, A.planta, afuera);
       if(c2) vecino = { key: c2.key, room: c2.room };
@@ -45453,7 +45480,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // El frente de un clóset aparte (con su puerta) es pared aunque el escaneo no la haya dibujado entera: cuenta entero.
     // Los demás lados, solo lo que de verdad tiene pared (y ese pedazo es el lado); una boca abierta no es pared.
     const u = mepUnir(iv), cub = u.reduce((t, [p, q]) => t + (q - p), 0);
-    const frente = fuera === 'cuarto' && !!(cl.sa && cl.sa._frente);
+    // (7-dic) el frente es UN lado: la boca, o el que lleva la puerta (en el clóset de rincón el marco puede llamar «boca» a
+    // otro lado). Un lado abierto que da al cuarto sin pared ni puerta no es pared (salían 2 ft por dentro y por fuera).
+    const conPuerta = () => { try{ return ((medPPAberturasDeLaPared(a, b, A.cand) || {}).con || []).some(x => x.tipo !== 'window' && +x.ancho >= 0.25); }catch(e){ return false; } };
+    const frente = fuera === 'cuarto' && !!(cl.sa && cl.sa._frente) && (lado === 'boca' || conPuerta());
     if(cub < 0.75 && !frente) return null;
     let a0 = a, b0 = b, largo = s.L;
     if(!(cub >= 0.9 * s.L || frente)){
@@ -45588,7 +45618,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Marcar la pared entera reemplaza los tramos que se habían marcado de ella desde el otro lado (no se cobra dos veces).
   function mepQuitarTramosDe(x){
     const pre = [x.A.ent.id, x.A.planta, x.dueno, 'tr:' + x.parte + '>'].join('|');
-    mepTodosLosCortes().forEach(c => { const o = mepOrigen(c); if(o && o.g === 'pared' && String(o.k).indexOf(pre) === 0 && String(o.k).split('|')[4] === x.cara) mepQuitarCorte(c); });
+    // (7-dic) con el material se van también su Baseboard/Shoe (bb) y su Crown (cr): antes se quedaban y se cobraban dos veces
+    mepTodosLosCortes().forEach(c => { const o = mepOrigen(c); if(o && (o.g === 'pared' || o.g === 'bb' || o.g === 'cr') && String(o.k).indexOf(pre) === 0 && String(o.k).split('|')[4] === x.cara) mepQuitarCorte(c); });
   }
 
   // ---------- lo que se escribe en Medidas ----------
@@ -45606,8 +45637,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       else arriba.push(x);
     });
     sf += medPPAreaUnion(rs);   // (7-dic) lo encimado de dos aberturas se resta una vez
-    sf = Math.round(Math.min(sf, it.largo * H) * 10) / 10;
-    return { sf, partes, arriba, que: partes.length ? medPPTextoAberturas(partes) : '' };
+    const exacto = Math.min(sf, it.largo * H);   // (7-dic) sin redondear: el corte de 1 ft resta esto (como el Baseboard)
+    sf = Math.round(exacto * 10) / 10;
+    return { sf, exacto, partes, arriba, que: partes.length ? medPPTextoAberturas(partes) : '' };
   }
   function mepAltoDe(it, h){ return h === 't' ? (+it.alto || 0) : (+h || 0); }
   // Lo que da un renglón (para no escribir renglones en cero: una puerta más ancha que la pared, una pared sin alto).
@@ -45622,8 +45654,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const r = mepResta(it, H);
     let f;
     if(String(h) === '1' && m === 'Drywall'){
-      f = [{ material: 'Drywall (1 ft cut)', length: mepR2(Math.max(0, L - r.sf)), width: 1, rol: 'dw' }];   // como la cámara: LF con su 1 ft
-      if(ext) f.push({ material: 'Insulation', length: mepR2(L), width: 1, menos: r.sf, menosQue: r.que, rol: 'ins' });
+      f = [{ material: 'Drywall (1 ft cut)', length: mepR2(Math.max(0, L - r.exacto)), width: 1, rol: 'dw' }];   // (7-dic) sin el redondeo a décimos de la resta: daba 2.65 con Baseboard 2.67   // como la cámara: LF con su 1 ft
+      if(ext) f.push({ material: 'Insulation', length: mepR2(L), width: 1, menos: mepR2(r.exacto), menosQue: r.que, rol: 'ins' });   // (7-dic) la misma resta que el drywall de 1 ft
     } else {
       f = [{ material: m, length: mepR2(L), width: mepR2(H), menos: r.sf, menosQue: r.que, rol: 'dw' }];
       if(ext) f.push({ material: 'Insulation', length: mepR2(L), width: mepR2(H), menos: r.sf, menosQue: r.que, rol: 'ins' });
@@ -45682,9 +45714,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   function mepCortesPared(it, pz){
     const ab = mepAbsPared(it), huecos = ab.map(a => [a.x, a.s, a.x + a.w, a.s + a.h]);
+    const RR = pz.map(p => [+p[0], +p[1], +p[0] + +p[2], +p[1] + +p[3]]);
     return mepCortesPz(pz, huecos).map((c, j) => {
-      const p = pz[j], R = [+p[0], +p[1], +p[0] + +p[2], +p[1] + +p[3]], partes = [];
-      ab.forEach(a => { const w = Math.min(a.x + a.w, R[2]) - Math.max(a.x, R[0]), h = Math.min(a.s + a.h, R[3]) - Math.max(a.s, R[1]); if(w > 0.01 && h > 0.01) partes.push({ tipo: a.tipo, ancho: w, alto: h }); });
+      const p = pz[j], R = RR[j], partes = [], roza = [];
+      // (7-dic) la puerta o ventana que entra menos de 0.25 ft (de ancho o de alto) en el corte no cuenta, como en mepResta:
+      // ni se resta ni sale en el texto (salía «1 door 0'0" × 6'4"» para el seguro)
+      ab.forEach((a, i) => { const w = Math.min(a.x + a.w, R[2]) - Math.max(a.x, R[0]), h = Math.min(a.s + a.h, R[3]) - Math.max(a.s, R[1]); if(!(w > 0.01 && h > 0.01)) return;
+        if(w < 0.25 || h < 0.25) roza.push(i); else partes.push({ tipo: a.tipo, ancho: w, alto: h }); });
+      if(roza.length){
+        const hj = huecos.filter((x, i) => roza.indexOf(i) < 0), net = mepAreaUnion(RR.slice(0, j + 1), hj) - mepAreaUnion(RR.slice(0, j), hj);
+        c.net = net; c.menos = Math.max(0, Math.round((c.bruto - net) * 100) / 100);
+      }
       const que = []; if(partes.length) que.push(medPPTextoAberturas(partes)); if(c.con.length) que.push('overlaps cut ' + c.con.map(q => q.i + 1).join(', '));
       return Object.assign(c, { partes, que: que.join(', ') });
     });
@@ -45790,14 +45830,26 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // que Medidas diga justo lo mismo que el plano
       const w = +cl.sa.w, d = +cl.sa.d, L = mepR2(Math.max(w, d)), W = mepR2(Math.min(w, d)), sob = Math.round((L * W - cl.area) * 100) / 100;
       const c0 = sob >= 0.01 && sob < 0.5 ? { L, W, menos: sob, menosQue: 'rounding' } : { L, W };
-      return { area: cl.area, cortes: [c0], nombre: cl.visto, dueno: cl.dueno, cuarto: cl.carta, cl, zona: cl.rect && cl.rect.length >= 3 ? { poly: cl.rect, huecos: [], nombres: [], puertas: mepPuertasDe(cl.lados.map(l => l.dentro)) } : null,
+      // (7-dic) paredes: los lados del espacio que de verdad tienen pared (la boca abierta no lleva orilla ni Tackless)
+      return { area: cl.area, cortes: [c0], nombre: cl.visto, dueno: cl.dueno, cuarto: cl.carta, cl, zona: cl.rect && cl.rect.length >= 3 ? mepSoloSiAbierta({ poly: cl.rect, huecos: [], nombres: [], puertas: mepPuertasDe(cl.lados.map(l => l.dentro)), paredes: mepParedesSeg(cl.lados.map(l => l.dentro)) }) : null,
         perim: perim(cl.lados.map(l => l.dentro)), quita: [], orilla: cl.rect && cl.rect.length >= 3 ? mepR2(mepPerim(cl.rect)) : mepR2(2 * (L + W)) };
     }
     const pc = mepPisoDelCuarto(A.ent, A.planta, A.c), total = pc.area;
     // (28-nov, ronda 3) el piso del cuarto es su contorno SIN sus espacios (clósets), siempre: los pies² de Plano ya no los
     // cuentan. La orilla, los cortes y el dibujo salen de esta zona (antes el clóset se contaba dos veces en el contorno).
-    const espZ = A.closets.filter(c => c.rect && c.rect.length >= 3);
-    const zona = A.poly.length >= 3 ? { poly: A.poly, huecos: espZ.map(c => c.rect), nombres: espZ.map(c => c.visto), puertas: mepPuertasDe(A.items.filter(it => it.tipo === 'pared' || it.tipo === 'cfuera')) } : null;
+    // (7-dic) solo los espacios que Todo le quita al cuarto (su centro dentro del contorno): el que quedó fuera no es hueco del piso
+    const espZ = A.closets.filter(c => c.rect && c.rect.length >= 3 && !(c.sa && A.poly.length >= 3 && !fpPointInPolygon({ x: +c.sa.cx, y: +c.sa.cy }, A.poly)));
+    const zona = A.poly.length >= 3 ? { poly: A.poly, huecos: espZ.map(c => c.rect), nombres: espZ.map(c => c.visto), puertas: mepPuertasDe(A.items.filter(it => it.tipo === 'pared' || it.tipo === 'cfuera')),
+      paredes: mepParedesSeg(A.items.filter(it => it.tipo === 'pared' || it.tipo === 'cfuera')) } : null;   // (7-dic) las paredes de verdad del cuarto
+    mepSoloSiAbierta(zona);
+    // (7-dic) El clóset que se sale del contorno: Plano le resta al cuarto el clóset ENTERO (largo × ancho) y la zona solo puede
+    // quitar lo que cae dentro; Todo daba 147.1 y Pedazos/Contorno 149.07 en el Kids Room de Barbarash. Si esa diferencia es
+    // justo lo del clóset que queda fuera, cada pie² de la zona vale total / zona (k): el cuarto entero da lo de Plano en los tres.
+    if(zona && total > 0){
+      const az = mepAreaZona(zona);
+      const fuera = espZ.reduce((t, c) => { const r = mepRecorte(A.poly, c.rect); return t + Math.max(0, mepAreaPts(c.rect) - (r.length >= 3 ? mepAreaPts(r) : 0)); }, 0);
+      if(fuera > 0.15 && az - total > 0.15 && Math.abs(az - fuera - total) < 0.3){ zona.k = total / az; zona.kQue = espZ.map(c => c.visto).filter((n, i, l) => n && l.indexOf(n) === i).join(', ') || 'Closet'; }
+    }
     const orilla = zona ? mepR2(mepOrillaLargo(zona)) : 0;
     const base = { area: total, plano: pc.plano, quita: pc.quita, cortes: null, error: '', nombre: A.nombre, dueno: A.key, cuarto: A.cuarto, cl: null, zona,
       perim: perim(A.items.filter(it => it.tipo === 'pared' || it.tipo === 'cfuera')), orilla, tinas: mcxTipo(A.nombre) === 'bano' ? mcxTinas(A.room) : [] };
@@ -45880,6 +45932,53 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function mepEnZona(zona, x, y){ return mepDentroPoly(zona.poly, x, y) && !(zona.huecos || []).some(h => mepDentroPoly(h, x, y)); }
   // La orilla de la zona (lo que de verdad toca pared o espacio), en pies: cada lado partido donde lo cruzan los otros.
   // Con cortes (rectángulos [x0, y0, x1, y1]): solo la orilla que queda dentro de algún corte (el Tackless Strip de los pedazos).
+  // (7-dic) Orilla con pared: la orilla (Contorno) y el Tackless Strip van pegados a una pared de verdad. Un lado del contorno
+  // sin pared (el paso abierto a otro cuarto, la boca del clóset) no lleva ninguno de los dos: antes la Kitchen de Kate Janich,
+  // abierta a su Dining Area, daba 69.46 LF de Tackless en Pedazos y 42.29 en Todo. Pegado = a menos de MEP_PEGADO de la raya
+  // de una pared del cuarto que corre en el mismo sentido (y hasta MEP_PEGADO más allá de sus puntas, para cerrar las esquinas).
+  var MEP_PEGADO = 0.35;
+  function mepParedesSeg(its){ return (its || []).filter(it => it && it.a && it.b).map(it => [it.a, it.b]); }
+  // La zona sin ningún lado abierto (lo pegado a pared da lo mismo que toda su orilla) se queda sin «paredes»: da exactamente lo
+  // de antes. Solo la que de verdad tiene un tramo abierto de más de MEP_PEGADO usa la orilla con pared.
+  function mepSoloSiAbierta(zona){
+    if(!zona || !zona.paredes) return zona;
+    const con = mepOrillaLargo(zona), toda = mepOrillaLargo(Object.assign({}, zona, { paredes: null }));
+    if(!(toda - con > MEP_PEGADO)) delete zona.paredes;
+    return zona;
+  }
+  // Los tramos de a→b (t de 0 a 1) que van pegados a una pared; null = no se sabe de paredes (todo cuenta, como antes).
+  function mepIvConPared(a, b, paredes){
+    if(!paredes) return null;
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy), iv = []; if(L < 1e-6) return [];
+    paredes.forEach(([c, d]) => {
+      const ex = d.x - c.x, ey = d.y - c.y, Lw = Math.hypot(ex, ey); if(Lw < 0.05) return;
+      const ux = ex / Lw, uy = ey / Lw; if(Math.abs((dx * ux + dy * uy) / L) < 0.95) return;
+      let lo = 0, hi = 1;
+      // a lo largo de a→b, lo apartado de la raya de la pared y lo avanzado sobre ella cambian en línea recta con t
+      const entre = (f0, f1, min, max) => { const df = f1 - f0;
+        if(Math.abs(df) < 1e-12){ if(f0 < min || f0 > max) hi = -1; return; }
+        let ta = (min - f0) / df, tb = (max - f0) / df; if(ta > tb){ const x = ta; ta = tb; tb = x; } lo = Math.max(lo, ta); hi = Math.min(hi, tb); };
+      entre((a.x - c.x) * uy - (a.y - c.y) * ux, (b.x - c.x) * uy - (b.y - c.y) * ux, -MEP_PEGADO, MEP_PEGADO);
+      entre((a.x - c.x) * ux + (a.y - c.y) * uy, (b.x - c.x) * ux + (b.y - c.y) * uy, -MEP_PEGADO, Lw + MEP_PEGADO);
+      if(hi - lo > 1e-9) iv.push([lo, hi]);
+    });
+    iv.sort((p, q) => p[0] - q[0]);
+    // un hueco sin pared de menos de MEP_PEGADO (la esquina cortada, la astilla entre dos paredes) no es un lado abierto
+    const out = [], hueco = MEP_PEGADO / L;
+    iv.forEach(x => { const u = out[out.length - 1]; if(u && x[0] <= u[1] + hueco) u[1] = Math.max(u[1], x[1]); else out.push([x[0], x[1]]); });
+    if(!out.length) return L < MEP_PEGADO ? [[0, 1]] : out;
+    out.forEach(x => { if(x[0] <= hueco) x[0] = 0; if(x[1] >= 1 - hueco) x[1] = 1; });
+    return out;
+  }
+  // Donde la raya de p (adentro) a q (afuera) cruza la orilla de la zona: el punto justo (el más cerca de p).
+  function mepCruceOrilla(zona, p, q){
+    let mejor = Infinity;
+    [zona.poly].concat(zona.huecos || []).forEach(pg => pg.forEach((c, i) => { const d = pg[(i + 1) % pg.length];
+      const rx = q.x - p.x, ry = q.y - p.y, ex = d.x - c.x, ey = d.y - c.y, den = rx * ey - ry * ex; if(Math.abs(den) < 1e-12) return;
+      const u = ((c.x - p.x) * ey - (c.y - p.y) * ex) / den, v = ((c.x - p.x) * ry - (c.y - p.y) * rx) / den;
+      if(u >= 0 && u <= 1 && v >= 0 && v <= 1 && u < mejor) mejor = u; }));
+    return mejor <= 1 ? { x: p.x + (q.x - p.x) * mejor, y: p.y + (q.y - p.y) * mejor } : null;
+  }
   function mepOrillaLargo(zona, cortes){
     const L = [zona.poly].concat(zona.huecos || []), segs = [], cs = cortes || null;
     L.forEach(p => p.forEach((a, i) => segs.push([a, p[(i + 1) % p.length]])));
@@ -45888,6 +45987,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     segs.forEach(([a, b], si) => {
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy); if(len < 1e-6) return;
       const ts = [0, 1];
+      const ivp = mepIvConPared(a, b, zona.paredes);   // (7-dic) solo lo pegado a una pared
+      if(ivp) ivp.forEach(([p, q]) => { if(p > 0 && p < 1) ts.push(p); if(q > 0 && q < 1) ts.push(q); });
       corta.forEach(([c, d], sj) => { if(si === sj) return;
         const ex = d.x - c.x, ey = d.y - c.y, den = dx * ey - dy * ex;
         if(Math.abs(den) > 1e-9){ const u = ((c.x - a.x) * ey - (c.y - a.y) * ex) / den, v = ((c.x - a.x) * dy - (c.y - a.y) * dx) / den; if(u > 0 && u < 1 && v >= -1e-9 && v <= 1 + 1e-9) ts.push(u); }
@@ -45901,6 +46002,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       for(let k = 0; k < ts.length - 1; k++){
         if(ts[k + 1] - ts[k] < 1e-9) continue;
         const m = (ts[k] + ts[k + 1]) / 2, mx = a.x + dx * m, my = a.y + dy * m;
+        if(ivp && !ivp.some(([p, q]) => m >= p && m <= q)) continue;   // (7-dic) sin pared: ni orilla ni Tackless
         const z1 = mepEnZona(zona, mx + nx, my + ny), z2 = mepEnZona(zona, mx - nx, my - ny); if(z1 === z2) continue;
         if(cs){ const px = z1 ? mx + nx : mx - nx, py = z1 ? my + ny : my - ny; if(!cs.some(r => px > r[0] && px < r[2] && py > r[1] && py < r[3]) || enPuerta(mx, my)) continue; }
         t += (ts[k + 1] - ts[k]) * len;
@@ -45912,8 +46014,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // esquinas cuadradas, como se corta de verdad). Fuera de la zona: −1.
   var MEP_CAMPO = new Map();
   function mepCampo(zona){
-    const k = JSON.stringify([zona.poly, zona.huecos]); if(MEP_CAMPO.has(k)) return MEP_CAMPO.get(k);
-    const segs = []; [zona.poly].concat(zona.huecos || []).forEach(p => p.forEach((a, i) => { const b = p[(i + 1) % p.length], L = Math.hypot(b.x - a.x, b.y - a.y); if(L > 1e-6) segs.push({ a, ux: (b.x - a.x) / L, uy: (b.y - a.y) / L, L }); }));
+    const k = JSON.stringify([zona.poly, zona.huecos, zona.paredes || null]); if(MEP_CAMPO.has(k)) return MEP_CAMPO.get(k);
+    // (7-dic) la distancia es a lo de la orilla que va pegado a una pared (mepIvConPared); un lado abierto no cuenta
+    const segs = []; [zona.poly].concat(zona.huecos || []).forEach(p => p.forEach((a, i) => { const b = p[(i + 1) % p.length], L = Math.hypot(b.x - a.x, b.y - a.y); if(!(L > 1e-6)) return;
+      const ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, iv = mepIvConPared(a, b, zona.paredes);
+      if(!iv) segs.push({ a, ux, uy, L });
+      else iv.forEach(([t0, t1]) => segs.push({ a: t0 === 0 ? a : { x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0 }, ux, uy, L: L * (t1 - t0) })); }));
     const bb = mepCaja(zona.poly, 0), h = 1 / 12, x0 = bb.x0 - h, y0 = bb.y0 - h, nx = Math.ceil((bb.x1 - bb.x0) / h) + 3, ny = Math.ceil((bb.y1 - bb.y0) / h) + 3;
     const v = new Float32Array(nx * ny); let max = 0;
     for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){
@@ -45933,7 +46039,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const C = mepCampo(zona), { x0, y0, h, nx, ny, v } = C, sig = new Map(), pt = new Map();
     C.ad = C.ad || {}; if(C.ad[w]) return C.ad[w];
     const P = (i, j) => ({ x: x0 + i * h, y: y0 + j * h }), en = (i, j) => v[j * nx + i] >= w;
-    const cruce = (key, i1, j1, i2, j2) => { if(!pt.has(key)){ const a = v[j1 * nx + i1], b = v[j2 * nx + i2], t = Math.max(0, Math.min(1, (w - a) / (b - a))), p = P(i1, j1), q = P(i2, j2); pt.set(key, { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }); } return key; };
+    const cruce = (key, i1, j1, i2, j2) => { if(!pt.has(key)){ const a = v[j1 * nx + i1], b = v[j2 * nx + i2];
+      // (7-dic) en un lado abierto lo de adentro llega hasta la orilla: el cruce va justo en ella (no a media rejilla)
+      if((a < 0) !== (b < 0) && Math.max(a, b) >= w){ const x = a < 0 ? mepCruceOrilla(zona, P(i2, j2), P(i1, j1)) : mepCruceOrilla(zona, P(i1, j1), P(i2, j2)); if(x){ pt.set(key, x); return key; } }
+      const t = Math.max(0, Math.min(1, (w - a) / (b - a))), p = P(i1, j1), q = P(i2, j2); pt.set(key, { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }); } return key; };
     for(let j = 0; j < ny - 1; j++) for(let i = 0; i < nx - 1; i++){
       const c = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]], ins = c.map(q => en(q[0], q[1]));
       if(ins.every(Boolean) || !ins.some(Boolean)) continue;
@@ -45964,7 +46073,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const z = sup.zona, area = +sup.area || 0; w = +w || 0;
     if(!z || !(w > 0)) return null;
     const P = mepOrillaLargo(z), ad = mepAdentroDe(z, w), az = mepAreaZona(z);
-    let sf = Math.max(0, az - ad.area); if((sf > area || !ad.lazos.length) && area > 0) sf = area;   // nada adentro = el cuarto entero, como «Todo»
+    let sf = Math.max(0, az - ad.area) * (z.k || 1); if((sf > area || !ad.lazos.length) && area > 0) sf = area;   // nada adentro = el cuarto entero, como «Todo»
     if(!(sf > 0.05) || !(P > 0)) return null;
     const bruto = P * w, menos = Math.round((bruto - sf) * 100) / 100;
     return { P: mepR2(P), w, bruto: mepR2(bruto), menos, sf: Math.round(sf * 100) / 100, todo: !ad.lazos.length, cuatro: Math.abs(menos - 4 * w * w) < 0.06, lazos: ad.lazos, max: ad.max };
@@ -46032,13 +46141,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(st.m === 'contorno'){
       const o = mepOrilla(sup, st.w);
       const tb = o ? mcxTinaOrilla(sup, st.mat, o) : 0;   // (28-nov) el Floor Tile del baño: sin lo de la tina que cae en la orilla
-      if(o) sfm.forEach(m => out.push({ material: m, length: o.P, width: mepR2(o.w), menos: mepR2(o.menos + tb), menosQue: ['edge ' + mepPi(o.w) + ' around'].concat(mepSinEsp(sup.zona).map(n => 'without ' + n)).concat(tb > 0.004 ? ['without ' + mcxTinaQue(sup)] : []).join(', '), rol: 'mat' }));
+      // (7-dic) la orilla pasa de largo × ancho (esquinas de adentro, clósets en la orilla): la resta salía negativa y Medidas la
+      // tiraba (Storage de Joyce Forman: 218.53 en vez de 219.49). Entonces el largo es lo justo para sus pies² (al centésimo de arriba).
+      const oL = o && o.menos + tb < 0 ? Math.ceil(o.sf / o.w * 100 - 1e-6) / 100 : o ? o.P : 0, oM = o && o.menos + tb < 0 ? Math.max(0, Math.round((oL * o.w - o.sf + tb) * 100) / 100) : o ? o.menos + tb : 0;
+      if(o) sfm.forEach(m => out.push({ material: m, length: oL, width: mepR2(o.w), menos: mepR2(oM), menosQue: ['edge ' + mepPi(o.w) + ' around'].concat(mepSinEsp(sup.zona).map(n => 'without ' + n)).concat(tb > 0.004 ? ['without ' + mcxTinaQue(sup)] : []).join(', '), rol: 'mat' }));
     } else if(st.m === 'pedazos' || st.m === 'parte'){
       const pz = (st.m === 'parte' ? [[0, 0, +st.L || 0, +st.W || 0]] : (st.pz || [])).filter(p => +p[2] > 0 && +p[3] > 0);
       // la «Una parte» de antes no sabe dónde iba: sus pies² se quedan como se guardaron (no se recorta)
       const tc = st.m === 'pedazos' && !st.parteVieja ? mcxTinaCortes(sup, st.mat, pz) : [];   // (28-nov) lo de la tina en cada corte
-      mepCortesPz(pz, null, st.parteVieja ? null : sup.zona).forEach((c, j) => sfm.forEach(m => out.push({ material: m, length: mepR2(c.L), width: mepR2(c.W), menos: mepR2(c.menos + (tc[j] || 0)),
-        menosQue: c.dentro >= 0 ? 'inside cut ' + (c.dentro + 1) : [c.con.length ? 'overlaps cut ' + c.con.map(q => q.i + 1).join(', ') : '', c.esp.length ? c.esp.join(', ') : '', c.fuera > 0.05 ? 'outside room' : '', tc[j] > 0.004 ? 'Bathtub' : ''].filter(Boolean).join(', '), rol: 'mat' })));
+      // (7-dic) kq: lo del clóset que se sale del contorno, repartido (cada pie² de la zona vale zona.k), como en Todo
+      const kz = !st.parteVieja && sup.zona && sup.zona.k ? sup.zona.k : 1;
+      mepCortesPz(pz, null, st.parteVieja ? null : sup.zona).forEach((c, j) => { const kq = kz < 1 ? Math.round(c.net * (1 - kz) * 100) / 100 : 0; sfm.forEach(m => out.push({ material: m, length: mepR2(c.L), width: mepR2(c.W), menos: mepR2(c.menos + (tc[j] || 0) + kq),
+        menosQue: c.dentro >= 0 ? 'inside cut ' + (c.dentro + 1) : [c.con.length ? 'overlaps cut ' + c.con.map(q => q.i + 1).join(', ') : '', c.esp.length ? c.esp.join(', ') : '', c.fuera > 0.05 ? 'outside room' : '', tc[j] > 0.004 ? 'Bathtub' : '', kq > 0.004 ? sup.zona.kQue : ''].filter(Boolean).join(', '), rol: 'mat' })); });
     } else mcxCortesTina(sup, st.mat).forEach(c => {
       if(c.L > 0 && c.W > 0) sfm.forEach(m => out.push({ material: m, length: mepR2(c.L), width: mepR2(c.W), menos: c.menos || 0, menosQue: c.menosQue || '', rol: 'mat' }));
     });
@@ -46212,8 +46326,23 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // (28-nov, ronda 3) lo de antes que él no tocó (st.guarda menos lo que sí escogió) se queda en Medidas tal cual
     const keep = mepGuardaDe(st);
     if(keep.length) ex.keep = keep;
-    mepPonerGrupo(mepLlaveSup(A, sup, cual), cual, st.mat || (st.mats && st.mats.length) ? mepFilasSup(sup, st) : [],
+    const filas = st.mat || (st.mats && st.mats.length) ? mepFilasSup(sup, st) : [];
+    if(filas.length) mepQuitarSupViejos(A, sup, cual);
+    mepPonerGrupo(mepLlaveSup(A, sup, cual), cual, filas,
       { seccion: cual === 'piso' ? 'floor' : 'ceiling', planta: A.planta, cuarto: sup.cuarto, dueno: sup.dueno }, ex, keep);
+  }
+  // (7-dic) Como mepQuitarHuerfanosDe con las paredes: al marcar el piso (o techo) de un cuarto, lo de ese mismo piso (o techo)
+  // del mismo nivel que salió de otro plano, o de un cuarto que este plano ya no tiene, se quita: lo nuevo lo reemplaza.
+  // Antes se quedaba y se cobraba dos veces (Carpet 308.5 + 308.5).
+  function mepQuitarSupViejos(A, sup, cual){
+    const ent = A.ent, k = mepLlaveSup(A, sup, cual);
+    mepTodosLosCortes().forEach(c => {
+      const o = mepOrigen(c); if(!o || o.g !== cual || o.k === k) return;
+      const p = String(o.k).split('|'); if(p[1] !== A.planta) return;
+      if(p[0] === String(ent.id) && mepSupPorK(ent, o.k)) return;      // un piso vivo de este plano (otro cuarto)
+      const card = c.closest('.measure-card'), l = card ? medPPLugar(card) : null;
+      if(o.c === sup.dueno || (l && mepLlave(l.cuarto) === mepLlave(sup.cuarto))) mepQuitarCorte(c);
+    });
   }
   function mepGuardaDe(st){ const man = st.mat ? mepLosMats(st) : []; return (st.guarda || []).filter(x => man.indexOf(x) < 0); }
   function mepQDe(nv){ const q = { e: nv.e, i: nv.i, m: nv.m, at: nv.at || 0 }; if(nv.pad) q.pad = nv.pad; if(nv.tins) q.tins = nv.tins; return q; }
@@ -47471,8 +47600,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       est.pared.cortes.forEach(c => {
         const l = mepLeerCorte(c), nom = mepE(mepMatVisto(l.mat));
         if(l.rol === 'dw' && l.lf > 0){
-          s += fila(nom, mepE(mepPiCompleto(it.largo) + (r.sf > 0 ? ' − ' + mepSF(r.sf) : '') + ' = ' + mepPiCompleto(l.lf)) + ' LF');
-          if(r.partes.length) s += desc();
+          // (7-dic) el corte de 1 ft es LF: todo en pies y pulgadas (antes «5' 3" − 2.6 = …» y la resta en SF), y lo que de
+          // verdad quedó en Medidas (l.lf); lo que se quita sale de las mismas pulgadas, así la cuenta cuadra
+          const pL = Math.round((+it.largo || 0) * 12), pQ = pL - Math.round(l.lf * 12);
+          s += fila(nom, mepE(mepPiCompleto(it.largo) + (pQ > 0 ? ' − ' + mepPi(pQ / 12) : '') + ' = ' + mepPiCompleto(l.lf)) + ' LF');
+          if(r.partes.length) s += r.partes.map(p => fila(mepE(mepT('Se descuenta: ', 'Deducted: ') + mepTipoTxt(p.tipo).toLowerCase() + ' ' + mepPi(p.ancho)), '− ' + mepE(mepPi(p.ancho)), 'mep-menos')).join('');
         } else if(l.rol === 'dw'){
           s += fila(nom, mepE(mepPiCompleto(l.a) + ' × ' + mepPi(l.b) + ' = ' + mepSF(l.a * l.b)) + ' SF');
           if(l.menos > 0){ s += desc(); s += fila(nom + ' total', mepE(mepSF(l.sf)) + ' SF', 'mep-tot'); }
@@ -48142,6 +48274,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
 
   // ---------- R_6: lo marcado, de todos los niveles ----------
+  // (7-dic) Pulgadas enteras de cada largo que suman lo mismo que el total redondeado (las que más se acercan suben una pulgada).
+  function mepRepartirPulg(lfs){
+    const e = lfs.map(x => (+x || 0) * 12), T = Math.round(e.reduce((t, x) => t + x, 0)), out = e.map(Math.floor);
+    let falta = T - out.reduce((t, x) => t + x, 0);
+    e.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if(falta > 0){ out[i]++; falta--; } });
+    return out;
+  }
   function mepLineasMarcado(ent, planta, marcas, ir){
     const C = mepCuartos(ent, planta), grupos = [];
     const ver = c => mepLeerCorte(c);
@@ -48154,14 +48293,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         const deLaPared = (it, est, dest) => {
           if(est.h === 'p'){   // (28-nov, v2) en pedazos: cada corte con su largo × alto
             const cs = mepCortesPared(it, est.pz || []);
-            est.pared.cortes.forEach((cut, j) => { const l = ver(cut), c = cs[Math.floor(j / (est.ins ? 2 : 1))];
+            // (7-dic) los cortes que no dan nada (tapados por otro, o todo puerta) no tienen renglón: sin ellos, el renglón j es el
+            // corte j de los que quedan (antes el número y el tamaño eran los de otro corte)
+            const csR = cs.filter(c => +c.L > 0 && +c.W > 0 && mepCuanto({ length: mepR2(c.L), width: mepR2(c.W), menos: c.menos }) > 0.05);
+            est.pared.cortes.forEach((cut, j) => { const l = ver(cut), c = csR[Math.floor(j / (est.ins ? 2 : 1))];
               lineas.push({ t: mepMatVisto(l.mat) + ' · ' + mepParedTitulo(it, null), m: c ? mepT('corte ', 'cut ') + (cs.indexOf(c) + 1) + ' · ' + mepPi(c.L) + ' × ' + mepPi(c.W) : '', v: mepSF(l.sf) + ' SF', ir: dest }); });
             return;
           }
           const H = mepAltoDe(it, est.h), r = mepResta(it, H);
           est.pared.cortes.forEach(cut => {
             const l = ver(cut), quita = r.partes.length ? ' − ' + mepPartesTxt(r.partes) : '';
-            let m = l.lf > 0 ? mepPi(it.largo) + (r.partes.length ? ' − ' + r.partes.map(p => mepTipoTxt(p.tipo) + ' ' + mepPi(p.ancho)).join(' − ') : '') : mepPi(it.largo) + ' × ' + mepPi(H) + (l.rol === 'dw' ? quita : '');
+            let m = l.lf > 0 ? mepPi(it.largo) + (r.partes.length ? ' − ' + r.partes.map(p => mepTipoTxt(p.tipo) + ' ' + mepPi(p.ancho)).join(' − ') : '') : mepPi(it.largo) + ' × ' + mepPi(H) + (l.rol === 'dw' || l.rol === 'ins' ? quita : '');   // (7-dic) la insulación lleva la misma resta
             if(l.rol === 'dw' && r.arriba.length) m += mepT(' · ventana arriba del corte', ' · window above the cut');
             lineas.push({ t: mepMatVisto(l.mat) + ' · ' + mepParedTitulo(it, null), m, v: l.lf > 0 ? mepPi(l.lf) + ' LF' : mepSF(l.sf) + ' SF', ir: dest });
           });
@@ -48177,7 +48319,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         lin.forEach((bbs, mat) => {
           const ns = bbs.map(b => b.n), tot = bbs.reduce((t, b) => t + b.lf, 0);
           const t = bbs.length === 1 ? mepParedTitulo(bbs[0].it, null) : mepT('Paredes ', 'Walls ') + ns.slice(0, -1).join(', ') + mepT(' y ', ' and ') + ns[ns.length - 1];
-          lineas.push({ t: mepMatVisto(mat) + ' · ' + t, m: bbs.map(b => mepPi(b.lf)).join(' + '), v: mepPi(tot) + ' LF', ir: bbs[0].ir });
+          // (7-dic) los pedazos en pulgadas que suman justo el total (antes «5' 8" + 8' 4" + 8' 1" + 8' 4" = 30' 4"»)
+          const pul = mepRepartirPulg(bbs.map(b => b.lf));
+          lineas.push({ t: mepMatVisto(mat) + ' · ' + t, m: pul.map(x => mepPi(x / 12)).join(' + '), v: mepPi(tot) + ' LF', ir: bbs[0].ir });
         });
         if(g.A.room || g.cl) [['piso', mepT('Piso', 'Floor')], ['techo', mepT('Techo', 'Ceiling')]].forEach(([cual, nom]) => {
           const e = mepEstadoSup(marcas, A, g.cl, cual); if(!e.marcado) return;
@@ -62639,7 +62783,25 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const gi = {}, poly = fpOrderedRoomPolygon(room, gi);
     if(!(poly && poly.length >= 3)) return true;
     if(!gi.roto) return false;
-    return fpContornoDudaSqFt(poly) >= 4;
+    return fpContornoDudaSqFt(poly) >= 4 || fpContornoEncimadoSqFt(poly) >= 4;
+  }
+  // (7-dic) El contorno que se cruza con lazos del MISMO sentido que se enciman (número de giro 2): la fórmula cuenta ese
+  // piso dos veces y fpContornoDudaSqFt da 0 (sus lazos suman lo mismo que la fórmula). Master Bedroom 2F de Barbarash: 446.5
+  // impreso, 407 de piso de verdad. Aquí se mide lo encimado (giro de 2 o más) por una rejilla de 0.15 ft; solo se llama con
+  // el contorno roto (gi.roto), y se guarda por contorno.
+  var FP_ENCIMADO = new Map();
+  function fpContornoEncimadoSqFt(poly){
+    if(!poly || poly.length < 3) return 0;
+    const k = poly.map(p => (+p.x).toFixed(3) + ',' + (+p.y).toFixed(3)).join(';'); if(FP_ENCIMADO.has(k)) return FP_ENCIMADO.get(k);
+    const giro = (x, y) => { let w = 0; for(let i = 0; i < poly.length; i++){ const a = poly[i], b = poly[(i + 1) % poly.length], c = (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
+      if(a.y <= y){ if(b.y > y && c > 0) w++; } else if(b.y <= y && c < 0) w--; } return w; };
+    const xs = poly.map(p => p.x), ys = poly.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    let h = 0.15; while(((x1 - x0) / h) * ((y1 - y0) / h) > 4e5) h *= 1.5;
+    let n = 0;
+    for(let x = x0 + h / 2; x < x1; x += h) for(let y = y0 + h / 2; y < y1; y += h) if(Math.abs(giro(x, y)) >= 2) n++;
+    const a = n * h * h;
+    if(FP_ENCIMADO.size > 200) FP_ENCIMADO.clear();
+    FP_ENCIMADO.set(k, a); return a;
   }
   function fpAreaTxt(room){ return fpPisoPorRevisar(room) ? 'needs review' : fpRoomDisplayAreaSqFt(room).toFixed(1) + ' sq ft'; }
   function fpCuantosPorRevisar(rooms){ return (rooms || []).filter(r => fpPisoPorRevisar(r)).length; }
