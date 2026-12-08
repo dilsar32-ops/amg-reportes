@@ -24671,7 +24671,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-08-R771';
+  const APP_BUILD = '2026-12-08-R772';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -103983,12 +103983,128 @@ function lumiIncompleteSpeechReply(text){
     x = x.slice(0, max + 1); const i = x.lastIndexOf(' '); return (i > 12 ? x.slice(0, i) : x.slice(0, max)).replace(/[\s,;.:]+$/, '') + '…';
   }
   const grdLineaGrupo = g => grdNombreCorto(g.paid_by_name) + ' · ' + grdDinero(g.amount) + (g.note ? ' · ' + grdNotaCorta(g.note) : '');
+  // ---- (fr-72, 8-dic-2026) LOS GASTOS AL GRUPO POR LA MAC, como los labor logs ----
+  // Con la Mac prendida (grupo_labor_logs_mac), su latido al día diciendo que sabe de gastos, y una cuenta que puede pedir (manager,
+  // manager de Restauración o la casilla 'gastos'): UNA llamada (lumi_mac_pedir_gastos) y la Mac arma el MISMO texto (grdLineaGrupo), baja
+  // los recibos y los manda al grupo de Mensajes. Aquí no se baja ni se abre nada. Lo mismo dos veces mientras sigue en la cola = el mismo envío.
+  // El camino de siempre (abajo) SOLO si: la nube no tiene fr-72 (404 / PGRST202), la Mac está apagada, su latido es viejo o no dice
+  // gastos:true, la cuenta no puede pedir, o son más de 20.
+  const GRM_MAC_MAX = 20;
+  // (revisión 8-dic) la casilla 'logs' SOLA ya no: esa cuenta ni ve Gastos recibidos. La nube pide lo mismo (fr-72).
+  function grmMacPuedePedir(){ try{ return SES.role === 'manager' || (SES.rol_real === 'manager' && SES.manager_de === 'restauracion') || (typeof window.asisTiene === 'function' && window.asisTiene('gastos') === true); }catch(e){ return false; } }
+  // (revisión 8-dic) ¿La Mac sabe de gastos AHORA? Su latido (lumi_local_model_device, cada minuto) dice gastos:true SOLO con el módulo
+  // cargado y sin pausa. Viejo (3 min o más), sin gastos:true o sin la fila: 'no' (va por el teléfono). No se pudo leer: 'error'.
+  // La edad se mide con la hora del servidor si viene en la respuesta; si no, con la del teléfono.
+  async function grmMacLatido(){
+    let r, d = null;
+    try{ r = await labMacLlamar('/rest/v1/asistente_ajustes?select=valor&company_id=eq.' + encodeURIComponent(SES.company_id) + '&clave=eq.lumi_local_model_device&limit=1'); }catch(e){ return 'error'; }
+    if(!r || !r.ok) return 'error';
+    try{ const f = await r.json(); d = Array.isArray(f) && f[0] ? f[0].valor : null; }catch(e){ return 'error'; }
+    if(!d || d.gastos !== true || !d.workerId) return 'no';
+    let srv = NaN; try{ srv = Date.parse((r.headers && r.headers.get && r.headers.get('date')) || ''); }catch(e){}
+    const edad = (Number.isFinite(srv) ? srv : Date.now()) - Date.parse(d.updatedAt);
+    return Number.isFinite(edad) && edad > -60000 && edad < 180000 ? 'si' : 'no';
+  }
+  // Los avisos, con la forma y las palabras de los labor logs (LAB_MAC_MENSAJES, labMacNoDe, labMacFallo).
+  function grmMacMensaje(estado, n){
+    const uno = n === 1;
+    if(estado === 'queued') return uno ? 'Ya tengo el gasto listo para enviarlo. Está esperando su turno.' : 'Ya tengo los ' + n + ' gastos listos para enviarlos. Están esperando su turno.';
+    if(estado === 'claimed') return uno ? 'Estoy preparando el envío del gasto. No hace falta que lo repitas.' : 'Estoy preparando el envío de los ' + n + ' gastos. No hace falta que lo repitas.';
+    return '';
+  }
+  function grmMacNoDe(status, cuerpo){
+    const m = String((cuerpo && (cuerpo.message || cuerpo.error)) || '');
+    if(/not authorized/i.test(m)) return 'Los gastos al grupo los manda el manager.';
+    if(/only restauracion/i.test(m)) return 'Ese gasto no es de Restauración; esos no van al grupo.';
+    if(/expense unavailable/i.test(m)) return 'Uno de esos gastos ya no está. No se mandó nada.';
+    if(/between 1 and 20/i.test(m)) return 'Son más de 20 gastos juntos. No se mandó nada.';
+    return 'La Mac no recibió el pedido (' + (status || 'sin red') + '). No se mandó nada.';
+  }
+  // Los motivos de la Mac: la lista fija de gastos-grupo.mjs (MOTIVOS), en palabras.
+  const GRM_MAC_MOTIVOS = {
+    'trabajo-invalido': 'el pedido le llegó mal a la Mac', 'destino-sin-vincular': 'la Mac no tiene puesto el grupo de Mensajes',
+    'gastos-no-leidos': 'la Mac no pudo leer los gastos', 'gasto-no-esta': 'uno de los gastos ya no está', 'no-restauracion': 'uno de los gastos no es de Restauración',
+    'texto-malo': 'el mensaje salió mal', 'recibo-ruta-rara': 'un recibo no está donde debe', 'recibo-no-bajo': 'un recibo no se pudo bajar',
+    'recibo-no-jpeg': 'un recibo no es foto JPG', 'recibo-muy-grande': 'un recibo pesa demasiado', 'muy-grande': 'los recibos pesan demasiado juntos',
+    'grupo-cambio': 'el grupo de Mensajes cambió de miembros', 'preparar': 'la Mac no pudo preparar las fotos para Mensajes', 'envio-a-medias': 'Mensajes falló a medio envío',
+    'reinicio-antes-de-enviar': 'la Mac se reinició antes de mandarlo', 'reinicio-a-medio-envio': 'la Mac se reinició a medio envío', 'sin-diario': 'la Mac se reinició y no encontró su nota del envío',
+    'vencido': 'la Mac no lo tomó a tiempo'
+  };
+  const GRM_MAC_VENCIDO = 'La Mac no lo tomó a tiempo; no se mandó nada. Toca otra vez para mandarlo.';
+  function grmMacFallo(f){
+    if(f.state === 'vencido' || f.motivo === 'vencido') return GRM_MAC_VENCIDO;   // la nube (15 min) o la Mac se negó: nada salió
+    if(f.state === 'cancelled') return 'El envío está cancelado.';
+    const motivo = GRM_MAC_MOTIVOS[f.motivo] || 'la Mac no pudo terminarlo';
+    return f.nada_enviado === true ? 'No salió: ' + motivo + '. No se mandó nada al grupo.'
+      : 'Se cortó: ' + motivo + '. Puede que una parte sí haya salido; hay que revisar el grupo de Mensajes antes de repetirlo.';
+  }
+  // Donde se tocó (Gastos recibidos) se escribe ahí. Desde la ficha de Pagos o Lumi no se ve: un aviso SOLO si hay un problema o
+  // cuando ya salió (regla del dueño: nada de letreros de relleno). callado = el estado de "en la cola", solo si se ve.
+  function grmMacDecir(t, bien, msg, callado){ if(msg){ msg.textContent = t; msg.style.color = bien ? 'var(--green)' : 'var(--danger)'; } else if(!callado) alert(t); }
+  // El seguimiento (solo leer), como los labor logs: cada 3 s los primeros 3 min, luego cada 15 s. Enviado / no salió / se cortó /
+  // la Mac no lo toma / vencido. Uno por trabajo: dos toques que dan el MISMO trabajo no dan dos avisos.
+  // NUNCA DOS VECES (revisión 8-dic): la nube vence lo que la Mac no tomó en 15 min ('vencido') y ya nunca sale. El teléfono mide SU
+  // tiempo desde que la nube contestó el pedido (no compara relojes): pasados 15 min y medio, si la nube aún lo dice 'queued', ya no
+  // puede salir nunca (la Mac solo toma pedidos de menos de 15 min, con la hora de la nube) y se dice que no salió.
+  const GRM_MAC_SIGUIENDO = new Set();
+  async function grmMacSeguir(job, msg, desde){
+    if(GRM_MAC_SIGUIENDO.has(job.id)) return;
+    GRM_MAC_SIGUIENDO.add(job.id);
+    try{
+      const owner = SES.user_id + '|' + SES.company_id, paso = window.__grmMacPasoMs > 0 ? window.__grmMacPasoMs : 3000;
+      const vence = window.__grmMacVenceMs > 0 ? window.__grmMacVenceMs : 930000;   // 15 min y medio
+      let tomado = job.state === 'claimed';
+      for(let i = 0; Date.now() - desde < vence * 2; i++){
+        await new Promise(r => setTimeout(r, i < 60 ? paso : paso * 5));
+        if(owner !== SES.user_id + '|' + SES.company_id) return;
+        let f = null;
+        try{ const r = await labMacLlamar('/rest/v1/lumi_mac_gastos_jobs?select=id,state,motivo,nada_enviado&id=eq.' + encodeURIComponent(job.id) + '&limit=1'); if(r.ok) f = (await r.json())[0]; }catch(e){}
+        if(f && f.id === job.id){
+          if(f.state === 'claimed') tomado = true;
+          if(f.state === 'submitted'){ grmMacDecir('Enviado al grupo.', true, msg); return; }
+          if(f.state === 'needs_review' || f.state === 'cancelled' || f.state === 'vencido'){ grmMacDecir(grmMacFallo(f), false, msg); return; }
+          if(f.state === 'queued' && Date.now() - desde >= vence){ grmMacDecir(GRM_MAC_VENCIDO, false, msg); return; }   // ya nunca puede salir
+        }
+        if(i === 59 && !tomado) grmMacDecir('La Mac todavía no lo toma. Puede que esté apagada o dormida; si no lo toma en 15 minutos, se cancela solo y no se manda nada.', false, msg);
+      }
+      grmMacDecir(tomado ? 'La Mac no confirma que salió. Hay que revisar Mensajes antes de repetirlo.' : 'No pude confirmar si la Mac lo tomó. Revisa el grupo de Mensajes antes de repetirlo.', false, msg);
+    } finally { GRM_MAC_SIGUIENDO.delete(job.id); }
+  }
+  // true = ya se resolvió aquí (se le pidió a la Mac, o se dijo por qué no); false = sigue el camino de siempre.
+  async function grmMacPedir(rows, msg){
+    if(!rows.length || rows.length > GRM_MAC_MAX || !grmMacPuedePedir()) return false;
+    try{ await labConLimite(labMacPrendida(), 30000, 'no pude comprobar la conexión con la Mac', true); }
+    catch(e){ grmMacDecir('No se pudo comprobar la conexión con la Mac. No se mandó nada.', false, msg); return true; }
+    if(window.__labMacPrendida !== true) return false;
+    // (revisión 8-dic) la Mac tiene que decir en su latido que sabe de gastos; si no, por el teléfono como hoy
+    const lat = await labConLimite(grmMacLatido(), 30000, 'no pude comprobar la conexión con la Mac', true).catch(() => 'error');
+    if(lat === 'error'){ grmMacDecir('No se pudo comprobar la conexión con la Mac. No se mandó nada.', false, msg); return true; }
+    if(lat !== 'si') return false;
+    showOverlay('Le aviso a la Mac…');
+    let r, j = null;
+    try{
+      try{ r = await labMacLlamar('/rest/v1/rpc/lumi_mac_pedir_gastos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p_ids: rows.map(x => x.id) }) }); }
+      catch(e){ grmMacDecir('La Mac no contestó; puede que sí haya quedado en cola. Revisa el grupo de Mensajes antes de repetirlo.', false, msg); return true; }
+      try{ j = await r.json(); }catch(e){}
+      if(!r.ok){
+        if(r.status === 404 || (j && j.code === 'PGRST202')) return false;   // la nube todavía sin fr-72: como siempre
+        grmMacDecir(grmMacNoDe(r.status, j), false, msg); return true;
+      }
+      if(Array.isArray(j)) j = j[0];
+      const t = j && j.id ? grmMacMensaje(j.state, rows.length) : '';
+      if(!t){ grmMacDecir('Estado de envío desconocido. Revisa antes de repetir.', false, msg); return true; }
+      grmMacDecir(t, true, msg, true);   // "en la cola": solo donde se ve; afuera, el aviso llega cuando salga (o si falla)
+      void grmMacSeguir(j, msg, Date.now());
+      return true;
+    } finally { hideOverlay(); }
+  }
   // Mandar al grupo: los recibos (JPG) y su línea corta, con el MISMO camino de los labor logs (Gastos recibidos, la ficha de Pagos o Lumi)
   async function grmMandarGrupo(ids){
     const m0 = $('#grmMsg'), msg = m0 && m0.offsetParent ? m0 : null;   // desde la ficha de Pagos no se ve: el error sale en un aviso
     const todos = GRD.mgr.concat(...Object.values(TEAM_GASTOS || {}));
     const rows = (Array.isArray(ids) && ids.length ? ids.map(id => todos.find(x => x.id === id)).filter(Boolean) : grmFiltrados());
     if(!rows.length){ if(msg){ msg.textContent = 'No hay gastos en esta lista.'; msg.style.color = 'var(--danger)'; } return; }
+    if(await grmMacPedir(rows, msg)) return;   // (fr-72) la Mac los manda; el teléfono no arma ni abre nada
     const con = rows.filter(x => x.receipt_path), texto = rows.map(grdLineaGrupo).join('\n');
     showOverlay(con.length ? 'Juntando los recibos…' : 'Preparando el mensaje…');
     try{
