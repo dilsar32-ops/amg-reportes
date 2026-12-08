@@ -24088,7 +24088,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-07-R760';
+  const APP_BUILD = '2026-12-07-R761';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -30973,6 +30973,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // en septiembre.
   async function resendFixedLog(){
     const id = fixingLogId; if(!id) return;
+    if(!(await laborFechaRevisar())) return;
     if(!(await laborConfirmContinuity())) return;
     if(!cloudOn() || !navigator.onLine){
       return alert('Sin internet no se puede mandar la corrección. Inténtelo cuando haya señal.\n\nNo se guarda en la cola a propósito: el reporte ya está en la oficina y hay que actualizar ESE, no mandar otro.');
@@ -69795,7 +69796,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         throw new Error('No se pudo confirmar el reporte existente.');
       }
       if([400,422].includes(res.status)){
-        const err = new Error('HTTP ' + res.status); err.permanent = true; throw err;
+        let j = null; try{ j = await res.json(); }catch(e){}
+        const ff = !!(j && j.hint === 'fecha_futura');   // (7-dic) el candado de la base: fecha de un día que no ha llegado
+        const err = new Error(ff ? (j.message || 'La fecha es de un día que todavía no llega.') : 'HTTP ' + res.status); err.permanent = true; err.fechaFutura = ff; throw err;
       }
       if(!res.ok) throw new Error('HTTP ' + res.status);
       const saved = await res.json();
@@ -69854,13 +69857,44 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // que no ha llegado. Se pregunta con la fecha que seguramente quiso (el mismo día del mes pasado, o hoy).
   // (1-dic-2026, R615) Samuel otra vez: Materials de Gabrielle Choate salió con 27 DIC (era 27 nov). En el iPhone se gira el día y el
   // mes se queda en el de hoy. La misma pregunta sirve ahora para todas las hojas que van a CompanyCam (window.__fechaFutura).
-  async function laborFechaFutura(){ return fechaFuturaPreguntar($('#l-date'), 'Este labor log'); }
+  // (7-dic-2026) Aníbal mandó el 6-dic a las 5 PM el log de ese día con fecha 7-dic, y la pregunta le hubiera sugerido «7 de noviembre».
+  // El dueño: «si son la 1 PM y el labor log dice que terminaron a las 4 PM, que revise la fecha: es de ayer». Una sola pregunta por log:
+  //   fecha de mañana o pocos días adelante -> se sugiere hoy (o ayer, si el último turno termina más tarde que ahora);
+  //   fecha de hoy pero el último turno termina más de 30 min después de ahora -> «¿Este labor log es de ayer?».
+  // La base de datos tampoco acepta una fecha que no ha llegado (sql labor-fecha-futura.sql), venga de la versión que venga.
+  function laborFinMin(){   // minuto del día en que termina el último turno (más de 1440 si pasa de medianoche); -1 sin horas
+    let fin = -1; const hm = s => { const x = /^(\d{1,2}):(\d{2})/.exec(s || ''); return x ? (+x[1]) * 60 + (+x[2]) : null; };
+    try{ $$('.shift-card', shiftsContainer).forEach(c => { const f = hm(($('.s-from', c) || {}).value), o = hm(($('.s-to', c) || {}).value);
+      if(o == null) return; const t = (f != null && o <= f) ? o + 1440 : o; if(t > fin) fin = t; }); }catch(e){}
+    return fin;
+  }
+  async function laborFechaRevisar(){
+    const el = $('#l-date'), v = el && el.value, hoy = todayStr(); if(!v || v < hoy) return true;
+    const ya = new Date(), ahora = ya.getHours() * 60 + ya.getMinutes(), fin = laborFinMin(), tarde = fin > ahora + 30;
+    const [hy, hm, hd] = hoy.split('-').map(Number), a = new Date(hy, hm - 1, hd - 1, 12), p2 = x => String(x).padStart(2, '0');
+    const ayer = a.getFullYear() + '-' + p2(a.getMonth() + 1) + '-' + p2(a.getDate());
+    if(v > hoy) return fechaFuturaPreguntar(el, 'Este labor log', tarde ? ayer : hoy);
+    if(!tarde) return true;
+    const hora = m => { m = ((m % 1440) + 1440) % 1440; const h = Math.floor(m / 60), h12 = h % 12 || 12; return h12 + ':' + p2(m % 60) + '\u00a0' + (h < 12 ? 'AM' : 'PM'); };   // la hora nunca se parte en dos renglones
+    const esUna = m => ((Math.floor((((m % 1440) + 1440) % 1440) / 60) % 12) || 12) === 1;
+    const bonita = f => { try{ const [y, m, d] = f.split('-').map(Number); return new Date(y, m - 1, d, 12).toLocaleDateString('es-US', { day: 'numeric', month: 'long' }); }catch(e){ return f; } };
+    const texto = 'Dice que terminaron a ' + (esUna(fin) ? 'la ' : 'las ') + hora(fin) + ', y ahora ' + (esUna(ahora) ? 'es la ' : 'son las ') + hora(ahora)
+      + '. Revise la fecha: hoy es ' + bonita(hoy) + '.';
+    let r = null;
+    try{ r = (typeof rdPreguntar === 'function') ? await rdPreguntar({ titulo: '¿Este labor log es de ayer?', quien: '', texto, si: 'Es de ayer: cambiar a ' + bonita(ayer), no: 'Es de hoy: mandar así', tres: true })
+      : (confirm(texto + '\n\nAceptar = es de ayer (' + bonita(ayer) + ')') ? 'si' : 'no'); }catch(e){ r = null; }
+    if(r === null) return false;
+    if(r === 'si'){ el.value = ayer; delete el.dataset.fechaAuto; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+    return true;
+  }
   window.__fechaFutura = (el, que) => fechaFuturaPreguntar(el, que);
-  async function fechaFuturaPreguntar(el, que){
+  async function fechaFuturaPreguntar(el, que, cercana){
     const v = el && el.value, hoy = todayStr(); if(!v || v <= hoy) return true;
     const [y, m, d] = v.split('-').map(Number), atras = new Date(y, m - 2, d, 12);
     const p2 = x => String(x).padStart(2, '0'), cand = atras.getFullYear() + '-' + p2(atras.getMonth() + 1) + '-' + p2(atras.getDate());
-    const sug = (cand <= hoy && cand.slice(5, 7) === p2(((m + 10) % 12) + 1)) ? cand : hoy;
+    const [hy, hm, hd] = hoy.split('-').map(Number), dias = Math.round((new Date(y, m - 1, d, 12) - new Date(hy, hm - 1, hd, 12)) / 86400000);
+    // (7-dic) pocos días adelante = se giró el día: hoy (o lo que diga quien pregunta). El mismo día del mes pasado solo cuando va lejos (Samuel: 30 DIC por 30 nov).
+    const sug = dias < 7 ? (cercana || hoy) : ((cand <= hoy && cand.slice(5, 7) === p2(((m + 10) % 12) + 1)) ? cand : hoy);
     const bonita = f => { try{ return new Date(f + 'T12:00:00').toLocaleDateString('es-US', { day: 'numeric', month: 'long', year: 'numeric' }); }catch(e){ return f; } };
     const texto = (que || 'Esta hoja') + ' dice ' + bonita(v) + ', un día que todavía no llega. ¿Es del ' + bonita(sug) + '?';
     let si = false;
@@ -69870,7 +69904,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return true;
   }
   async function submitToCloud(){
-    if(!(await laborFechaFutura())) return 'review-required';
+    if(!(await laborFechaRevisar())) return 'review-required';
     if(!(await laborConfirmContinuity())) return 'review-required';
     const row = {
       // Stamped once, kept through every retry. The database has a unique index
@@ -69899,6 +69933,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       updateOutboxBadge();
       return 'sent';
     }catch(e){
+      if(e && e.fechaFutura){
+        try{ outbox.remove(item._id); }catch(ignore){}
+        updateOutboxBadge(); try{ hideOverlay(); }catch(ignore){} alert(e.message); return 'review-required';
+      }
       if(e && e.permanent){
         try{ const a = outbox.all(); const it = a.find(x => x._id === item._id); if(it){ it._rejected = e.message; outbox.set(a); } }catch(ignore){}
         updateOutboxBadge(); return 'rejected';
@@ -88878,9 +88916,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         + '<button type="button" class="vh-b vh-seguir" data-rp="no">' + esc(o.no || 'Cancelar') + '</button></div>';
       v.hidden = false;
       const fin = r => { v.hidden = true; v.onclick = null; document.removeEventListener('keydown', tecla, true); try{ if(antes && antes.focus) antes.focus(); }catch(e){} res(r); };
-      const tecla = e => { if(e.key === 'Escape'){ e.preventDefault(); fin(false); } };
+      // (7-dic) o.tres: devuelve 'si' | 'no' | null (tocar fuera o Esc = null: no se hace nada). Sin o.tres, true/false como siempre.
+      const nada = o.tres ? null : false;
+      const tecla = e => { if(e.key === 'Escape'){ e.preventDefault(); fin(nada); } };
       document.addEventListener('keydown', tecla, true);
-      v.onclick = e => { const b = e.target.closest('[data-rp]'); if(!b){ if(e.target === v) fin(false); return; } fin(b.dataset.rp === 'si'); };
+      v.onclick = e => { const b = e.target.closest('[data-rp]'); if(!b){ if(e.target === v) fin(nada); return; } fin(o.tres ? b.dataset.rp : b.dataset.rp === 'si'); };
       setTimeout(() => { const s = v.querySelector('.vh-si'); if(s) s.focus(); }, 30);
     });
   }
