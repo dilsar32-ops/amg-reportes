@@ -2120,7 +2120,7 @@
   .casualpan[data-casual-pan="mensajes"] .msg-root{position:fixed; inset:0; z-index:10040; display:flex; flex-direction:column; background:#000;}
   .casualpan[data-casual-pan="mensajes"] .msg-root .msg-chat:not([hidden]){flex:1 1 auto; min-height:0;}
   .casualpan[data-casual-pan="mensajes"] .msg-root .msg-burbujas{flex:1 1 0; height:auto; min-height:0;}
-  #casualHome:has(.casualpan[data-casual-pan="mensajes"]:not([hidden])) > .casualtop{display:none;}
+  body:not(.msg-encima) #casualHome:has(.casualpan[data-casual-pan="mensajes"]:not([hidden])) > .casualtop{display:none;}   /* (9-dic-2026, Opción 1) con la capa encima, la pantalla de abajo no cambia */
   .casualpan[data-casual-pan="mensajes"] > .casual-atras{display:none;}
   /* ===== MENSAJES: LA BARRA DE ABAJO DE WHATSAPP (R82, 1-nov-2026) =====
      Su captura de WhatsApp con la barra marcada: "verde grupos, azul llamadas, blanco peticiones (adelantos, pagos, herramienta,
@@ -20191,6 +20191,9 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     // estoy?" seguia contestando "reloj" -- y para un trabajador eso devuelve
     // loadMyEntries. El gesto se armaba encima de los azulejos.
     if(document.body.classList.contains('menu')) return null;
+    // (9-dic-2026, Mensajes encima) con la capa de Mensajes abierta el dedo es de la plática: halar hacia abajo sube a los mensajes viejos,
+    // no recarga (a ciegas) la pantalla tapada.
+    if(document.body.classList.contains('msg-encima')) return null;
     const act = document.querySelector('.tab-panel.active');
     const tab = act ? act.dataset.tab : '';
     const mgr = document.body.classList.contains('mgr');
@@ -20268,6 +20271,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
   }, { passive: true });
 
   function showTab(name){
+    if(document.body.classList.contains('msg-encima') && typeof msgEncimaCerrar === 'function') msgEncimaCerrar(true);   // (9-dic-2026, Opción 1 · Mensajes encima) otra pantalla: la capa de Mensajes se cierra primero (sin regresar el scroll viejo)
     commitPending();
     if(typeof finCardsHome === 'function') finCardsHome();        // ningun formulario prestado se queda fuera de su pantalla
 
@@ -21620,6 +21624,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
 
   $$('.tab-btn').forEach(btn => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
   $$('[data-go-tab]').forEach(btn => btn.addEventListener('click', () => {
+    if(btn.dataset.goTab === 'mensajes' && typeof msgEncimaAbrir === 'function'){ msgEncimaAbrir(null); return; }   // (9-dic-2026, Opción 1) Mensajes se abre ENCIMA: la pantalla de abajo y la pila no cambian
     if(btn.dataset.goTab === 'labor'){
       // El tile del menu es la puerta de RESTAURACION. Un borrador de AMG a
       // medias no se muestra ahi: se lleva a AMG Moving para que no se mande
@@ -21631,7 +21636,11 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
       laborMode = sideKind();
       if(openLogId !== null || formKind() !== sideKind()) resetLabor();          // un log recibido o un formulario de otra empresa nunca se muestra bajo esta puerta
     }
+    // (9-dic-2026, Mensajes encima) un enlace de Mensajes (p. ej. «Ver en el mapa», que pasa por este azulejo) abierto ENCIMA de otra
+    // pantalla: la pila no se borra; «Atrás» regresa a la pantalla que estaba debajo de la capa.
+    const pilaCapa = (document.body.classList.contains('msg-encima') && !document.body.classList.contains('menu')) ? (function(){ const a = document.querySelector('main > .tab-panel.active'); return a && a.dataset.tab !== btn.dataset.goTab ? navStack.concat([a.dataset.tab]) : null; })() : null;
     navStack = []; updateNavButtons(); showTab(btn.dataset.goTab);
+    if(pilaCapa){ navStack = pilaCapa; updateNavButtons(); }
     // Estos azulejos son el inicio y por eso limpian la pila. Cuando uno vive
     // DENTRO de otra pantalla (Extras), data-back dice a donde regresar: sin
     // esto, "Atras" no tendria a donde ir.
@@ -21749,7 +21758,8 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
       // (7-dic-2026, trabajadores con PIN) los Mensajes / Peticiones del PIN de RD salían OSCUROS (la cuadrilla de RD los ve en blanco). El PIN no tiene
       // pestaña (conserva body.menu): se mira su sección de Mensajes abierta. En AMG y con el manager, como antes.
       const msgsPin = b.classList.contains('casual-home') && !b.classList.contains('side-amg') && !b.classList.contains('side-manager') && !!document.querySelector('.casualpan[data-casual-pan="mensajes"]:not([hidden])');
-      if(msgsPin){ if(!b.classList.contains('rd-msgs')) b.classList.add('rd-msgs'); }
+      const msgsEncima = rd && b.classList.contains('msg-encima');   // (9-dic-2026, Opción 1) Mensajes encima de otra pantalla de RD: también en blanco
+      if(msgsPin || msgsEncima){ if(!b.classList.contains('rd-msgs')) b.classList.add('rd-msgs'); }
       else if(b.classList.contains('rd-msgs') !== msgs) b.classList.toggle('rd-msgs', msgs);
       b.classList.toggle('rd-horas', horas); b.classList.toggle('rd-gastos', gastos); b.classList.toggle('rd-labor', labor); b.classList.toggle('rd-equipo', equipo); const planos = rd && !menu && tab === 'planomed'; b.classList.toggle('rd-planos', planos);
       b.classList.toggle('rd-fp-espera', !!(rd && !menu && tab === 'floorplan')); try{ rdFpCortina(); }catch(e){}   // (R132) nunca la pantalla vieja
@@ -22185,8 +22195,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     try{ const o = await rdConTiempo(msgOficina(), 8000); const p0 = (o || []).find(x => x && x.id && ('c:' + x.id) !== MSG.yo); if(p0) k = 'c:' + p0.id; }catch(e){}
     try{
       if(!k){ const b = document.getElementById('goMensajes'); if(b) b.click(); return; }
-      navStack = []; updateNavButtons(); showTab('mensajes');
-      setTimeout(() => { try{ msgEntrar(document.querySelector('.tab-panel[data-tab="mensajes"] .msg-root'), k); }catch(e){} }, 60);
+      msgEncimaAbrir(k);   // (9-dic-2026, Opción 1) la plática con la oficina, encima del Perfil
     }catch(e){ console.warn('rdAyuda', e); }
   }
   // ---- DATOS PERSONALES: nombre completo (cheque) y teléfono (Zelle), los de "Para pagarle" del manager ----
@@ -24671,7 +24680,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-08-R772';
+  const APP_BUILD = '2026-12-09-R773';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -78904,6 +78913,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // LA PUERTA. overlay=true es 'Cambiar de empresa' o la re-pregunta: la app
   // sigue viva detras; la misma puerta = un toque y sigue, la otra = reload.
   function showDoor(overlay){
+    if(document.body.classList.contains('msg-encima') && typeof msgEncimaCerrar === 'function') msgEncimaCerrar(true);   // (9-dic-2026) la puerta (también la de las 2 h) no se queda con Mensajes abierto debajo
     doorOverlay = !!overlay;
     if(!overlay){ SIDE = null; applySide(); }
     gate.classList.toggle('pick-trabajador', VIEW_TRABAJADOR);
@@ -79397,6 +79407,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // casualSinSenal reconoce ese error; cada acción dice qué pasó y qué hacer, en español (el diccionario lo pone en inglés).
   function casualSinSenal(e){ try{ if(typeof navigator !== 'undefined' && navigator.onLine === false) return true; }catch(z){} return /Load failed|Failed to fetch|NetworkError|network connection|Internet connection|appears to be offline|timed out|hostname could not be found/i.test(String((e && e.message) || '')); }
   function casualShow(pan){
+    if(document.body.classList.contains('msg-encima') && typeof msgEncimaCerrar === 'function') msgEncimaCerrar(true);   // (9-dic-2026, Opción 1) otra sección del temporal: sin la capa (sin regresar el scroll viejo)
     const aPagos = pan === 'pagos'; if(aPagos) pan = 'horas';   // (fr-50) Pagos = la misma lista de Horas, en Registros
     CASUAL_PAN = pan || 'menu';
     const menu = $('#casualMenu'); if(menu) menu.hidden = CASUAL_PAN !== 'menu';
@@ -79464,7 +79475,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   document.addEventListener('click', (e)=>{
     const go = e.target.closest('[data-casual-go]');
-    if(go){ casualShow(go.dataset.casualGo); return; }
+    if(go){ if(go.dataset.casualGo === 'mensajes' && typeof msgEncimaAbrir === 'function'){ msgEncimaAbrir(null); return; } casualShow(go.dataset.casualGo); return; }   // (9-dic-2026, Opción 1) Mensajes encima
     if(e.target.closest('.casual-atras')){ const pan = e.target.closest('.casualpan'); if(pan && pan.dataset.casualPan === 'mensajes' && msgAtrasPie()) return; casualShow('menu'); }
   });
   // El codigo del temporal segun la puerta: 340162 para restauracion, el
@@ -89625,6 +89636,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function visGuardiaSalida(seguir){
     try{
       try{ if(window.__rdxSoltarYa) window.__rdxSoltarYa(); }catch(e){}   // (R138) antes de ver si hay algo sin guardar
+      if(document.body.classList.contains('msg-encima') && typeof msgEncimaCerrar === 'function'){ msgEncimaCerrar(seguir !== goBack); if(seguir === goBack) return true; }   // (9-dic-2026, Opción 1) con Mensajes encima: «atrás» solo cierra la capa; al menú, sin la capa (nada negro ni trabado)
       if(visSaliendo || document.body.classList.contains('menu')) return false;
       try{ if(typeof fpGuardiaSalida === 'function' && fpGuardiaSalida(seguir, seguir === goMenu || !navStack.length)) return true; }catch(e){}   // (R132) el plano sin mandar
       try{ if(mggGuardia(() => { visSaliendo = true; try{ seguir(); }finally{ visSaliendo = false; } })) return true; }catch(e){}   // (R632) el manager cambió un labor log que le mandaron
@@ -102439,6 +102451,7 @@ function lumiIncompleteSpeechReply(text){
     const b = document.body; if(b.classList.contains('menu')) return true;
     const g = document.getElementById('authGate'); if(g && !g.classList.contains('done') && !g.hidden) return true;
     const dv = document.getElementById('doorMsgVelo'); if(dv && !dv.hidden) return true;
+    if(document.body.classList.contains('msg-encima')) return true;   // (9-dic-2026, Opción 1) Mensajes encima de otra pantalla
     return !!document.querySelector('.tab-panel[data-tab="mensajes"].active');
   }
   function asOyeQuiere(){
@@ -118650,7 +118663,7 @@ function lumiIncompleteSpeechReply(text){
     if(t === 'amgclientes'){ try{ if(isManager() && SIDE === 'manager') return 'amgcli'; }catch(e){} }
     if(t === 'visitas'){ try{ if(isManager() && SIDE === 'manager') return 'vis'; }catch(e){} }
     if(t === 'clientes'){ try{ if(isManager() && SIDE === 'manager') return 'cli'; }catch(e){} }   // (13-nov) Clientes de RD con el marco nuevo   // (13-nov) Visitas y clientes con el marco nuevo   // (13-nov) Clientes de AMG con el marco nuevo
-    if(t === 'mensajes'){ try{ if(isManager() && MSG.root && !MSG.con && !MSG.grupoNuevo && !MSG.nuevo && msgPestanaVista() === 'peticiones') return 'sol'; }catch(e){} }
+    if(t === 'mensajes' || (document.body.classList.contains('msg-encima') && !document.body.classList.contains('msg-encima-cab'))){ try{ if(isManager() && MSG.root && !MSG.con && !MSG.grupoNuevo && !MSG.nuevo && msgPestanaVista() === 'peticiones') return 'sol'; }catch(e){} }
     return '';
   }
   function rdmsTitulo(k){
@@ -118759,7 +118772,7 @@ function lumiIncompleteSpeechReply(text){
       const k = rdmsPantalla(), on = !!k;
       if(k === 'sol' && rdmsSync.antes !== 'sol') RDMS_SOL.on = 'atender';
       rdmsSolVista();
-      if(k && k !== rdmsSync.antes && k !== 'sol' && k !== 'lform'){ const m = document.querySelector('main'); if(m) m.scrollTop = 0; }   // al entrar, desde arriba
+      if(k && k !== rdmsSync.antes && k !== 'sol' && k !== 'lform' && rdmsSync.antes !== 'sol'){ const m = document.querySelector('main'); if(m) m.scrollTop = 0; }   // al entrar, desde arriba; (9-dic-2026, Opción 1) al cerrar Solicitudes (la capa) se queda donde estaba
       const rdmsAntes = rdmsSync.antes;
       rdmsSync.antes = k;
       document.body.classList.toggle('rdms', on);
@@ -121777,7 +121790,7 @@ function lumiIncompleteSpeechReply(text){
         on = b.classList.contains('side-amg') && !!(p && !p.hidden && p.offsetParent !== null);
       } else {
         const t = document.querySelector('main > .tab-panel.active');
-        on = SIDE === 'mudanza' && signedIn() && !b.classList.contains('mgr') && !b.classList.contains('menu') && !!(t && t.dataset.tab === 'mensajes');
+        on = SIDE === 'mudanza' && signedIn() && !b.classList.contains('mgr') && ((!b.classList.contains('menu') && !!(t && t.dataset.tab === 'mensajes')) || b.classList.contains('msg-encima'));   // (9-dic-2026, Opción 1) también encima
       }
       if(b.classList.contains('amg-msgs') !== on) b.classList.toggle('amg-msgs', on);
     }catch(e){}
@@ -122716,6 +122729,7 @@ function lumiIncompleteSpeechReply(text){
     if(db) db.classList.toggle('con-nuevos', n > 0);
     try{ doorPetAvisoPintar(); }catch(e){}   // (Albañil) los avisos en vidrio de la puerta
     try{ rdPintarBadge(); rdPintarAvatar(); }catch(e){}   // (R108) el globito de Mensajes en la barra de RD y la foto
+    try{ msgBurPintar(n); }catch(e){}   // (9-dic-2026) el número de la burbuja de Mensajes
   }
   // la "foto": las iniciales sobre un color que sale del nombre (siempre el mismo para la misma persona)
   function msgAvatar(key, nombre){
@@ -125129,7 +125143,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     });
     // la salida dice lo mismo que el botón de siempre del lugar donde está Mensajes (que sigue ahí, escondido, y es el que se toca)
     const s = msgSalidaBtn(), st = nav.querySelector('.msg-tab-salir .msg-tab-t');
-    if(st) st.textContent = (s ? String(s.textContent || '').replace(/^[\s◀←]+/, '').replace(/\s*\/\s*Back\s*$/i, '').trim() : '') || 'Atrás';
+    if(st) st.textContent = msgEncimaEs(root) ? ((typeof idiEn === 'function' && idiEn()) ? 'Back' : 'Atrás') : ((s ? String(s.textContent || '').replace(/^[\s◀←]+/, '').replace(/\s*\/\s*Back\s*$/i, '').trim() : '') || 'Atrás');   // (9-dic-2026, Opción 1) encima: cierra la capa
   }
   function msgSalidaBtn(){
     const root = MSG.root; if(!root) return null;
@@ -127150,6 +127164,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   // Como en la cámara de Contenidos: la capa de la plática toma el alto de lo que de verdad se ve (visualViewport) y se pone ahí.
   function msgPantallaDe(root){
     const velo = root.closest('#doorMsgVelo'); if(velo) return velo;
+    if(msgEncimaEs(root)) return document.body;   // (9-dic-2026, Opción 1) la capa vive en el body con candado: el teclado lo achica a él
     if(root.closest('.casualpan')) return root;
     if(document.body.classList.contains('fija') && root.closest('.tab-panel')) return document.body;
     return null;
@@ -127230,6 +127245,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const inf = root.querySelector('.msg-info'); if(inf && !inf.hidden){ msgInfoCerrar(); e.preventDefault(); return; }
       if(MSG.respondiendo || MSG.editando){ const x = root.querySelector('.msg-cita-barra-cerrar'); if(x){ x.click(); e.preventDefault(); return; } }
       if(msgAtras()){ e.preventDefault(); }
+      else if(msgEncimaEs(root)){ msgEncimaCerrar(); e.preventDefault(); }   // (9-dic-2026, Opción 1) en la lista: Escape cierra la capa
     }catch(x){}
   });
   // (R81, su segunda captura: "solo hay un botón para atrás y debe aparecer el para ir a mensajes directamente") El botón de ABAJO,
@@ -127817,7 +127833,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
         if(e.target.closest('.msg-cab-av')){ const f = msgFotoPerfil(MSG.con); if(f){ const lb = root.querySelector('.msg-foto-grande'); lb.classList.add('perfil'); lb.querySelector('img').src = msgFotoPerfilUrl(f); lb.hidden = false; return; } }
         // (R82) la barra de abajo, la salida (toca el botón de siempre del lugar), el ◀ de abajo, las peticiones y las llamadas
         const tb = e.target.closest('[data-msg-tab]'); if(tb){ msgPestana(tb.dataset.msgTab); return; }
-        if(e.target.closest('[data-msg-salir]')){ const s = msgSalidaBtn(); if(s) s.click(); return; }
+        if(e.target.closest('[data-msg-salir]')){ if(msgEncimaEs(root)){ msgEncimaCerrar(); return; } const s = msgSalidaBtn(); if(s) s.click(); return; }   // (9-dic-2026, Opción 1) encima: Atrás cierra la capa
         if(e.target.closest('.msg-pie-btn')){ msgAtrasPie(); return; }
         const pe = e.target.closest('[data-msg-estado]'); if(pe){ e.stopPropagation();
           // (Cajero) Enviado en un adelanto o un pago: primero la hoja que lo anota en Pagos (sin el ciclo del dinero, como siempre)
@@ -128686,7 +128702,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     nuevos.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     const m = nuevos[0], key = msgOtro(m), enMsgs = !!(MSG.root && MSG.root.getClientRects().length);
     if(enMsgs && (!MSG.con || MSG.con === key)){ mavSonar(true); return; }
-    mavSonar(false); mavTarjeta(m, key);
+    mavSonar(false); if(!msgBurAviso(m, key)) mavTarjeta(m, key);   // (9-dic-2026) con la burbuja a la vista, el aviso sale de ella
   }
   function mavAudio(){
     try{ if(!MAV.ac){ const AC = window.AudioContext || window.webkitAudioContext; if(!AC) return null; MAV.ac = new AC(); }
@@ -128708,23 +128724,31 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   function mavTarjeta(m, key){
     let el = MAV.el;
     if(!el){ el = MAV.el = document.createElement('button'); el.type = 'button'; el.className = 'mav'; document.body.appendChild(el);
-      el.addEventListener('click', () => { const k = el.dataset.key; mavQuitar(); if(!k) return;
-        window.__msgPend = k.startsWith('g:') ? { abrir: 'mensajes', grupo: k.slice(2) } : k === 'todos' ? { abrir: 'mensajes', todos: true } : k.startsWith('t:') ? { abrir: 'mensajes', de_casual: k.slice(2) } : { abrir: 'mensajes', de_user: k.slice(2) };
-        try{ msgAbrirPendiente(); }catch(e){} });
+      el.addEventListener('click', () => { const k = el.dataset.key; mavQuitar(); if(!k) return; mavAbrir(k); });
       let y0 = null;
       el.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; clearTimeout(MAV.t); }, { passive: true });
       el.addEventListener('touchmove', e => { if(y0 != null && e.touches[0].clientY - y0 < -16){ y0 = null; mavQuitar(); } }, { passive: true });
       el.addEventListener('touchend', () => { y0 = null; if(el.classList.contains('ve')) MAV.t = setTimeout(mavQuitar, 4000); }, { passive: true }); }
-    const en = typeof idiEn === 'function' && idiEn(), g = m.para_grupo_id ? msgGrupoDe('g:' + m.para_grupo_id) : null;
-    const titulo = key === 'todos' ? (en ? 'Whole team' : 'Todo el equipo') : g ? String(g.nombre || '') : String(m.de_nombre || msgNombreChat(key) || '');
-    const quien = (g || key === 'todos') ? String(m.de_nombre || '').trim().split(/\s+/)[0] + ': ' : '';
-    let res = msgResumen(m); if(en && typeof idiSuelto === 'function'){ const r = idiSuelto(res, 'en'); if(r) res = r; }
+    const { en, titulo, quien, res } = mavTexto(m, key);
     el.dataset.key = key;
     el.setAttribute('aria-label', titulo + '. ' + quien + res);
     el.innerHTML = '<span class="mav-av">' + msgAvatar(key, titulo) + '</span><span class="mav-t"><b data-no-idioma>' + esc(titulo) + '</b><small data-no-idioma>' + esc(quien + res) + '</small></span><span class="mav-h">' + (en ? 'now' : 'ahora') + '</span>';
     el.classList.add('ve'); clearTimeout(MAV.t); MAV.t = setTimeout(mavQuitar, 5000);
   }
   function mavQuitar(){ clearTimeout(MAV.t); if(MAV.el) MAV.el.classList.remove('ve'); }
+  // (9-dic-2026) lo que dice un aviso (la tarjeta de arriba o el de la burbuja): quién o qué grupo, y el mensaje en su idioma
+  function mavTexto(m, key){
+    const en = typeof idiEn === 'function' && idiEn(), g = m.para_grupo_id ? msgGrupoDe('g:' + m.para_grupo_id) : null;
+    const titulo = key === 'todos' ? (en ? 'Whole team' : 'Todo el equipo') : g ? String(g.nombre || '') : String(m.de_nombre || msgNombreChat(key) || '');
+    const quien = (g || key === 'todos') ? String(m.de_nombre || '').trim().split(/\s+/)[0] + ': ' : '';
+    let res = msgResumen(m); if(en && typeof idiSuelto === 'function'){ const r = idiSuelto(res, 'en'); if(r) res = r; }
+    return { en, titulo, quien, res };
+  }
+  // tocar un aviso: esa plática, encima de la pantalla (msgAbrirPendiente -> msgEncimaAbrir)
+  function mavAbrir(k){
+    window.__msgPend = k.startsWith('g:') ? { abrir: 'mensajes', grupo: k.slice(2) } : k === 'todos' ? { abrir: 'mensajes', todos: true } : k.startsWith('t:') ? { abrir: 'mensajes', de_casual: k.slice(2) } : { abrir: 'mensajes', de_user: k.slice(2) };
+    try{ msgAbrirPendiente(); }catch(e){}
+  }
   // fuera de Mensajes, sin la conexión en vivo (los temporales nunca la tienen; o se cayó): cada 20 s se trae solo lo nuevo para avisar
   setInterval(() => { try{
     if(document.hidden || !MSG.dueno || MSG.dueno !== msgDueno() || MAV.trayendo || MSG.sondeo) return;
@@ -128775,13 +128799,395 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     if(window.__fpSiguiendo) return;            // (notif al chat) regresando al plano: fpSeguirDondeIba la abre al terminar
     if(!msgEsCasual() && !SIDE) return;         // sin empresa todavia: se guarda para enterApp (antes se perdia)
     window.__msgPend = null;
+    if(typeof msgEncimaAbrir === 'function' && msgEncimaAbrir(con, MSG.pestanaPend)) return;   // (9-dic-2026) encima de la pantalla donde está (el temporal también); lo de abajo solo si no hubiera capa
     if(msgEsCasual()){ if(typeof casualShow === 'function'){ casualShow('mensajes'); msgEntrar(document.querySelector('[data-casual-pan="mensajes"] .msg-root'), con); } return; }
     if(!SIDE) return;
     navStack = []; updateNavButtons(); showTab('mensajes'); if(SIDE === 'manager' && isManager()) pushBack('mgrrest');
     msgEntrar(document.querySelector('.tab-panel[data-tab="mensajes"] .msg-root'), con);
   }
+  // ===================== (9-dic-2026) OPCIÓN 1 · MENSAJES ENCIMA =====================
+  // Su «sí» a la opción 1 (maquetas opcion1_a / b / b2 / c): un globito de Mensajes arriba, junto a la flecha ‹, en cada pantalla de
+  // trabajo, con el número rojo de los sin leer. Al tocarlo, Mensajes se abre ENCIMA: la pantalla de abajo NO se toca (el mismo panel
+  // activo, lo escrito, el scroll, la pila de regreso). Arriba se ve la cabecera de esa pantalla, oscurecida; tocarla, «Atrás» de la
+  // barra de Mensajes o regresar (goBack) cierran la capa y todo queda como estaba. UN SOLO CAMINO: el azulejo y la barra del menú, el
+  // aviso tocado, Lumi, Peticiones y Ayuda pasan por msgEncimaAbrir con el MISMO .msg-root de siempre (el del panel de Mensajes; el del
+  // temporal, su sección de Mensajes). La puerta (#doorMsgVelo) ya era una capa encima de la puerta: se queda igual.
+  // Nada fixed ni sticky: el body se cierra con el candado (como body.fija) y la capa es absolute contra el body: <main> no tiene
+  // position, así que no es su caja (ni la corre con su scroll ni la recorta). Su CSS: <style id="msgEncimaCss">, al final.
+  function msgEncimaAbierta(){ return document.body.classList.contains('msg-encima'); }
+  function msgEncimaEs(root){ return !!(root && msgEncimaAbierta() && !root.closest('#doorMsgVelo')); }
+  function msgEncimaCapa(){ return msgEsCasual() ? document.querySelector('#casualRestPage > .casualpan[data-casual-pan="mensajes"]') : document.querySelector('main > .tab-panel[data-tab="mensajes"]'); }
+  function msgEncimaMain(){ return document.querySelector(msgEsCasual() ? '#casualHome > main' : 'body > main'); }
+  // la cabecera con la flecha de la pantalla de abajo (la que se ve oscurecida arriba de la capa); sin ella (los inicios) la capa es de pantalla completa
+  function msgEncimaCab(){
+    const ids = msgEsCasual() ? ['caltCab'] : ['rdPfCab', 'amgCab', 'rdmsCab'];
+    for(const id of ids){
+      const c = document.getElementById(id); if(!c || !c.getClientRects().length) continue;
+      const r = c.getBoundingClientRect(); if(r.height > 20 && r.bottom > 0 && r.top < window.innerHeight * 0.4) return c;
+    }
+    return null;
+  }
+  function msgEncimaMedir(){
+    if(!msgEncimaAbierta()) return;
+    const b = document.body, c = b.classList.contains('rdms-sol') ? null : msgEncimaCab();   // Solicitudes del manager: a pantalla completa, con su cabecera
+    const v = (c ? Math.max(0, Math.round(c.getBoundingClientRect().bottom + 6)) : 0) + 'px';
+    if(b.style.getPropertyValue('--me-top') !== v) b.style.setProperty('--me-top', v);
+    // (9-dic-2026) en la computadora (pantalla ancha) la hoja va en la misma columna que la pantalla de abajo, no de orilla a orilla
+    let l = 0, r = 0;
+    if(window.innerWidth >= 700){
+      const ref = c || [document.querySelector('main > .tab-panel.active:not([data-tab="mensajes"])'), document.querySelector('#casualRestPage > .casualpan:not([hidden]):not([data-casual-pan="mensajes"])'), document.getElementById('caltHome')].find(x => x && x.getClientRects().length);
+      const rr = ref && ref.getBoundingClientRect();
+      if(rr && rr.width >= 320 && rr.width < window.innerWidth - 24){ l = Math.max(0, Math.round(rr.left)); r = Math.max(0, Math.round(window.innerWidth - rr.right)); }
+    }
+    if(b.style.getPropertyValue('--me-l') !== l + 'px') b.style.setProperty('--me-l', l + 'px');
+    if(b.style.getPropertyValue('--me-r') !== r + 'px') b.style.setProperty('--me-r', r + 'px');
+    if(b.classList.contains('msg-encima-cab') !== !!c) b.classList.toggle('msg-encima-cab', !!c);
+  }
+  function msgEncimaAbrir(con, pestana){
+    const capa = msgEncimaCapa(), root = capa && capa.querySelector('.msg-root'); if(!root) return false;
+    const b = document.body, cas = msgEsCasual();
+    MSG.pestanaPend = pestana ? String(pestana) : null;   // msgEntrar la pone (o Chats)
+    if(!msgEncimaAbierta()){
+      const m = msgEncimaMain();
+      window.__msgEncima = { x: window.scrollX || 0, y: window.scrollY || 0, mTop: m ? m.scrollTop : 0, pant: msgEncimaPantalla() };
+      // el teclado de la pantalla de abajo se baja; lo escrito se queda en su campo
+      try{ const f = document.activeElement; if(f && f !== document.body && !root.contains(f) && typeof f.blur === 'function') f.blur(); }catch(e){}
+      b.classList.add('msg-encima');
+      if(cas && capa.hidden) capa.hidden = false;   // la sección del temporal se enseña SIN casualShow: la de abajo se queda abierta
+      msgEncimaMedir(); msgEncimaVestir();
+    }
+    msgEntrar(root, con || null);
+    msgEncimaVestir();
+    /* el azulejo #casualTileMensajes, su barra y Lumi llegan aquí */ try{ if(cas && window.__casualPush) window.__casualPush.alEntrar(); }catch(e){}
+    try{ msgBurVer(); }catch(e){}   // la burbuja se esconde mientras Mensajes está abierto
+    return true;
+  }
+  // ¿en qué pantalla está? (la pestaña activa, la sección del temporal o el menú): el scroll de antes solo se regresa a la MISMA
+  function msgEncimaPantalla(){
+    if(msgEsCasual()) return 'c:' + ((typeof CASUAL_PAN !== 'undefined' && CASUAL_PAN) || 'inicio');
+    if(document.body.classList.contains('menu')) return 'menu';
+    const a = document.querySelector('main > .tab-panel.active'); return 't:' + (a ? a.dataset.tab : '');
+  }
+  // sale = true: se cierra porque se va a otra pantalla (showTab, casualShow, goMenu, la puerta): ese camino pone su propio scroll
+  function msgEncimaCerrar(sale){
+    if(!msgEncimaAbierta()) return false;
+    const b = document.body, capa = msgEncimaCapa(), root = capa && capa.querySelector('.msg-root'), st = window.__msgEncima || {};
+    const teclado = !!MSG.tecladoEl;
+    try{ const f = document.activeElement; if(f && root && root.contains(f) && typeof f.blur === 'function') f.blur(); }catch(e){}
+    try{ if(teclado) msgTecladoSoltar(); }catch(e){}
+    try{ if(root && MSG.root === root && MSG.con) msgPintarGente(); }catch(e){}   // la plática se cierra (como con su ‹): el globito abre en la lista
+    b.classList.remove('msg-encima', 'msg-encima-cab'); b.style.removeProperty('--me-top'); b.style.removeProperty('--me-l'); b.style.removeProperty('--me-r');
+    if(capa && msgEsCasual() && (typeof CASUAL_PAN === 'undefined' || CASUAL_PAN !== 'mensajes')) capa.hidden = true;
+    msgEncimaVestir();
+    // el mismo lugar de antes: el scroll de la lista (<main>) y el de la página (las pantallas sin candado)
+    const pon = function(){
+      if(sale || msgEncimaAbierta() || msgEncimaPantalla() !== st.pant) return;   // ya está en otra pantalla (o se volvió a abrir): no se le mueve nada
+      const m = msgEncimaMain();
+      if(m && st.mTop != null && m.scrollTop !== st.mTop) m.scrollTop = st.mTop;
+      if(st.y != null && Math.abs((window.scrollY || 0) - st.y) > 1) window.scrollTo(st.x || 0, st.y);
+    };
+    pon(); requestAnimationFrame(pon); setTimeout(pon, 120); if(teclado) setTimeout(pon, 420);   // (el teclado al bajar sube la página a 0 a los 300 ms)
+    try{ msgPintarTiles(); }catch(e){}
+    try{ msgBurVer(); }catch(e){}   // la burbuja regresa a su lugar
+    return true;
+  }
+  // el vestido de cada empresa (RD blanco, AMG negro y dorado, Solicitudes del manager) en el mismo cuadro, sin esperar su vuelta de 250 ms
+  function msgEncimaVestir(){
+    try{ if(typeof rdSincronizar === 'function') rdSincronizar(); }catch(e){}
+    try{ if(typeof amgmSync === 'function') amgmSync(); }catch(e){}
+    try{ if(window.__rdms && window.__rdms.sync) window.__rdms.sync(); }catch(e){}
+  }
+  // la capa oscura de arriba (o la ‹ de Solicitudes) cierra
+  document.addEventListener('click', function(e){
+    const t = e.target; if(!t || !t.closest || !msgEncimaAbierta()) return;
+    const velo = t === msgEncimaCapa(), sol = !!t.closest('#rdmsCab .rdms-atras');
+    if(velo || sol){ e.preventDefault(); e.stopImmediatePropagation(); msgEncimaCerrar(); }
+  }, true);
+  // ===================== (9-dic-2026) LA BURBUJA DE MENSAJES · estilo A «Cristal líquido» (su maqueta: mensajes_burbuja/estados) =====================
+  // Una burbuja azul de vidrio con «•••» y el número rojo de sin leer, en TODAS las pantallas ya con sesión (cuadrilla de RD y de AMG,
+  // manager, temporales, los menús, el plano y la humedad); no en la puerta (ahí está su ícono de WorkMessage) y escondida mientras
+  // Mensajes está abierto. Tocarla abre Mensajes ENCIMA de la pantalla (msgEncimaAbrir, el mismo camino de todo lo demás). Se arrastra con
+  // un dedo a donde quiera y se queda EXACTO donde la suelta (sin pegarse a la orilla), siempre dentro de lo que se ve: ni debajo de la
+  // isla, ni encima de la barra de abajo, ni detrás del teclado. Su lugar se guarda en el teléfono (localStorage) como fracción de la
+  // pantalla: al girar o cambiar de tamaño sigue cabiendo. Solo su círculo recibe el dedo: un dedo que empieza fuera de él (dibujar en el
+  // plano, la humedad, una foto) llega a la pantalla como siempre.
+  // DÓNDE VIVE, sin fixed ni sticky (los dos ya fallaron 3 veces en su iPhone: lo que corre se pintaba encima o se perdía al deslizar):
+  // #msgBur es position:absolute, suelto en el <body> (FUERA de <main>), del tamaño de la pantalla y recortado (overflow:clip: nada de la
+  // burbuja ni de sus ondas ensancha la página); la burbuja se pone con transform (su propia capa).
+  //  · Pantallas con el candado (body.fija, body.menu y la capa de Mensajes: el body es position:fixed y lo que corre es <main>): la caja
+  //    de #msgBur es el body, que no se mueve nunca. La lista corre por debajo en SU caja y la burbuja no se entera: nada la mueve más que
+  //    el dedo, y no hay ninguna capa que el navegador tenga que correr aparte (lo que se atrasaba con fixed/sticky).
+  //  · Pantallas sin candado (las del temporal; Clientes, Calendario, Finanzas y Cierres de AMG; el Manual; el inicio del manager: ahí
+  //    corre la ventana): la caja es la página. Mientras la página corre (con el dedo o sola, con la inercia de iOS) la burbuja se apaga
+  //    (no se pinta a medio camino) y cuando de verdad se para (scrollend, o un rato sin moverse y sin dedo) vuelve al MISMO punto de la
+  //    pantalla. #msgBur nunca pasa de lo que se ve: no estira la página ni la detiene cuando lo de adentro se achica.
+  var MBUR;   // sin valor aquí a propósito: msgBurE() la arma la primera vez (msgPintarTiles puede llamar antes de llegar a esta línea)
+  function msgBurE(){
+    // m: orilla izquierda y de abajo; mR / mT: derecha y arriba, con aire para el número rojo (sale 9 px a la derecha y 8 px arriba)
+    if(!MBUR) MBUR = { s: 58, m: 10, mR: 20, mT: 16, raiz: null, bot: null, av: null, sa: null, x: 0, y: 0, arr: null, sinClic: 0, corre: 0, dedo: false, altoSin: 0, ancho: 0, avT: 0, avQ: 0, n: -1, cuadro: 0 };
+    return MBUR;
+  }
+  function msgBurSvg(){
+    const P = 'M17 0H41A17 17 0 0 1 58 17V33A17 17 0 0 1 41 50H22C17 54 11 57 5 57.5C8 54.5 9.5 51 9.6 47.6A17 17 0 0 1 0 33V17A17 17 0 0 1 17 0Z';
+    return '<svg class="msg-bur-capa" viewBox="0 0 58 58" width="58" height="58" aria-hidden="true" focusable="false"><defs>'
+      + '<clipPath id="mbAc"><path d="' + P + '"/></clipPath>'
+      + '<linearGradient id="mbAf" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#6fb4ff"/><stop offset=".5" stop-color="#2a78ea"/><stop offset="1" stop-color="#1449c4"/></linearGradient>'
+      + '<linearGradient id="mbAb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".66"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+      + '<linearGradient id="mbAr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#d8ecff" stop-opacity=".2"/><stop offset="1" stop-color="#8fe3ff" stop-opacity=".9"/></linearGradient>'
+      + '<radialGradient id="mbAg" cx=".78" cy=".92" r=".6"><stop offset="0" stop-color="#7ff0ff" stop-opacity=".75"/><stop offset="1" stop-color="#7ff0ff" stop-opacity="0"/></radialGradient></defs>'
+      + '<path d="' + P + '" fill="url(#mbAf)" fill-opacity=".94"/>'
+      + '<g clip-path="url(#mbAc)"><rect width="58" height="58" fill="url(#mbAg)"/><path d="M3 19C3 8 9 2.5 19 2.5H39C49 2.5 55 8 55 17C42 23.5 16 24 3 19Z" fill="url(#mbAb)"/>'
+      + '<path d="' + P + '" fill="none" stroke="url(#mbAr)" stroke-width="2.4"/></g>'
+      + '<g fill="#fff"><circle cx="18.5" cy="25.5" r="3.6"/><circle cx="29" cy="25.5" r="3.6"/><circle cx="39.5" cy="25.5" r="3.6"/></g></svg>';
+  }
+  function msgBurCrear(){
+    const E = msgBurE(); if(E.raiz || !document.body) return E.raiz;
+    const r = document.createElement('div'); r.id = 'msgBur'; r.hidden = true;
+    r.innerHTML = '<span class="msg-bur-sa" aria-hidden="true"></span>'
+      + '<button type="button" class="msg-bur-aviso" hidden></button>'
+      + '<button type="button" class="msg-bur" aria-label="Mensajes"><span class="msg-bur-c"><span class="msg-bur-onda" aria-hidden="true"></span>' + msgBurSvg() + '<span class="msg-bur-n" hidden></span></span></button>';
+    document.body.appendChild(r);
+    E.raiz = r; E.bot = r.querySelector('.msg-bur'); E.av = r.querySelector('.msg-bur-aviso'); E.sa = r.querySelector('.msg-bur-sa');
+    const b = E.bot;
+    // un dedo: menos de 8 px es un toque (abre); más, la arrastra. touch-action:none (CSS) = el navegador no corre la página con ella.
+    b.addEventListener('pointerdown', function(e){
+      if(!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if(E.arr) msgBurSoltar(true);
+      E.arr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, bx: E.x, by: E.y, mueve: false }; E.sinClic = 0;   // un dedo nuevo: su toque sí abre
+      try{ b.setPointerCapture(e.pointerId); }catch(x){}
+    });
+    b.addEventListener('pointermove', function(e){
+      const a = E.arr; if(!a || e.pointerId !== a.id) return;
+      const dx = e.clientX - a.x0, dy = e.clientY - a.y0;
+      if(!a.mueve){ if(Math.hypot(dx, dy) < 8) return; a.mueve = true; r.classList.add('arrastra'); msgBurAvisoQuitar(); }
+      e.preventDefault();
+      const A = msgBurArea();
+      msgBurPoner(Math.min(A.maxX, Math.max(A.minX, a.bx + dx)), Math.min(A.maxY, Math.max(A.minY, a.by + dy)));
+    });
+    // soltar, o que el sistema se lleve el dedo (pointercancel / lostpointercapture): se acaba el arrastre limpio, se guarda donde quedó
+    const suelta = function(e){ const a = E.arr; if(!a || (e && e.pointerId !== a.id)) return; msgBurSoltar(true); };
+    b.addEventListener('pointerup', suelta); b.addEventListener('pointercancel', suelta); b.addEventListener('lostpointercapture', suelta);
+    window.addEventListener('blur', function(){ if(E.arr) msgBurSoltar(true); });
+    document.addEventListener('visibilitychange', function(){ if(document.hidden && E.arr) msgBurSoltar(true); });
+    // el halar-para-actualizar de la pantalla (escucha en document) no debe armarse con un dedo que empezó en la burbuja
+    b.addEventListener('touchstart', function(e){ e.stopPropagation(); }, { passive: true });
+    b.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+    b.addEventListener('click', function(e){
+      e.preventDefault(); e.stopPropagation();
+      if(Date.now() - E.sinClic < 450) return;   // el click que el navegador manda al soltar un arrastre no abre
+      try{ if(typeof rdxClic === 'function') rdxClic(); }catch(x){}
+      msgBurAvisoQuitar(); msgEncimaAbrir(null);
+    });
+    E.av.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); const k = E.av.dataset.key; msgBurAvisoQuitar(true); if(k) mavAbrir(k); });
+    E.av.addEventListener('touchstart', function(e){ e.stopPropagation(); clearTimeout(E.avT); }, { passive: true });
+    E.av.addEventListener('touchend', function(){ if(E.raiz.classList.contains('avisa')) E.avT = setTimeout(msgBurAvisoQuitar, 2500); }, { passive: true });
+    // la pantalla cambió de tamaño, se giró o salió el teclado: se vuelve a acomodar (dentro de lo que se ve)
+    const otraVez = function(){ cancelAnimationFrame(E.cuadro); E.cuadro = requestAnimationFrame(msgBurVer); };
+    window.addEventListener('resize', otraVez); window.addEventListener('orientationchange', function(){ setTimeout(msgBurVer, 300); });
+    if(window.visualViewport){ window.visualViewport.addEventListener('resize', otraVez); window.visualViewport.addEventListener('scroll', otraVez); }
+    document.addEventListener('focusin', function(){ setTimeout(msgBurVer, 350); }); document.addEventListener('focusout', function(){ setTimeout(msgBurVer, 350); });
+    // lo de la página se achicó o creció (sin candado): se acomoda en ese mismo cuadro, sin esperar al reloj
+    try{ if(window.ResizeObserver) new ResizeObserver(function(){ if(!E.raiz.hidden && !msgBurCandado()) msgBurVer(); }).observe(document.body); }catch(x){}
+    // sin candado corre la ventana: la burbuja se apaga mientras corre y vuelve a su lugar de la pantalla cuando de verdad se para.
+    // iOS: la inercia sigue después de soltar y a veces deja huecos sin «scroll»: mientras haya dedo no vuelve; sin dedo espera scrollend
+    // (si el aparato lo tiene) o un rato largo sin moverse.
+    const espera = function(){ return 'onscrollend' in window ? 1200 : 500; };
+    document.addEventListener('touchstart', function(){ E.dedo = true; }, { passive: true, capture: true });
+    const sinDedo = function(e){ if(e && e.touches && e.touches.length) return; E.dedo = false; if(E.corre){ clearTimeout(E.corre); E.corre = setTimeout(msgBurQuieta, espera()); } };
+    document.addEventListener('touchend', sinDedo, { passive: true, capture: true }); document.addEventListener('touchcancel', sinDedo, { passive: true, capture: true });
+    window.addEventListener('scroll', function(){
+      if(!E.raiz || E.raiz.hidden || E.arr) return;
+      if(msgBurCandado()){ otraVez(); return; }   // con candado la ventana solo se mueve por el teclado
+      if(!E.corre && Date.now() - (E.yaT || 0) < 400 && Math.abs(window.scrollY - E.yaY) < 1) return;   // el ajuste de la página al acortarse (msgBurCaja): ya está en su lugar
+      if(!E.corre){ E.raiz.classList.add('corre'); msgBurAvisoQuitar(); }
+      clearTimeout(E.corre); E.corre = setTimeout(msgBurQuieta, espera());
+    }, { passive: true });
+    window.addEventListener('scrollend', function(){ if(E.corre && !E.dedo){ clearTimeout(E.corre); E.corre = setTimeout(msgBurQuieta, 350); } });   // un respiro: si la inercia sigue, el «scroll» que viene lo vuelve a esperar
+    return r;
+  }
+  function msgBurCandado(){ return getComputedStyle(document.body).position === 'fixed'; }
+  // la página se paró: la burbuja vuelve (si todavía hay dedo, se espera otro poco)
+  function msgBurQuieta(){
+    const E = msgBurE(); if(!E.corre) return;
+    if(E.dedo){ clearTimeout(E.corre); E.corre = setTimeout(msgBurQuieta, 300); return; }
+    clearTimeout(E.corre); E.corre = 0; msgBurVer(); if(E.raiz) E.raiz.classList.remove('corre');
+  }
+  // se acaba el arrastre (soltó, o el sistema se llevó el dedo): su aspecto de siempre y, si se movió, se guarda donde quedó
+  function msgBurSoltar(guardar){
+    const E = msgBurE(), a = E.arr; if(!a) return;
+    E.arr = null; try{ if(E.bot.hasPointerCapture && E.bot.hasPointerCapture(a.id)) E.bot.releasePointerCapture(a.id); }catch(x){}
+    if(E.raiz) E.raiz.classList.remove('arrastra');
+    if(!a.mueve) return;
+    E.sinClic = Date.now();
+    if(guardar) msgBurGuardar(E.x, E.y);
+  }
+  // ¿se enseña? con sesión (o el temporal con su PIN), fuera de la puerta, con Mensajes cerrado y si su papel tiene Mensajes
+  function msgBurToca(){
+    const b = document.body; if(!b) return false;
+    if(b.classList.contains('msg-encima')) return false;
+    if(b.classList.contains('mg-asis') && !b.classList.contains('asis-msg')) return false;   // el asistente sin Mensajes (su barra tampoco lo trae)
+    const g = document.getElementById('authGate'); if(g && !g.classList.contains('done') && g.getClientRects().length) return false;   // la puerta
+    if(MSG.root && MSG.root.getClientRects().length) return false;   // Mensajes ya está a la vista
+    try{ return !!(signedIn() || msgEsCasual()); }catch(e){ return false; }
+  }
+  function msgBurOscuro(){ const c = document.body.classList; return c.contains('side-amg') || c.contains('side-manager') || (c.contains('casual-home') && !c.contains('cala-trd')); }
+  // las orillas seguras (isla, rayita de abajo) que da el aparato
+  function msgBurSafe(){
+    const E = msgBurE(); if(!E.sa) return { t: 0, r: 0, b: 0, l: 0 };
+    const cs = getComputedStyle(E.sa);
+    return { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+  }
+  // la orilla de arriba de la barra de abajo que se vea (la burbuja nunca la tapa): las barras conocidas y, por si sale una nueva,
+  // cualquier tira suelta en el body pegada abajo (que no sea una hoja: esas van encima de la burbuja)
+  var MSG_BUR_BARRAS = '#barraPie, #rdTabbar, #amgPie, #amgxPie, #calaPie, #caltPie, #thoPie, #tpanPie, #rdmsPie, #rdAcc, .rdmg-barra, main > .tab-panel.active > .action-bar, .casualpan:not([hidden]) > .action-bar';
+  function msgBurPiso(arriba, abajo){
+    let piso = abajo;
+    const mira = function(el, suelta){
+      if(!el.getClientRects().length) return; const cs = getComputedStyle(el); if(cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return;
+      if(suelta){ const z = parseInt(cs.zIndex, 10); if(z >= 56) return; }
+      const r = el.getBoundingClientRect(); if(r.height < 20 || r.bottom < abajo - 140 || r.top < arriba + (abajo - arriba) * 0.45) return;
+      if(suelta && (r.height > (abajo - arriba) * 0.35 || r.bottom < abajo - 60)) return;
+      piso = Math.min(piso, r.top);
+    };
+    document.querySelectorAll(MSG_BUR_BARRAS).forEach(function(el){ mira(el, false); });
+    for(const el of document.body.children){ if(el.id === 'msgBur' || /^(MAIN|SCRIPT|STYLE|TEMPLATE|LINK|svg)$/i.test(el.tagName) || el.matches(MSG_BUR_BARRAS)) continue; mira(el, true); }
+    return piso;
+  }
+  // dónde puede estar la esquina de la burbuja (en coordenadas de la pantalla): lo que se ve (visualViewport: sin el teclado), menos orillas y barra
+  function msgBurArea(){
+    const E = msgBurE(), vv = window.visualViewport, sa = msgBurSafe();
+    const L = vv ? vv.offsetLeft : 0, T = vv ? vv.offsetTop : 0, VW = vv ? vv.width : window.innerWidth, VH = vv ? vv.height : window.innerHeight;
+    const minX = L + sa.l + E.m, maxX = Math.max(minX, L + VW - sa.r - E.mR - E.s);
+    const minY = T + sa.t + E.mT;
+    const piso = msgBurPiso(T, T + VH), fondo = piso < T + VH - 1 ? piso - E.m : T + VH - sa.b - E.m;
+    return { minX, maxX, minY, maxY: Math.max(minY, fondo - E.s) };
+  }
+  // la pantalla «entera» para las fracciones: el alto SIN teclado (con teclado iOS también achica innerHeight)
+  function msgBurBase(){
+    const E = msgBurE(), W = window.innerWidth, H = window.innerHeight, f = document.activeElement;
+    if(E.ancho !== W){ E.ancho = W; E.altoSin = 0; }
+    const escribe = !!(f && f !== document.body && (f.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)));
+    if(!escribe || !E.altoSin) E.altoSin = escribe ? Math.max(E.altoSin, H) : H;
+    return { W, H: E.altoSin };
+  }
+  function msgBurLeer(){
+    try{ const o = JSON.parse(localStorage.getItem('msgBurbuja:v1') || 'null'); if(o && isFinite(o.fx) && isFinite(o.fy)) return { fx: Math.min(1, Math.max(0, +o.fx)), fy: Math.min(1, Math.max(0, +o.fy)) }; }catch(e){}
+    return null;
+  }
+  function msgBurGuardar(x, y){
+    const B = msgBurBase(), s = msgBurE().s;
+    try{ localStorage.setItem('msgBurbuja:v1', JSON.stringify({ fx: +(x / Math.max(1, B.W - s)).toFixed(6), fy: +(y / Math.max(1, B.H - s)).toFixed(6) })); }catch(e){}
+  }
+  // la primera vez: a la derecha (con aire para el número rojo), de la mitad para abajo, nunca encima de la barra ni de la esfera de Lumi
+  function msgBurSinLumi(x, y, A){
+    const s = msgBurE().s;
+    for(const el of document.querySelectorAll('.rdmg-lumi, #asAbrir')){
+      if(!el.getClientRects().length) continue; const r = el.getBoundingClientRect();
+      if(x + s + 12 < r.left || x - 12 > r.right || y + s + 12 < r.top || y - 12 > r.bottom) continue;
+      const arriba = r.top - s - 14; return arriba >= A.minY ? arriba : r.bottom + 14;
+    }
+    return y;
+  }
+  function msgBurDonde(){
+    const E = msgBurE(), A = msgBurArea(), B = msgBurBase(), g = msgBurLeer();
+    let x, y;
+    if(g){ x = g.fx * (B.W - E.s); y = g.fy * (B.H - E.s); }
+    else { x = A.maxX; y = msgBurSinLumi(A.maxX, Math.min(A.maxY, Math.round((B.H - E.s) * 0.62)), A); }
+    return { x: Math.min(A.maxX, Math.max(A.minX, x)), y: Math.min(A.maxY, Math.max(A.minY, y)) };
+  }
+  // #msgBur a la esquina de la pantalla y de su tamaño (con candado ya está; sin candado es donde va la página ahora). Sin candado, si
+  // estaba en el fondo de la página, primero se recoge (top 0) para no detenerla si lo de adentro se achicó, y luego se pone otra vez.
+  function msgBurCaja(){
+    const E = msgBurE(), r = E.raiz, de = document.documentElement;
+    const w = de.clientWidth + 'px', h = de.clientHeight + 'px';
+    if(r.style.width !== w) r.style.width = w; if(r.style.height !== h) r.style.height = h;
+    if(!msgBurCandado()){ const t = parseFloat(r.style.top) || 0; if(t > 0 && t + de.clientHeight >= de.scrollHeight - 1){ r.style.top = '0px'; } }
+    const o = r.getBoundingClientRect(); E.yaY = window.scrollY; E.yaT = Date.now();
+    if(Math.abs(o.left) > .5) r.style.left = ((parseFloat(r.style.left) || 0) - o.left) + 'px';
+    if(Math.abs(o.top) > .5) r.style.top = ((parseFloat(r.style.top) || 0) - o.top) + 'px';
+  }
+  // pone la burbuja en (x, y) de la pantalla; se mueve con transform: no se vuelve a dibujar nada, ni al arrastrar
+  function msgBurPoner(x, y){
+    const E = msgBurE(); if(!E.raiz) return;
+    if(!E.arr) msgBurCaja();
+    E.x = Math.round(x); E.y = Math.round(y);
+    const tr = 'translate3d(' + E.x + 'px,' + E.y + 'px,0)'; if(E.bot.style.transform !== tr) E.bot.style.transform = tr;
+    if(!E.av.hidden) msgBurAvisoLugar();
+  }
+  // se enseña o se esconde, y se acomoda (el reloj de 400 ms, el tamaño, el teclado, al pararse la página)
+  function msgBurVer(){
+    const E = msgBurE(); if(!E.raiz && !msgBurCrear()) return;
+    const toca = msgBurToca();
+    if(E.raiz.hidden === toca) E.raiz.hidden = !toca;
+    if(!toca){ if(E.arr) msgBurSoltar(true); if(!E.av.hidden) msgBurAvisoQuitar(true); return; }
+    const osc = msgBurOscuro(); if(E.raiz.classList.contains('oscuro') !== osc) E.raiz.classList.toggle('oscuro', osc);
+    if(E.n < 0) msgBurPintar();
+    if(E.arr || E.corre) return;   // el dedo la lleva, o la página está corriendo
+    const d = msgBurDonde(); msgBurPoner(d.x, d.y);
+  }
+  // el número rojo: los mismos sin leer del azulejo y de la barra (msgSinLeer); en 0 no se ve.
+  // El temporal (PIN) no tiene MSG.yo y msgSinLeer le da 0: se cuentan igual que los números de su barra de Chats.
+  function msgBurCuenta(){
+    if(MSG.yo) return msgSinLeer();
+    if(!msgEsCasual()) return 0;
+    return MSG.lista.filter(m => msgEsParaMi(m) && !msgLeido(m) && msgVisible(m) && !msgArchivada(msgOtro(m))).length;
+  }
+  function msgBurPintar(n){
+    const E = msgBurE(); if(!E.bot) return;
+    if(n == null || !MSG.yo){ try{ n = msgBurCuenta(); }catch(e){ n = 0; } }
+    E.n = n;
+    const t = n > 99 ? '99+' : String(n), en = typeof idiEn === 'function' && idiEn();
+    const al = (en ? 'Messages' : 'Mensajes') + (n ? ' · ' + t + (en ? ' unread' : ' sin leer') : '');
+    const x = E.bot.querySelector('.msg-bur-n');
+    if(x){ if(x.hidden !== !n) x.hidden = !n; const w = n ? t : ''; if(x.textContent !== w) x.textContent = w; }
+    if(E.bot.getAttribute('aria-label') !== al) E.bot.setAttribute('aria-label', al);
+  }
+  // ¿lo de arriba en ese punto de la pantalla es la burbuja (o su aviso)? Si una hoja, el visor o un menú la tapa, no.
+  function msgBurArriba(el, x, y){ const e = document.elementFromPoint(x, y); return !!(e && (e === el || el.contains(e))); }
+  // LLEGA UN MENSAJE (mavRevisar ya decidió: no es mío, es nuevo, una sola vez, y Mensajes no está abierto): un aviso de vidrio sale de la
+  // burbuja unos 4 s; tocarlo abre esa plática encima. Si la burbuja no se ve (la puerta, la página corriendo) o algo la tapa (una hoja,
+  // el visor de fotos, el menú del manager), devuelve false y sale la tarjeta de arriba de siempre: el mensaje nunca se pierde callado.
+  function msgBurAviso(m, key){
+    const E = msgBurE(); if(!E.raiz || E.raiz.hidden || msgEncimaAbierta() || E.corre || E.arr) return false;
+    const rb = E.bot.getBoundingClientRect(); if(!rb.width || !msgBurArriba(E.bot, rb.left + rb.width / 2, rb.top + rb.height / 2)) return false;
+    const T = mavTexto(m, key), av = E.av;
+    av.dataset.key = key;
+    av.setAttribute('aria-label', T.titulo + '. ' + T.quien + T.res);
+    av.innerHTML = '<span class="mav-av">' + msgAvatar(key, T.titulo) + '</span><span class="msg-bur-av-t"><span class="msg-bur-av-1"><b data-no-idioma>' + esc(T.titulo) + '</b><i>' + (T.en ? 'now' : 'ahora') + '</i></span>'
+      + '<span class="msg-bur-av-2" data-no-idioma>' + esc(T.quien + T.res) + '</span></span><span class="msg-bur-av-cuenta" aria-hidden="true"><span></span></span>';
+    clearTimeout(E.avQ); av.hidden = false; msgBurAvisoLugar();
+    E.raiz.classList.remove('avisa'); void av.offsetWidth; E.raiz.classList.add('avisa');
+    // el aviso también tiene que quedar a la vista (una hoja puede tapar ese pedazo): si no, se quita y sale la tarjeta de arriba
+    const ra = av.getBoundingClientRect();
+    if(!msgBurArriba(av, ra.left + ra.width / 2, ra.top + ra.height / 2) || !msgBurArriba(av, ra.left + 14, ra.top + ra.height / 2) || !msgBurArriba(av, ra.right - 14, ra.top + ra.height / 2)){ msgBurAvisoQuitar(true); return false; }
+    clearTimeout(E.avT); E.avT = setTimeout(msgBurAvisoQuitar, 4000);
+    return true;
+  }
+  // el aviso al lado de la burbuja (hacia adentro de la pantalla), a su altura, dentro de lo que se ve
+  function msgBurAvisoLugar(){
+    const E = msgBurE(), av = E.av; if(!av || av.hidden) return;
+    const A = msgBurArea(), s = E.s, izqLibre = E.x - 8 - (A.minX), derLibre = (A.maxX + s) - (E.x + s + 8);
+    const haciaIzq = izqLibre >= derLibre, libre = haciaIzq ? izqLibre : derLibre;
+    let w, x, y;
+    if(libre >= 180){ w = Math.min(286, libre); x = haciaIzq ? E.x - 8 - w : E.x + s + 8; y = E.y + s / 2 - 33 - 4; }
+    else { w = Math.min(286, A.maxX + s - A.minX); x = Math.min(A.maxX + s - w, Math.max(A.minX, E.x + s / 2 - w / 2)); y = E.y - 66 - 10 >= A.minY ? E.y - 66 - 10 : E.y + s + 10; }
+    y = Math.min(A.maxY + s - 66, Math.max(A.minY, y));
+    av.style.width = Math.round(w) + 'px';
+    av.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+    av.style.setProperty('--mb-dx', (haciaIzq ? 16 : -16) + 'px');
+  }
+  // se va el aviso: deja de recibir el dedo en ese mismo momento (CSS: solo .avisa lo recibe) y se esconde al terminar de apagarse
+  function msgBurAvisoQuitar(ya){
+    const E = msgBurE(); if(!E.raiz) return;
+    clearTimeout(E.avT); E.raiz.classList.remove('avisa');
+    clearTimeout(E.avQ);
+    if(ya === true){ E.av.hidden = true; return; }
+    E.avQ = setTimeout(function(){ if(!E.raiz.classList.contains('avisa')) E.av.hidden = true; }, 260);
+  }
+  msgBurCrear();
+  setInterval(function(){ try{ msgBurVer(); msgEncimaMedir(); }catch(e){} }, 400);
   // Lumi: navegar{pantalla:'mensajes', con:'c:<id>'|'t:<id>'|'todos'} (R82: o pestana:'grupos'|'llamadas'|'peticiones')
-  window.__msgDesdeLumi = function(nav){ if(!nav || nav.pantalla !== 'mensajes') return false; navStack = []; updateNavButtons(); showTab('mensajes'); if(SIDE === 'manager' && isManager()) pushBack('mgrrest'); MSG.pestanaPend = nav.pestana ? String(nav.pestana) : null; msgEntrar(document.querySelector('.tab-panel[data-tab="mensajes"] .msg-root'), nav.con || null); return true; };
+  window.__msgDesdeLumi = function(nav){ if(!nav || nav.pantalla !== 'mensajes') return false; return msgEncimaAbrir(nav.con || null, nav.pestana || null); };   // (9-dic-2026, Opción 1) encima, como todo lo demás
   // (Albañil) la puerta: una tarjeta de vidrio por cada adelanto / pago que me enviaron y no he contestado
   function doorPetAvisoPintar(){
     const box = document.getElementById('doorPetAvisos'); if(!box) return;
@@ -128802,9 +129208,8 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   function doorMsgAbrir(con){ const v = $('#doorMsgVelo'); if(!v) return; v.hidden = false; msgEntrar(v.querySelector('.msg-root'), con || null); try{ if(window.__casualPush && msgEsCasual()) window.__casualPush.alEntrar(); }catch(e){} }
   if($('#doorMensajes')) $('#doorMensajes').addEventListener('click', () => doorMsgAbrir(null));
   if($('#doorMsgVolver')) $('#doorMsgVolver').addEventListener('click', () => { if(msgAtrasPie()) return; $('#doorMsgVelo').hidden = true; try{ msgPintarTiles(); }catch(e){} });
-  if($('#goMensajes')) $('#goMensajes').addEventListener('click', () => setTimeout(() => msgEntrar(document.querySelector('.tab-panel[data-tab="mensajes"] .msg-root')), 60));
-  if($('#mgrGoMensajes')) $('#mgrGoMensajes').addEventListener('click', () => { showTab('mensajes'); pushBack('mgrrest'); msgEntrar(document.querySelector('.tab-panel[data-tab="mensajes"] .msg-root')); });
-  if($('#casualTileMensajes')) $('#casualTileMensajes').addEventListener('click', () => setTimeout(() => { msgEntrar(document.querySelector('[data-casual-pan="mensajes"] .msg-root')); try{ if(window.__casualPush) window.__casualPush.alEntrar(); }catch(e){} }, 60));
+  // (9-dic-2026, Opción 1) #goMensajes (data-go-tab) y el azulejo del temporal (data-casual-go) ya abren la capa en su propio toque
+  if($('#mgrGoMensajes')) $('#mgrGoMensajes').addEventListener('click', () => { msgEncimaAbrir(null); });
 
   // ===================== (12-nov-2026) REPORTAR Y BLOQUEAR (fr-29) =====================
   // Apple 1.2. Solo para los de CUENTA. Sin el SQL (la tabla mensajes_bloqueos no existe) no aparece nada: RB.ok queda en false.
@@ -130823,6 +131228,107 @@ html body.rd-msgs .msg-root .mi2 .msg-tk.leido, html body.rd-msgs .msg-root .mi2
 .mav-t small{font:400 14px/18px "Avenir Next", -apple-system, system-ui, sans-serif; color:#3c3c43; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word;}
 .mav-h{flex:none; align-self:flex-start; margin-top:2px; font:500 12px/16px "Avenir Next", -apple-system, system-ui, sans-serif; color:#8e8e93;}
 @media (prefers-reduced-motion: reduce){.mav, .mav.ve{transition:none}}
+</style>
+<style id="msgEncimaCss">
+/* ===== (9-dic-2026) OPCIÓN 1 · MENSAJES ENCIMA (ver msgEncimaAbrir) =====
+   La capa de Mensajes encima de la pantalla donde está (y abajo, la burbuja que la abre). NADA fixed ni sticky: el body se
+   cierra con el candado (lo mismo que body.fija / body.menu) y la capa es absolute contra el body (<main> no tiene position: no es su
+   caja, ni la corre con su scroll ni la recorta). La pantalla de abajo no se mueve ni se esconde: solo queda tapada. */
+/* el candado: la pantalla de abajo no se mueve mientras la capa está abierta (body.fija y body.menu ya lo traen) */
+html body.msg-encima{position:fixed; inset:0; overflow:hidden;}
+html body.msg-encima.casual-home{position:fixed; inset:0; overflow:hidden;}
+html body.msg-encima:has(#casualHome:not([hidden])){position:fixed; inset:0; overflow:hidden;}   /* le gana a body.menu:has(#casualHome:not([hidden])) (static); sin !important: el teclado mueve top/alto del body */
+/* la capa: el panel de Mensajes de siempre (el mismo .msg-root), encima de todo lo de la pantalla */
+html body.msg-encima main > .tab-panel[data-tab="mensajes"],
+html body.msg-encima #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden]){display:flex !important; flex-direction:column; position:absolute; left:0; right:0; top:0; bottom:0; z-index:10030; box-sizing:border-box; width:auto; max-width:none; margin:0; padding:var(--me-top, 0px) 0 0; border:0; border-radius:0; background:#000;}
+html body.msg-encima main > .tab-panel[data-tab="mensajes"] > .msg-root,
+html body.msg-encima #casualRestPage > .casualpan[data-casual-pan="mensajes"] > .msg-root{position:relative; inset:auto; z-index:auto; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; margin:0;}
+html body.msg-encima main > .tab-panel[data-tab="mensajes"] .msg-chat:not([hidden]){flex:1 1 auto; min-height:0;}
+html body.msg-encima main > .tab-panel[data-tab="mensajes"] .msg-burbujas{flex:1 1 0; height:auto; min-height:0;}
+/* con la cabecera de abajo a la vista: ella se ve oscurecida arriba (tocarla cierra) y la hoja empieza debajo, con sus esquinas */
+html body.msg-encima-cab main > .tab-panel[data-tab="mensajes"],
+html body.msg-encima-cab #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden]){background:rgba(0,0,0,.55);}
+html body.msg-encima-cab main > .tab-panel[data-tab="mensajes"]::after,
+html body.msg-encima-cab #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden])::after{content:''; position:absolute; left:0; right:0; top:var(--me-top, 0px); height:12px; z-index:9; pointer-events:none;
+  background:radial-gradient(circle at 100% 100%, rgba(3,3,4,0) 11.5px, #030304 12px) left top / 12px 12px no-repeat, radial-gradient(circle at 0 100%, rgba(3,3,4,0) 11.5px, #030304 12px) right top / 12px 12px no-repeat;}
+/* debajo de la cabecera no hace falta el hueco de la isla de la cámara */
+html body.msg-encima-cab .msg-root .msg-lista:not([hidden]){padding-top:4px !important;}
+html body.msg-encima-cab .msg-root.en-chat .msg-cab{padding-top:6px !important;}
+html body.msg-encima-cab .msg-root .rdgi-cab{padding-top:10px !important;}
+html body.msg-encima-cab .msg-root .k10-cab{padding-top:4px !important;}
+html body.msg-encima-cab .msg-root .k5-hoja{padding-top:6px !important;}
+/* las barras de abajo de la pantalla se quedan en su lugar (no cambia nada de su tamaño), tapadas */
+html body.msg-encima #barraFija, html body.msg-encima #barraPie, html body.msg-encima #rdTabbar, html body.msg-encima #rdAcc, html body.msg-encima #rdAccAviso,
+html body.msg-encima #amgPie, html body.msg-encima #amgxPie, html body.msg-encima #calaPie, html body.msg-encima #caltPie, html body.msg-encima #thoPie,
+html body.msg-encima:not(.rdms-sol) #rdmsPie{visibility:hidden !important;}
+/* Solicitudes del manager (desde su inicio): su cabecera y su barra van arriba de la capa */
+html body.msg-encima.rdms-sol main > #rdmsCab{display:flex !important; z-index:10032;}
+html body.msg-encima.rdms-sol #rdmsPie{z-index:10032;}
+/* en la computadora: la hoja en la columna de la pantalla de abajo (msgEncimaMedir pone --me-l / --me-r; en el teléfono valen 0) */
+html body.msg-encima main > .tab-panel[data-tab="mensajes"],
+html body.msg-encima #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden]){padding-left:var(--me-l, 0px); padding-right:var(--me-r, 0px);}
+html body.msg-encima-cab main > .tab-panel[data-tab="mensajes"]::after,
+html body.msg-encima-cab #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden])::after{left:var(--me-l, 0px); right:var(--me-r, 0px);}
+
+/* ===== (9-dic-2026) LA BURBUJA DE MENSAJES · estilo A «Cristal líquido» (ver msgBurCrear) =====
+   #msgBur es absolute, suelto en el body (fuera de <main>), sin fixed ni sticky. Encima del contenido y de las barras (41-50), debajo de
+   todo velo, hoja u hoja de fotos (60 en adelante). Solo la burbuja y su aviso reciben el dedo. */
+#msgBur{position:absolute; left:0; top:0; width:0; height:0; z-index:56; pointer-events:none; overflow:clip;}   /* msgBurCaja le da el tamaño de la pantalla: nada de adentro ensancha ni alarga la página */
+#msgBur[hidden]{display:none !important;}
+@media print{ #msgBur{display:none !important;} }   /* nunca sale en un PDF ni al imprimir */
+#msgBur .msg-bur-sa{position:absolute; left:0; top:0; width:0; height:0; visibility:hidden; pointer-events:none; padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);}
+#msgBur .msg-bur{position:absolute; left:0; top:0; box-sizing:border-box; width:58px; height:58px; min-width:0; min-height:0; margin:0; padding:0; border:0; border-radius:50%; background:none; box-shadow:none; outline-offset:4px;
+  pointer-events:auto; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; cursor:grab; will-change:transform; transition:opacity .14s ease;}
+#msgBur .msg-bur-c{position:absolute; left:0; top:0; width:58px; height:58px; transition:transform .16s ease; pointer-events:none;}   /* el dedo solo lo recibe el círculo del botón (border-radius 50%) */
+#msgBur .msg-bur:active .msg-bur-c{transform:scale(.96);}
+#msgBur.arrastra .msg-bur{cursor:grabbing;}
+#msgBur.arrastra .msg-bur-c{transform:scale(1.08);}
+#msgBur .msg-bur-capa{position:absolute; left:0; top:0; width:58px; height:58px; overflow:visible; filter:drop-shadow(0 7px 10px rgba(16,70,190,.38)) drop-shadow(0 0 9px rgba(70,160,255,.45));}
+#msgBur.arrastra .msg-bur-capa{filter:drop-shadow(0 20px 18px rgba(16,50,140,.40)) drop-shadow(0 0 12px rgba(70,160,255,.55));}
+#msgBur.oscuro .msg-bur-capa{filter:drop-shadow(0 0 14px rgba(60,150,255,.75)) drop-shadow(0 0 4px rgba(120,200,255,.6));}
+#msgBur.oscuro.arrastra .msg-bur-capa{filter:drop-shadow(0 18px 18px rgba(0,0,0,.6)) drop-shadow(0 0 16px rgba(60,150,255,.8));}
+#msgBur .msg-bur-n{position:absolute; top:-8px; right:-9px; z-index:2; box-sizing:border-box; min-width:23px; height:23px; padding:0 6px; border-radius:12px; background:linear-gradient(180deg,#ff5d54,#e1241b); color:#fff;
+  font:700 13.5px/23px -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; font-style:normal; text-align:center; box-shadow:0 0 0 2px #fff, 0 3px 8px rgba(210,30,20,.45); pointer-events:none;}
+#msgBur.oscuro .msg-bur-n{box-shadow:0 0 0 2px #050506, 0 3px 10px rgba(255,60,40,.5);}
+#msgBur .msg-bur-n[hidden]{display:none !important;}
+#msgBur.corre .msg-bur{opacity:0; pointer-events:none;}
+/* las ondas cuando llega un mensaje (un span de HTML, no dentro del SVG) */
+#msgBur .msg-bur-onda{position:absolute; left:0; top:0; box-sizing:border-box; width:58px; height:50px; border-radius:17px; border:2px solid rgba(31,111,224,.38); opacity:0; pointer-events:none;}
+#msgBur.avisa .msg-bur-onda{animation:mbOnda 1.3s ease-out 2;}
+@keyframes mbOnda{0%{opacity:.9; transform:scale(1);} 100%{opacity:0; transform:scale(1.4);}}
+/* el aviso de vidrio que sale de la burbuja */
+#msgBur .msg-bur-aviso{position:absolute; left:0; top:0; box-sizing:border-box; width:286px; height:66px; min-height:0; margin:0; display:flex; align-items:center; gap:11px; padding:0 14px 0 11px; border:0; border-radius:12px;
+  text-align:left; text-transform:none; letter-spacing:0; color:#111; pointer-events:none; cursor:pointer; -webkit-tap-highlight-color:transparent;
+  background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(240,246,255,.72)); -webkit-backdrop-filter:blur(18px) saturate(1.8); backdrop-filter:blur(18px) saturate(1.8);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.9), 0 0 0 1px rgba(31,111,224,.16), 0 14px 30px rgba(20,40,90,.22);
+  opacity:0; translate:var(--mb-dx, 16px) 0; scale:.96; transition:opacity .18s ease, translate .26s cubic-bezier(.2,.8,.2,1), scale .26s cubic-bezier(.2,.8,.2,1);}
+#msgBur .msg-bur-aviso[hidden]{display:none !important;}
+#msgBur.avisa .msg-bur-aviso{opacity:1; translate:0 0; scale:1; pointer-events:auto;}   /* solo mientras se ve: apagándose ya no tapa nada */
+#msgBur .msg-bur-aviso *{pointer-events:none;}
+#msgBur.oscuro .msg-bur-aviso{color:#fff; background:linear-gradient(180deg,rgba(40,44,56,.78),rgba(20,22,30,.78)); box-shadow:inset 0 0 0 1px rgba(255,255,255,.12), 0 14px 30px rgba(0,0,0,.5);}
+#msgBur .msg-bur-aviso .mav-av{flex:none; width:38px; height:38px; position:relative; border-radius:50%; overflow:hidden;}
+#msgBur .msg-bur-aviso .mav-av .msg-av{width:38px; height:38px; font-size:16px;}
+#msgBur .msg-bur-av-t{flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;}
+#msgBur .msg-bur-av-1{display:flex; justify-content:space-between; align-items:baseline; gap:8px; min-width:0;}
+#msgBur .msg-bur-av-1 b{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:700 15.5px/1.15 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; color:#111;}
+#msgBur .msg-bur-av-1 i{flex:none; font:500 12.5px/1 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; font-style:normal; color:#1f6fe0;}
+#msgBur .msg-bur-av-2{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:400 14.5px/1.2 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; color:#3c4048;}
+#msgBur.oscuro .msg-bur-av-1 b{color:#fff;}
+#msgBur.oscuro .msg-bur-av-2{color:#c9ccd4;}
+#msgBur .msg-bur-av-cuenta{position:absolute; left:12px; right:12px; bottom:5px; height:2.5px; border-radius:2px; background:rgba(31,111,224,.14); pointer-events:none;}
+#msgBur .msg-bur-av-cuenta span{display:block; width:100%; height:100%; border-radius:2px; background:linear-gradient(90deg,#1f6fe0,#5ac8ff); transform-origin:left center; transform:scaleX(0);}
+#msgBur.avisa .msg-bur-av-cuenta span{animation:mbCuenta 4s linear forwards;}
+@keyframes mbCuenta{from{transform:scaleX(1);} to{transform:scaleX(0);}}
+@media (prefers-reduced-motion: reduce){
+  #msgBur .msg-bur-aviso{translate:none; scale:none; transition:opacity .01s linear;}
+  #msgBur .msg-bur-c, #msgBur .msg-bur{transition:none;}
+  #msgBur.avisa .msg-bur-onda{animation:none;}
+  #msgBur.avisa .msg-bur-av-cuenta span{animation:none; transform:scaleX(1);}
+}
+/* la burbuja reemplaza la entrada «Mensajes» de las barras de abajo (su maqueta «En el menú»: Inicio · Manual · Perfil) */
+html body #rdTabbar .rd-tab[data-rd-tab="mensajes"], html body #amgPie [data-amgb="mensajes"], html body .rdmg-barra .rdmg-pag [data-rdmg-ir="msg"],
+html body #rdmsPie [data-rdms-acc="mensajes"], html body #caltPie [data-caltp="msg"], html body #tpanPie [data-tpan="msg"], html body #calaPie [data-cala="msg"],
+html body #amgxPie [data-amgx="mensajes"]{display:none !important;}
 </style>
 </body>
 </html>
