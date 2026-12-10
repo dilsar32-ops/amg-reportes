@@ -24680,7 +24680,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-09-R774';
+  const APP_BUILD = '2026-12-09-R775';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -89636,7 +89636,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function visGuardiaSalida(seguir){
     try{
       try{ if(window.__rdxSoltarYa) window.__rdxSoltarYa(); }catch(e){}   // (R138) antes de ver si hay algo sin guardar
-      if(document.body.classList.contains('msg-encima') && typeof msgEncimaCerrar === 'function'){ msgEncimaCerrar(seguir !== goBack); if(seguir === goBack) return true; }   // (9-dic-2026, Opción 1) con Mensajes encima: «atrás» solo cierra la capa; al menú, sin la capa (nada negro ni trabado)
+      if(document.body.classList.contains('msg-encima') && typeof msgEncimaCerrar === 'function'){ if(seguir === goBack && typeof meBajar === 'function'){ meBajar(); return true; } msgEncimaCerrar(seguir !== goBack); if(seguir === goBack) return true; }   // (9-dic-2026, Opción 1) con Mensajes encima: «atrás» solo cierra la capa; al menú, sin la capa (nada negro ni trabado)
       if(visSaliendo || document.body.classList.contains('menu')) return false;
       try{ if(typeof fpGuardiaSalida === 'function' && fpGuardiaSalida(seguir, seguir === goMenu || !navStack.length)) return true; }catch(e){}   // (R132) el plano sin mandar
       try{ if(mggGuardia(() => { visSaliendo = true; try{ seguir(); }finally{ visSaliendo = false; } })) return true; }catch(e){}   // (R632) el manager cambió un labor log que le mandaron
@@ -122570,26 +122570,91 @@ function lumiIncompleteSpeechReply(text){
   }
   // (9-dic-2026) RESPUESTAS RÁPIDAS + ESCUCHAR el mensaje
   const RR_ICO_OIR = '<svg class="rr-bocina" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/></svg><span class="rr-ondas" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+  // (9-dic-2026) RESPUESTAS SEGÚN LA PLÁTICA (su regla: nada de palabras sueltas; lo que a ÉL le toca contestar en ESA plática)
   // (lo del carrito — En camino, Llegué, Listo, Tarde, Fotos, Material — sigue en el carrito: aquí no se repite)
-  const RR_SIEMPRE = [['👍 Ok', '👍 OK'], ['Sí', 'Yes'], ['No', 'No'], ['Gracias', 'Thanks'], ['Ahorita voy', 'On it'], ['Ya lo vi', 'Got it'], ['Llámame', 'Call me'], ['Ahorita no puedo', "Can't right now"]];
-  function rrSegun(m){   // las que van primero, según lo último que le llegó
-    if(!m || msgMio(m) || m.borrado_at || !m.texto) return [];
-    const t = msgSinAcentos(m.texto);
-    if(/\b(foto|fotos|picture|pictures|photo|photos|pic|pics)\b/.test(t)) return [['Ya la mando', 'Sending it now'], ['Ahorita no puedo', "Can't right now"]];
-    if(/(a que hora|cuando|llegas|vienes|vas a llegar|cuanto te falta|donde estas|what time|when|eta|how long|where are you)/.test(t)) return [['En 10 min', 'In 10 min'], ['En 30 min', 'In 30 min'], ['Mañana temprano', 'Tomorrow morning']];
-    if(/\?/.test(t) || /^(puedes|podes|tienes|vas|hay|ya|can you|could you|do you|are you|is it|did you)\b/.test(t)) return [['Sí', 'Yes'], ['No', 'No'], ['Ahorita voy', 'On it'], ['Ahorita no puedo', "Can't right now"]];
-    return [];
+  // lo que le llegó después de lo último que él mandó (lo más nuevo al final); si lo último es suyo, no hay nada que contestar
+  function rrPendientes(ms){
+    const out = [];
+    for(let i = (ms || []).length - 1; i >= 0 && out.length < 4; i--){
+      const m = ms[i]; if(!m || m._pendiente) continue;
+      if(msgMio(m)) break;
+      if(m.borrado_at || m.tipo === 'peticion') continue;
+      { const ts = Date.parse(m.created_at || ''); if(ts && Date.now() - ts > 16 * 3600e3) break; }
+      if(typeof lbtEsLumi === 'function' && lbtEsLumi(m)) continue;
+      out.unshift(m);
+    }
+    return out;
+  }
+  function rrIngles(t){
+    const x = ' ' + msgSinAcentos(t) + ' ';
+    const en = (x.match(/ (the|you|your|can|could|will|please|thanks|tomorrow|today|what|when|is|are|we|i|send|call|me|it|this|that|to|for|and|at|did|do|need|how|where|good|morning|evening|afternoon|hello|hi|hey|guys|team|yes|done|here|on|my|way) /g) || []).length;
+    const es = (x.match(/ (el|la|los|las|que|de|en|por|para|manana|hoy|gracias|ya|esta|es|te|le|lo|y|un|una|dice|mas|con|se|me|eso|ese|esa) /g) || []).length;
+    if(en !== es) return en > es;
+    try{ return !!(window.__idioma && window.__idioma.actual() === 'en'); }catch(e){ return false; }
+  }
+  function rrOficina(){ try{ return (typeof isManager === 'function' && isManager()) || (typeof msgSoyOficina === 'function' && msgSoyOficina()); }catch(e){ return false; } }
+  // las respuestas para lo pendiente: [es, en] según lo que dice; el mensaje más nuevo manda
+  function rrOpciones(pend){
+    if(!pend.length) return [];
+    const ult = pend[pend.length - 1], todos = pend.map(m => String(m.texto || '')).join(' \n ');
+    const en = rrIngles(todos), ofi = rrOficina();
+    const quien = String(ult.de_nombre || '').trim().split(/\s+/)[0] || '';
+    const L = [], pon = (es, ing) => { const v = en ? ing : es; if(v && !L.includes(v)) L.push(v); };
+    const fotoSola = pend.some(m => !m.texto && Array.isArray(m.adjuntos) && m.adjuntos.some(a => a && (a.tipo === 'imagen' || a.tipo === 'video')));
+    const ruta = pend.some(m => Array.isArray(m.adjuntos) && m.adjuntos.some(a => a && /ruta/.test(String(a.tipo || '')))) || /^(ruta de hoy|nuevo trabajo)/i.test(String(ult.texto || '').trim());
+    for(const m of pend.slice().reverse()){   // del más nuevo al más viejo
+      const crudo = String(m.texto || ''), t = msgSinAcentos(crudo);
+      if(!t.trim()) continue;
+      const n0 = L.length;   // lo que ya salió por ESTE mensaje: lo general (un favor, sí/no) solo si nada más le queda
+      const pregunta = /\?/.test(crudo) || /^\s*(puedes|podrias|tienes|vas a|quieres|sabes|can you|could you|do you|are you|is it|did you|will you|have you)\b/.test(t) || /\b(puedes|podrias|can you|could you)\b/.test(t);
+      const cant = (crudo.match(/\$\s?\d[\d,]*(?:\.\d{1,2})?|\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b/g) || []).pop();
+      const dinero = !!cant || /\b(total|pago|pagar|pagaste|adelanto|dinero|cobro|cheque|zelle|efectivo|gasolina|nomina|payment|paid|money|cash|gas)\b/.test(t);
+      const hora = (t.match(/\ba las (\d{1,2}(?::\d{2})?(?:\s?(?:am|pm))?)(?![\d:])/) || t.match(/\bat (\d{1,2}(?::\d{2})?(?:\s?(?:am|pm))?)(?![\d:])/) || [])[1];
+      if(/\b(cheke|chekes|chekar|chekalo|checa|checalo|chequea|chequealo|checar|revisa|revisalo|revise|verifica|check|look at)\b/.test(t)) pon('Ya lo reviso', "I'll check it");
+      if(dinero){
+        if(ofi){ pon('Ya lo reviso', "I'll check it"); if(cant) pon('Ok, ' + cant.replace(/\s/g, '').replace(/^(?!\$)/, '$'), 'OK, ' + cant.replace(/\s/g, '').replace(/^(?!\$)/, '$')); pon('Mándame los recibos', 'Send me the receipts'); }
+        else if(/\$\s?\d|\b(pago|pague|te pague|te pagamos|adelanto|zelle|cheque|deposito|deposite|nomina|te mande|paid|payment|deposit|sent you)\b/.test(t)){ pon('Gracias, ya me llegó', 'Thanks, got it'); pon('Todavía no me llega', "Haven't got it yet"); }
+      }
+      if(/\b(foto|fotos|picture|pictures|photo|photos|pic|pics)\b/.test(t)){
+        if(/\b(manda|mandame|mandas|mandar|mandarme|mandes|toma|tomale|tomar|tomas|tomes|saca|sacale|sacar|send|take|need)\b/.test(t) || pregunta){ pon('Ya te las mando', 'Sending them now'); pon('Ahorita las tomo', "I'll take them now"); }
+        else { pon('Se ven bien 👍', 'Looks good 👍'); pon('Gracias por las fotos', 'Thanks for the photos'); }
+      }
+      if(/(a que hora|cuando llegas|ya vienes|vienes|vas a llegar|cuanto te falta|donde estas|donde andas|what time|when are you|\beta\b|how long|where are you)/.test(t)){ pon('Llego en 10 min', '10 min away'); pon('Llego en 30 min', '30 min away'); pon('Ya voy para allá', 'On my way'); }
+      if(/\b(ya llegue|ya llegamos|ya estoy|ya estamos|llegamos a|llegue a|we're here|i'm here|arrived)\b/.test(t)){ pon('Perfecto, gracias', 'Great, thanks'); pon('Avísame cuando termines', 'Let me know when you finish'); }
+      if(/\b(terminamos|termine|ya quedo|ya acabamos|acabamos|ya terminamos|finished|we're done|all done)\b/.test(t)){ pon('Buen trabajo, gracias', 'Good job, thanks'); pon('Mándame fotos de cómo quedó', 'Send me photos of how it looks'); }
+      if(pregunta && /\b(terminaron|terminaste|acabaron|acabaste|ya quedo|are you done|did you finish|finished)\b/.test(t)){ pon('Sí, ya terminamos', "Yes, we're done"); pon('Nos falta poco', 'Almost done'); pon('Todavía no', 'Not yet'); }
+      if(/\b(llamame|me llamas|marcame|me marcas|hablame|call me)\b/.test(t)){ pon('Te llamo ahorita', 'Calling you now'); pon('Te llamo en 10 min', "I'll call you in 10 min"); }
+      if(/(problema|no funciona|no sirve|no prende|se rompio|se quebro|fuga|gotea|goteo|moho|inundad|emergencia|problem|broken|leak|mold|not working|issue)/.test(t)){ pon('Mándame una foto', 'Send me a photo'); pon('Llámame', 'Call me'); pon('Ya voy a ver', "I'll go check"); }
+      if(/(deshumidificador|deshum|ventilador|abanico|hepa|plastico|material|herramienta|escalera|aspiradora|extension|dehu|fans?\b|equipment|supplies|tools?\b)/.test(t)){
+        if(pregunta || /\b(necesito|necesitamos|ocupo|ocupamos|traeme|trae|lleva|llevar|need|bring)\b/.test(t)){ pon('Yo lo llevo', "I'll bring it"); pon('¿Cuántos necesitas?', 'How many do you need?'); }
+        else pon('Ok, gracias por avisar', 'OK, thanks for letting me know');
+      }
+      if(hora){ pon('Sí, a las ' + hora, 'Yes, at ' + hora); pon('Ahí estaré', "I'll be there"); if(pregunta) pon('No puedo a esa hora', "Can't at that time"); }
+      else if(/\b(manana|tomorrow)\b/.test(t) && pregunta){ pon('Sí, mañana', 'Yes, tomorrow'); pon('¿A qué hora?', 'What time?'); }
+      if(L.length === n0 && /\b(puedes|podrias|me ayudas|ayudame|necesito que|ocupo que|me haces|can you|could you|i need you|please)\b/.test(t)){ pon('Sí, claro', 'Sure'); pon('¿Para cuándo?', 'By when?'); pon('Ahorita no puedo', "Can't right now"); }
+      if(/^\s*(buenos dias|buen dia|buenas|hola|good morning|good afternoon|good evening|good night|morning|hi|hello|hey)\b/.test(t)) {
+        const hr = new Date().getHours(), parte = /buenos dias|buen dia|good morning|^\s*morning/.test(t) ? 0 : /buenas tardes|good afternoon/.test(t) ? 1 : /buenas noches|good evening|good night/.test(t) ? 2 : (hr < 12 ? 0 : hr < 19 ? 1 : 2);
+        pon(['Buenos días 👋', 'Buenas tardes 👋', 'Buenas noches 👋'][parte], ['Good morning 👋', 'Good afternoon 👋', 'Good evening 👋'][parte]);
+        if(!ofi && parte === 0) pon('¿Cuál es el plan de hoy?', "What's the plan today?"); }
+      if(/\b(gracias|thanks|thank you)\b/.test(t) && !pregunta) pon('De nada 👍', "You're welcome 👍");
+      if(pregunta && L.length < 2){ pon('Sí', 'Yes'); pon('No', 'No'); pon('Déjame ver', 'Let me check'); }
+      if(L.length >= 4) break;
+    }
+    if(ruta){ pon('Recibido 👍', 'Got it 👍'); pon('Voy para allá', 'On my way'); }
+    if(fotoSola){ pon('Se ve bien 👍', 'Looks good 👍'); pon('Gracias por la foto', 'Thanks for the photo'); }
+    if(!L.length){ pon('Entendido 👍', 'Got it 👍'); pon('Gracias' + (quien ? ', ' + quien : ''), 'Thanks' + (quien ? ', ' + quien : '')); }
+    return L.slice(0, 5);
   }
   function rrPintar(){
     const root = MSG.root; if(!root) return; const f = root.querySelector('.rr-fila'); if(!f) return;
     const ta = root.querySelector('.msg-texto'), rec = root.querySelector('.msg-rec');
-    const ver = !!MSG.con && !!ta && !String(ta.value || '').trim() && !MSG.adjunto && !MSG.editando && !(rec && !rec.hidden) && root.classList.contains('en-chat');
-    const en = msgEstEs(0, 1), primero = rrSegun(MSG.rrUlt), vistos = new Set(primero.map(x => x[0]));
-    const todas = primero.map(x => [x[en], 1]).concat(RR_SIEMPRE.filter(x => !vistos.has(x[0])).map(x => [x[en], 0]));
-    const clave = (ver ? 1 : 0) + '|' + todas.map(x => x[0] + x[1]).join('·');
+    const lumi = typeof msgEsLumiKey === 'function' && MSG.con && msgEsLumiKey(MSG.con);
+    const todas = (MSG.con && !lumi) ? rrOpciones(rrPendientes(MSG.rrMs)) : [];
+    const ver = !!MSG.con && !lumi && todas.length > 0 && !!ta && !String(ta.value || '').trim() && !MSG.adjunto && !MSG.editando && !(rec && !rec.hidden) && root.classList.contains('en-chat');
+    const clave = (ver ? 1 : 0) + '|' + todas.join('·');
     if(f.dataset.k === clave) return; f.dataset.k = clave;
     f.classList.toggle('rr-cerrada', !ver); f.hidden = false;
-    f.innerHTML = todas.map((x, i) => '<button type="button" class="rr-chip' + (x[1] ? ' rr-lista' : '') + '" data-rr="' + esc(x[0]) + '" style="--i:' + i + '"' + (ver ? '' : ' tabindex="-1"') + '>' + esc(x[0]) + '</button>').join('');
+    f.innerHTML = todas.map((x, i) => '<button type="button" class="rr-chip' + (i === 0 ? ' rr-lista' : '') + '" data-rr="' + esc(x) + '" style="--i:' + i + '"' + (ver ? '' : ' tabindex="-1"') + '>' + esc(x) + '</button>').join('');
     if(ver) f.scrollLeft = 0;
   }
   function rrCallar(){
@@ -122620,6 +122685,7 @@ function lumiIncompleteSpeechReply(text){
       e.preventDefault(); e.stopPropagation();
       const root = MSG.root, ta = root && root.querySelector('.msg-texto'); if(!ta || String(ta.value || '').trim()) return;
       try{ if(navigator.vibrate) navigator.vibrate(8); }catch(z){}
+      if(/\$\s?\d/.test(c.dataset.rr)){ ta.value = c.dataset.rr; try{ ta.dispatchEvent(new Event('input', { bubbles: true })); }catch(z){} msgPintarBotones(); try{ ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }catch(z){} return; }
       c.classList.add('rr-sale'); ta.value = c.dataset.rr; msgMandar(); msgPintarBotones();
     }
   }, true);
@@ -125035,7 +125101,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const root = MSG.root; if(!root || !MSG.con) return; const box = root.querySelector('.msg-burbujas');
     const ms = MSG.lista.concat(MSG.pend).filter(m => msgOtro(m) === MSG.con && msgVisible(m)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     const fijados = ms.filter(m => MSG.fijados.has(m.id));
-    MSG.rrUlt = ms.length ? ms[ms.length - 1] : null; try{ rrPintar(); }catch(e){}   // (9-dic) respuestas rápidas
+    MSG.rrUlt = ms.length ? ms[ms.length - 1] : null; MSG.rrMs = ms; try{ rrPintar(); }catch(e){}   // (9-dic) respuestas rápidas
     // (31 oct, fr-09) la barra de fijados bajo la cabecera, siempre a la vista; tocar uno lleva al mensaje
     const tira = root.querySelector('.msg-fijados');
     if(tira){ tira.hidden = !fijados.length; tira.innerHTML = fijados.length ? fijados.map(m => '<button type="button" class="msg-fij-fila" data-msg-ir="' + esc(m.id) + '"><span class="msg-fij-t">📌 Fijado</span><span class="msg-fij-x">' + esc(msgResumen(m)) + '</span></button>').join('') : ''; }
@@ -127304,7 +127370,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const inf = root.querySelector('.msg-info'); if(inf && !inf.hidden){ msgInfoCerrar(); e.preventDefault(); return; }
       if(MSG.respondiendo || MSG.editando){ const x = root.querySelector('.msg-cita-barra-cerrar'); if(x){ x.click(); e.preventDefault(); return; } }
       if(msgAtras()){ e.preventDefault(); }
-      else if(msgEncimaEs(root)){ msgEncimaCerrar(); e.preventDefault(); }   // (9-dic-2026, Opción 1) en la lista: Escape cierra la capa
+      else if(msgEncimaEs(root)){ if(typeof meBajar === 'function') meBajar(); else msgEncimaCerrar(); e.preventDefault(); }   // (9-dic-2026, Opción 1) en la lista: Escape cierra la capa
     }catch(x){}
   });
   // (R81, su segunda captura: "solo hay un botón para atrás y debe aparecer el para ir a mensajes directamente") El botón de ABAJO,
@@ -127892,7 +127958,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
         if(e.target.closest('.msg-cab-av')){ const f = msgFotoPerfil(MSG.con); if(f){ const lb = root.querySelector('.msg-foto-grande'); lb.classList.add('perfil'); lb.querySelector('img').src = msgFotoPerfilUrl(f); lb.hidden = false; return; } }
         // (R82) la barra de abajo, la salida (toca el botón de siempre del lugar), el ◀ de abajo, las peticiones y las llamadas
         const tb = e.target.closest('[data-msg-tab]'); if(tb){ msgPestana(tb.dataset.msgTab); return; }
-        if(e.target.closest('[data-msg-salir]')){ if(msgEncimaEs(root)){ msgEncimaCerrar(); return; } const s = msgSalidaBtn(); if(s) s.click(); return; }   // (9-dic-2026, Opción 1) encima: Atrás cierra la capa
+        if(e.target.closest('[data-msg-salir]')){ if(msgEncimaEs(root)){ if(typeof meBajar === 'function') meBajar(); else msgEncimaCerrar(); return; } const s = msgSalidaBtn(); if(s) s.click(); return; }   // (9-dic-2026, Opción 1) encima: Atrás cierra la capa
         if(e.target.closest('.msg-pie-btn')){ msgAtrasPie(); return; }
         const pe = e.target.closest('[data-msg-estado]'); if(pe){ e.stopPropagation();
           // (Cajero) Enviado en un adelanto o un pago: primero la hoja que lo anota en Pagos (sin el ciclo del dinero, como siempre)
@@ -128425,9 +128491,10 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const par = barra.parentElement; if(par && getComputedStyle(par).position === 'static') par.style.position = 'relative';
       let abajo = (barra.offsetHeight || 56) + 10; const ab = root.querySelector('.msg-abajo');
       { const cc = root.querySelector('.msg-casa-chip'); if(cc && !cc.hidden && par){ const r = cc.getBoundingClientRect(), pr = par.getBoundingClientRect(); if(r.height) abajo = Math.max(abajo, Math.round(pr.bottom - r.top) + 10); } }   // (4-dic) no tapa la ✕ del cliente
+      const abajo0 = abajo;
       if(ab && !ab.hidden && ab.offsetParent && par){ const r = ab.getBoundingClientRect(), p = par.getBoundingClientRect(); if(r.height) abajo = Math.max(abajo, Math.round(p.bottom - r.top) + 8); }
       const a1 = abajo + 'px'; if(bt.style.bottom !== a1) bt.style.bottom = a1;
-      const a2 = (abajo - 6) + 'px'; if(ch.style.bottom !== a2) ch.style.bottom = a2;   // la tira tampoco tapa la flecha
+      const a2 = ((MSG.voyAbierto ? abajo0 : abajo) - 6) + 'px'; if(ch.style.bottom !== a2) ch.style.bottom = a2;   // la tira tampoco tapa la flecha
     }
     const bOculto = !puede || !!MSG.voyAbierto, cOculto = !puede || !MSG.voyAbierto;
     if(bt.hidden !== bOculto) bt.hidden = bOculto;
@@ -128886,10 +128953,70 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     }
     return null;
   }
+  // (9-dic-2026) LA HOJA: la rayita (se baja con el dedo) y la ✕, arriba de Mensajes encima
+  function meAsa(capa){
+    if(!capa || capa.querySelector(':scope > .me-asa')) return;
+    const a = document.createElement('div'); a.className = 'me-asa';
+    a.innerHTML = '<span class="me-raya" aria-hidden="true"></span><button type="button" class="me-x" aria-label="Cerrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>';
+    capa.insertBefore(a, capa.firstChild);
+    // (la ✕ la atiende el clic capturado de meXColocar: cambia de lugar con la pantalla de la hoja)
+    // con el dedo: se arrastra hacia abajo; más de 90 px (o rápido) la cierra, si no regresa
+    let d = null;
+    a.addEventListener('pointerdown', function(e){ if(e.target.closest('.me-x')) return; d = { y: e.clientY, t: Date.now(), id: e.pointerId, dy: 0 }; try{ a.setPointerCapture(e.pointerId); }catch(x){} capa.classList.add('me-arrastra'); });
+    // (9-dic) también desde lo vacío de la cabecera (no sus botones ni el nombre)
+    capa.addEventListener('pointerdown', function(e){ if(d || e.button > 0 || e.target.closest('.me-asa')) return;
+      const h = e.target.closest('.msg-root.en-chat .msg-cab, .msg-lista-cab, .rdgi-cab'); if(!h || e.target.closest('button, a, input, textarea, select, label, [role=button], .msg-cab-t, .msg-av, .msg-marca')) return;
+      d = { y: e.clientY, t: Date.now(), id: e.pointerId, dy: 0 }; try{ a.setPointerCapture(e.pointerId); }catch(x){} capa.classList.add('me-arrastra'); });
+    a.addEventListener('pointermove', function(e){ if(!d || e.pointerId !== d.id) return; d.dy = Math.max(0, e.clientY - d.y); capa.style.setProperty('--me-dy', d.dy + 'px'); e.preventDefault(); });
+    const fin = function(e){ if(!d || (e && e.pointerId !== d.id)) return; const dd = d; d = null; capa.classList.remove('me-arrastra');
+      if(dd.dy > 90 || (dd.dy > 30 && dd.dy / Math.max(1, Date.now() - dd.t) > 0.6)) meBajar(); else capa.style.removeProperty('--me-dy'); };
+    a.addEventListener('pointerup', fin); a.addEventListener('pointercancel', fin); a.addEventListener('lostpointercapture', fin);
+    a.addEventListener('touchstart', function(e){ e.stopPropagation(); }, { passive: true });   // no arma el halar-para-actualizar
+  }
+  // cerrar bajando (la ✕, la rayita, tocar arriba); los demás caminos (Atrás, otra pantalla) cierran de una vez
+  function meBajar(){
+    if(!msgEncimaAbierta() || document.body.classList.contains('me-sale')) return;
+    const b = document.body, capa = msgEncimaCapa();
+    if(b.classList.contains('rdms-sol') || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)){ msgEncimaCerrar(); return; }
+    b.classList.add('me-sale');
+    setTimeout(function(){ b.classList.remove('me-sale'); if(capa) capa.style.removeProperty('--me-dy'); msgEncimaCerrar();
+      b.classList.add('me-vuelve'); setTimeout(function(){ b.classList.remove('me-vuelve'); }, 420); }, 320);
+  }
+  // (9-dic) la ✕ en la cabecera de lo que se ve: la plática (al lado de las personitas), la lista (al lado del +); si no, flota a la
+  // derecha de la cabecera que haya
+  function meXColocar(){
+    const b = document.body; if(!msgEncimaAbierta() || b.classList.contains('rdms-sol')) return;
+    const capa = msgEncimaCapa(); if(!capa) return; const asa = capa.querySelector(':scope > .me-asa'); if(!asa) return;
+    const root = capa.querySelector('.msg-root'); if(!root) return;
+    let x = capa.querySelector('.me-x');
+    if(!x){ x = document.createElement('button'); x.type = 'button'; x.className = 'me-x'; x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>'; }
+    const en = !!(window.__idioma && window.__idioma.actual() === 'en'), et = en ? 'Close' : 'Cerrar'; if(x.getAttribute('aria-label') !== et) x.setAttribute('aria-label', et);
+    const se = el => !!el && el.getClientRects().length > 0 && !el.closest('[hidden]');
+    let slot = null;
+    if(root.classList.contains('en-chat')){ const c = [...root.querySelectorAll('.msg-cab')].find(se); if(c) slot = c; }
+    if(!slot){ const l = [...root.querySelectorAll('.msg-lista-cab')].find(se); if(l) slot = l; }
+    if(slot){ if(x.parentElement !== slot || slot.lastElementChild !== x) slot.appendChild(x); x.classList.remove('me-x-flota'); x.style.removeProperty('top'); meAsaColor(capa, slot.closest('.msg-cab, .msg-lista-cab')); return; }
+    if(x.parentElement !== asa) asa.appendChild(x);
+    x.classList.add('me-x-flota');
+    const h = [...root.querySelectorAll('.rdgi-cab, .k10-cab, [class*="-cab"]')].find(se), ar = asa.getBoundingClientRect(); meAsaColor(capa, h);
+    const top = h ? Math.max(0, Math.round(h.getBoundingClientRect().top - ar.top + Math.min(h.offsetHeight, 64) / 2 - 20)) : 18;
+    if(x.style.top !== top + 'px') x.style.top = top + 'px';
+  }
+  function meAsaColor(capa, el){
+    try{ let c = el ? getComputedStyle(el).backgroundColor : ''; if(!c || c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c)) c = '';
+      if(capa.style.getPropertyValue('--meAsaBg') !== c){ if(c) capa.style.setProperty('--meAsaBg', c); else capa.style.removeProperty('--meAsaBg'); } }catch(e){}
+  }
+  document.addEventListener('click', function(e){ const t = e.target; if(!t || !t.closest) return; const x = t.closest('.me-x');
+    if(x && document.body.classList.contains('msg-encima')){ e.preventDefault(); e.stopImmediatePropagation(); meBajar(); } }, true);
+  // cuando la hoja repinta su cabecera (otra plática, la lista, Info del grupo), la ✕ se acomoda de una vez
+  { let rf = 0; new MutationObserver(function(){ if(rf || !document.body.classList.contains('msg-encima')) return; rf = requestAnimationFrame(function(){ rf = 0; try{ meXColocar(); }catch(e){} }); }).observe(document.documentElement, { childList: true, subtree: true }); }
   function msgEncimaMedir(){
     if(!msgEncimaAbierta()) return;
+    try{ meXColocar(); }catch(e){}
     const b = document.body, c = b.classList.contains('rdms-sol') ? null : msgEncimaCab();   // Solicitudes del manager: a pantalla completa, con su cabecera
-    const v = (c ? Math.max(0, Math.round(c.getBoundingClientRect().bottom + 6)) : 0) + 'px';
+    if(MSG.meAncho !== window.innerWidth){ MSG.meAncho = window.innerWidth; MSG.meAlto = 0; }
+    MSG.meAlto = Math.max(MSG.meAlto || 0, window.innerHeight);   // (sin teclado: el teclado no la mueve)
+    const v = (b.classList.contains('rdms-sol') ? 0 : Math.round(Math.max(c ? c.getBoundingClientRect().bottom + 40 : 0, MSG.meAlto * 0.13))) + 'px';   // (9-dic) la hoja, más abajo
     if(b.style.getPropertyValue('--me-top') !== v) b.style.setProperty('--me-top', v);
     // (9-dic-2026) en la computadora (pantalla ancha) la hoja va en la misma columna que la pantalla de abajo, no de orilla a orilla
     let l = 0, r = 0;
@@ -128915,6 +129042,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
       if(cas && capa.hidden) capa.hidden = false;   // la sección del temporal se enseña SIN casualShow: la de abajo se queda abierta
       msgEncimaMedir(); msgEncimaVestir();
     }
+    try{ meAsa(capa); meXColocar(); }catch(e){}   // (9-dic) la rayita y la ✕
     msgEntrar(root, con || null);
     msgEncimaVestir();
     /* el azulejo #casualTileMensajes, su barra y Lumi llegan aquí */ try{ if(cas && window.__casualPush) window.__casualPush.alEntrar(); }catch(e){}
@@ -128960,7 +129088,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   document.addEventListener('click', function(e){
     const t = e.target; if(!t || !t.closest || !msgEncimaAbierta()) return;
     const velo = t === msgEncimaCapa(), sol = !!t.closest('#rdmsCab .rdms-atras');
-    if(velo || sol){ e.preventDefault(); e.stopImmediatePropagation(); msgEncimaCerrar(); }
+    if(velo || sol){ e.preventDefault(); e.stopImmediatePropagation(); if(velo) meBajar(); else msgEncimaCerrar(); }
   }, true);
   // ===================== (9-dic-2026) LA BURBUJA DE MENSAJES · estilo A «Cristal líquido» (su maqueta: mensajes_burbuja/estados) =====================
   // Una burbuja azul de vidrio con «•••» y el número rojo de sin leer, en TODAS las pantallas ya con sesión (cuadrilla de RD y de AMG,
@@ -130909,6 +131037,19 @@ html.cam-nativa body > .mcw{visibility:visible !important;}
 .msg-root .msg-adj-prev.es-video .msg-adj-editar{display:none;}
 .mcw .mcw-der{display:flex; gap:10px;}
 </style>
+<style id="rrContexto">
+/* con la tira del carrito abierta, la flechita ⌄ no sale (la tira está en su camino) */
+html body .msg-root .msg-chat:has(> .voy-chips.k10Tira:not([hidden])) .msg-abajo{opacity:0 !important; pointer-events:none !important;}
+/* (9-dic, revisión) con los stickers abiertos la fila no sale (el panel toma el lugar del teclado) */
+html body .msg-root.stk-on .rr-fila{height:0 !important; max-height:0 !important; padding-top:0 !important; padding-bottom:0 !important; opacity:0 !important; pointer-events:none;}
+/* la flechita «ir al final» va arriba de la fila (antes se encimaba con las respuestas) */
+html body .msg-root .msg-chat:has(> .rr-fila:not(.rr-cerrada)) .msg-abajo{bottom:calc(118px + env(safe-area-inset-bottom, 0px));}
+html body .msg-root.teclado .msg-chat:has(> .rr-fila:not(.rr-cerrada)) .msg-abajo{bottom:118px;}
+html body .msg-root.stk-on .msg-chat .msg-abajo{bottom:calc(68px + env(safe-area-inset-bottom, 0px));}
+/* AMG es negro y dorado: las respuestas y la bocinita en dorado (no el azul de RD) */
+html body.amg-msgs .msg-root.msg-root{--rrAz:#f0c93a;}
+html body.amg-msgs .msg-root .rr-chip.rr-lista, html body.amg-msgs .msg-root .msg-b .rr-oir.on{color:#16140d;}
+</style>
 <style id="rrRapidas">
 /* (9-dic) respuestas rápidas + escuchar: un solo color (azul), Avenir Next, compacto */
 html body .msg-root{--rrAz:#1f6fe5; --rrFont:"Avenir Next","Avenir",-apple-system,system-ui,sans-serif;}
@@ -131364,6 +131505,104 @@ html body.msg-encima #casualRestPage > .casualpan[data-casual-pan="mensajes"]:no
 html body.msg-encima-cab main > .tab-panel[data-tab="mensajes"]::after,
 html body.msg-encima-cab #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden])::after{left:var(--me-l, 0px); right:var(--me-r, 0px);}
 
+</style>
+<style id="meHoja">
+/* ===== (9-dic-2026) MENSAJES ENCIMA = UNA HOJA (su pedido: la ✕, sin la sombra negra, más abajo para ver en qué pantalla está) =====
+   El panel de siempre es el velo (claro) con su padding de arriba (--me-top); la hoja = .me-asa (rayita + ✕) + el .msg-root. */
+html body.msg-encima:not(.rdms-sol) main > .tab-panel[data-tab="mensajes"],
+html body.msg-encima:not(.rdms-sol) #casualRestPage > .casualpan[data-casual-pan="mensajes"]:not([hidden]){background:rgba(16,24,40,.26) !important; animation:meVelo .28s ease both;}
+html body.msg-encima:not(.rdms-sol) main > .tab-panel[data-tab="mensajes"]::after,
+html body.msg-encima:not(.rdms-sol) #casualRestPage > .casualpan[data-casual-pan="mensajes"]::after{content:none !important; display:none !important;}
+/* (9-dic, probado en el simulador del iPhone) WebKit recorta la capa con el scroll de <main> (su caja de scroll), aunque la capa es
+   absolute contra el body: la barra de escribir y la de abajo NO se pintaban (estaban ahí: el dedo las tocaba). Con la capa abierta <main>
+   no recorta; al cerrar, msgEncimaCerrar regresa su scroll de antes. */
+html body.msg-encima > main, html body.msg-encima #casualHome > main{overflow:visible !important;}
+html body .me-asa{display:none;}
+html body.msg-encima:not(.rdms-sol) .me-asa{display:flex; flex:none; position:relative; align-items:center; justify-content:center; height:48px; margin:0; background:var(--meFondo, #fff); border-radius:22px 22px 0 0;
+  box-shadow:0 -10px 30px rgba(16,24,40,.16); touch-action:none; cursor:grab; z-index:2;}
+html body.msg-encima:not(.rdms-sol) .me-raya{width:40px; height:5px; border-radius:3px; background:#c9ced6;}
+html body.msg-encima:not(.rdms-sol) .me-x{position:absolute; right:12px; top:5px; width:40px; height:40px; min-height:0; margin:0; padding:0; display:grid; place-items:center; border:0; border-radius:50%;
+  background:#e9ecf1; color:#2b3038; cursor:pointer; -webkit-tap-highlight-color:transparent;}
+html body.msg-encima:not(.rdms-sol) .me-x::after{content:""; position:absolute; inset:-8px;}   /* 56 px para el dedo (su queja: «la x está muy pequeña») */
+html body.msg-encima:not(.rdms-sol) .me-x svg{width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2.8; stroke-linecap:round;}
+html body.msg-encima:not(.rdms-sol) .me-x:active{transform:scale(.92);}
+html body.msg-encima:not(.rdms-sol) main > .tab-panel[data-tab="mensajes"] > .msg-root,
+html body.msg-encima:not(.rdms-sol) #casualRestPage > .casualpan[data-casual-pan="mensajes"] > .msg-root{background-color:var(--meFondo, #fff);}
+/* la hoja sube al abrir, sigue al dedo y baja al cerrar */
+html body.msg-encima:not(.rdms-sol) .tab-panel[data-tab="mensajes"] > .me-asa, html body.msg-encima:not(.rdms-sol) .tab-panel[data-tab="mensajes"] > .msg-root,
+html body.msg-encima:not(.rdms-sol) .casualpan[data-casual-pan="mensajes"] > .me-asa, html body.msg-encima:not(.rdms-sol) .casualpan[data-casual-pan="mensajes"] > .msg-root{
+  animation:meSube .34s cubic-bezier(.2,.85,.25,1) both; transition:translate .22s cubic-bezier(.2,.8,.2,1);}   /* sin translate fijo: nada de adentro pierde su lugar fijo */
+html body.msg-encima .me-arrastra > .me-asa, html body.msg-encima .me-arrastra > .msg-root{translate:0 var(--me-dy, 0px); transition:none !important; cursor:grabbing;}
+html body.msg-encima.me-sale .tab-panel[data-tab="mensajes"] > .me-asa, html body.msg-encima.me-sale .tab-panel[data-tab="mensajes"] > .msg-root,
+html body.msg-encima.me-sale .casualpan[data-casual-pan="mensajes"] > .me-asa, html body.msg-encima.me-sale .casualpan[data-casual-pan="mensajes"] > .msg-root{translate:0 110vh; transition:translate .23s cubic-bezier(.4,0,1,1);}
+html body.msg-encima.me-sale main > .tab-panel[data-tab="mensajes"], html body.msg-encima.me-sale #casualRestPage > .casualpan[data-casual-pan="mensajes"]{background:rgba(16,24,40,0) !important; transition:background .23s ease;}
+@keyframes meSube{from{transform:translateY(100%);} to{transform:none;}}
+@keyframes meVelo{from{background-color:rgba(16,24,40,0);}}
+/* con el teclado abierto la hoja sube hasta arriba (debajo de la isla): queda lugar para leer la plática; al bajarlo, regresa */
+html body.msg-encima:not(.rdms-sol) main > .tab-panel[data-tab="mensajes"]:has(.msg-root.teclado),
+html body.msg-encima:not(.rdms-sol) #casualRestPage > .casualpan[data-casual-pan="mensajes"]:has(.msg-root.teclado){padding-top:calc(env(safe-area-inset-top, 0px) + 6px) !important;}
+html body.msg-encima:not(.rdms-sol) main > .tab-panel[data-tab="mensajes"], html body.msg-encima:not(.rdms-sol) #casualRestPage > .casualpan[data-casual-pan="mensajes"]{transition:padding-top .25s cubic-bezier(.2,.8,.2,1);}
+/* dentro de la hoja ya no hace falta el hueco de la isla (también desde los inicios) */
+html body.msg-encima:not(.rdms-sol) .msg-root .msg-lista:not([hidden]){padding-top:2px !important;}
+html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab{padding-top:2px !important;}
+html body.msg-encima:not(.rdms-sol) .msg-root .rdgi-cab{padding-top:6px !important;}
+html body.msg-encima:not(.rdms-sol) .msg-root .k10-cab{padding-top:2px !important;}
+html body.msg-encima:not(.rdms-sol) .msg-root .k5-hoja{padding-top:4px !important;}
+/* oscuro (AMG, manager, temporal de noche): la hoja negra con su rayita gris */
+html body.msg-encima:not(.rd-msgs){--meFondo:#000;}
+html body.msg-encima:not(.rd-msgs):not(.rdms-sol) .me-asa{box-shadow:0 -10px 30px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);}
+html body.msg-encima:not(.rd-msgs) .me-raya{background:#4a4d55;}
+html body.msg-encima:not(.rd-msgs) .me-x{background:#2c2e34; color:#f2f3f5;}
+@media (prefers-reduced-motion: reduce){ html body.msg-encima .me-asa, html body.msg-encima .msg-root{animation:none !important;} }
+</style>
+<style id="meCab">
+/* ===== (9-dic-2026) LA CABECERA DE LA HOJA: sin renglón vacío; la rayita en una franjita y la ✕ al lado de las personitas ===== */
+html body.msg-encima:not(.rdms-sol) .me-asa{height:14px; align-items:flex-start; padding-top:6px; box-sizing:border-box; background:var(--meAsaBg, var(--meFondo, #fff));}
+html body.msg-encima:not(.rdms-sol) .me-raya{width:38px; height:5px;}
+/* la ✕ (en la cabecera o flotando): más llamativa */
+html body .msg-root .me-x{display:none;}
+html body.msg-encima:not(.rdms-sol) .me-x{position:relative; inset:auto; flex:none; display:grid; place-items:center; width:40px; height:40px; min-width:0; min-height:0; margin:0 0 0 6px; padding:0; border:0; border-radius:50%;
+  background:#dfe3ea; color:#14171c; box-shadow:0 1px 2px rgba(16,24,40,.12), inset 0 0 0 1px rgba(16,24,40,.06); cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation; z-index:3;}
+html body.msg-encima:not(.rdms-sol) .me-x::after{content:""; position:absolute; inset:-8px; border-radius:50%;}   /* 56 px para el dedo */
+html body.msg-encima:not(.rdms-sol) .me-x svg{width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:3; stroke-linecap:round;}
+html body.msg-encima:not(.rdms-sol) .me-x:active{transform:scale(.9);}
+html body.msg-encima:not(.rdms-sol) .me-x.me-x-flota{position:absolute; right:12px; top:18px; margin:0;}
+html body.msg-encima:not(.rd-msgs):not(.rdms-sol) .me-x{background:#3a3d45; color:#fff; box-shadow:inset 0 0 0 1px rgba(255,255,255,.16), 0 2px 8px rgba(0,0,0,.45);}
+/* las personitas se arriman: la ✕ entra en la misma fila, a su lado (el nombre se corta con … si no cabe) */
+html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab > .me-x{margin-left:8px; align-self:center;}
+html body.msg-encima:not(.rdms-sol) .msg-lista-cab > .me-x{margin-left:0;}
+/* en la lista cabe «WorkMessage» completo con la ✕ (letra un poco menor dentro de la hoja) */
+html body.msg-encima:not(.rdms-sol) .msg-lista-cab{gap:10px;}
+html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-marca-t{font-size:24px;}
+/* teléfonos chicos: todo un poco menor para que el nombre del grupo y «WorkMessage» no se corten */
+@media (max-width: 389px){
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab{gap:6px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-marca{gap:8px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-marca-t{font-size:21px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-logo, html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-logo img{width:32px !important; height:32px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-yo-btn, html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-yo-av, html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-yo-av .msg-av,
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-nuevo-btn{width:34px !important; height:34px !important; min-width:0 !important;}
+  html body.msg-encima:not(.rdms-sol) .me-x{width:36px !important; height:36px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab > .me-x{margin-left:4px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab .msg-cab-av{width:34px !important; height:34px !important; min-width:34px !important; flex:none !important;}
+}
+@media (max-width: 340px){
+  html body.msg-encima:not(.rdms-sol) .msg-lista-cab .msg-marca-t{font-size:19px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab{gap:6px !important;}
+  html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab .msg-cab-av{width:32px !important; height:32px !important; min-width:32px !important;}
+}
+/* se arrastra desde la cabecera: el navegador no se la lleva para hacer scroll */
+html body.msg-encima:not(.rdms-sol) .msg-root.en-chat .msg-cab, html body.msg-encima:not(.rdms-sol) .msg-lista-cab, html body.msg-encima:not(.rdms-sol) .rdgi-cab{touch-action:none;}
+/* sale como entra: la hoja baja suave y el velo se aclara */
+html body.msg-encima.me-sale .tab-panel[data-tab="mensajes"] > .me-asa, html body.msg-encima.me-sale .tab-panel[data-tab="mensajes"] > .msg-root,
+html body.msg-encima.me-sale .casualpan[data-casual-pan="mensajes"] > .me-asa, html body.msg-encima.me-sale .casualpan[data-casual-pan="mensajes"] > .msg-root{translate:0 105vh; transition:translate .32s cubic-bezier(.4,0,.75,.35);}
+html body.msg-encima.me-sale main > .tab-panel[data-tab="mensajes"], html body.msg-encima.me-sale #casualRestPage > .casualpan[data-casual-pan="mensajes"]{transition:background .32s ease;}
+/* la burbuja regresa creciendo (no de golpe) */
+html body.me-vuelve #msgBur .msg-bur{animation:meBurVuelve .38s cubic-bezier(.2,1.4,.4,1) both;}
+@keyframes meBurVuelve{from{scale:.35; opacity:0;} 60%{opacity:1;} to{scale:1; opacity:1;}}
+@media (prefers-reduced-motion: reduce){ html body.me-vuelve #msgBur .msg-bur{animation:none;} }
+</style>
+<style id="msgBurCss2">
 /* ===== (9-dic-2026) LA BURBUJA DE MENSAJES · estilo A «Cristal líquido» (ver msgBurCrear) =====
    #msgBur es absolute, suelto en el body (fuera de <main>), sin fixed ni sticky. Encima del contenido y de las barras (41-50), debajo de
    todo velo, hoja u hoja de fotos (60 en adelante). Solo la burbuja y su aviso reciben el dedo. */
