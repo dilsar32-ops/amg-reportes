@@ -24680,7 +24680,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-11-R777';
+  const APP_BUILD = '2026-12-12-R778';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -122592,6 +122592,19 @@ function lumiIncompleteSpeechReply(text){
     if(en !== es) return en > es;
     try{ return !!(window.__idioma && window.__idioma.actual() === 'en'); }catch(e){ return false; }
   }
+  // (11-dic-2026) CÓMO SUENA: la escritura de la cuadrilla (berdad, ekipo, aser, asta, kien…) vuelta la palabra del
+  // diccionario, para que las reglas de abajo la cachen; sale de los chats reales de nov-dic 2026. Solo palabras que una regla usa.
+  function rrComoSuena(t){
+    let x = ' ' + t + ' ';
+    [[/ berdad | berda | verdas /g, ' verdad '], [/ ekipos? /g, ' equipo '], [/ aser /g, ' hacer '],
+     [/ hir /g, ' ir '], [/ kiere/g, ' quiere'], [/ dise[ns]? /g, ' dice '], [/ nose /g, ' no se '],
+     [/ asta /g, ' hasta '], [/ porfabor | porfavor | plis /g, ' por favor '], [/ q /g, ' que '],
+     [/ ke /g, ' que '], [/ kien /g, ' quien '], [/ aki /g, ' aqui '], [/ aya /g, ' alla '],
+     [/ yega/g, ' llega'], [/ iegu?e/g, ' llegue'], [/ bamos /g, ' vamos '], [/ boy /g, ' voy '],
+     [/ acupad([ao])s? /g, ' ocupad$1 '], [/ pagame /g, ' pagame ']
+    ].forEach(p => { x = x.replace(p[0], p[1]); });
+    return x.replace(/\s+/g, ' ').trim();
+  }
   function rrOficina(){ try{ return (typeof isManager === 'function' && isManager()) || (typeof msgSoyOficina === 'function' && msgSoyOficina()); }catch(e){ return false; } }
   // las respuestas para lo pendiente: [es, en] según lo que dice; el mensaje más nuevo manda
   function rrOpciones(pend){
@@ -122601,20 +122614,31 @@ function lumiIncompleteSpeechReply(text){
     const quien = String(ult.de_nombre || '').trim().split(/\s+/)[0] || '';
     const L = [], pon = (es, ing) => { const v = en ? ing : es; if(v && !L.includes(v)) L.push(v); };
     const fotoSola = pend.some(m => !m.texto && Array.isArray(m.adjuntos) && m.adjuntos.some(a => a && (a.tipo === 'imagen' || a.tipo === 'video')));
+    const audioSolo = pend.some(m => !m.texto && Array.isArray(m.adjuntos) && m.adjuntos.some(a => a && a.tipo === 'audio'));   // (11-dic) audio sin texto
     const ruta = pend.some(m => Array.isArray(m.adjuntos) && m.adjuntos.some(a => a && /ruta/.test(String(a.tipo || '')))) || /^(ruta de hoy|nuevo trabajo)/i.test(String(ult.texto || '').trim());
     for(const m of pend.slice().reverse()){   // del más nuevo al más viejo
-      const crudo = String(m.texto || ''), t = msgSinAcentos(crudo);
+      const crudo = String(m.texto || ''), t = rrComoSuena(msgSinAcentos(crudo));   // (11-dic) leyendo su escritura
       if(!t.trim()) continue;
       const n0 = L.length;   // lo que ya salió por ESTE mensaje: lo general (un favor, sí/no) solo si nada más le queda
-      const pregunta = /\?/.test(crudo) || /^\s*(puedes|podrias|tienes|vas a|quieres|sabes|can you|could you|do you|are you|is it|did you|will you|have you)\b/.test(t) || /\b(puedes|podrias|can you|could you)\b/.test(t);
+      const pregunta = /\?/.test(crudo) || /^\s*(puedes|podrias|tienes|vas a|quieres|sabes|can you|could you|do you|are you|is it|did you|will you|have you)\b/.test(t) || /\b(puedes|podrias|can you|could you)\b/.test(t) || /\bverdad\??$/.test(t);   // (11-dic) «…berdad» al final = pregunta
       const cant = (crudo.match(/\$\s?\d[\d,]*(?:\.\d{1,2})?|\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b/g) || []).pop();
       const dinero = !!cant || /\b(total|pago|pagar|pagaste|adelanto|dinero|cobro|cheque|zelle|efectivo|gasolina|nomina|payment|paid|money|cash|gas)\b/.test(t);
       const hora = (t.match(/\ba las (\d{1,2}(?::\d{2})?(?:\s?(?:am|pm))?)(?![\d:])/) || t.match(/\bat (\d{1,2}(?::\d{2})?(?:\s?(?:am|pm))?)(?![\d:])/) || [])[1];
       if(/\b(cheke|chekes|chekar|chekalo|checa|checalo|chequea|chequealo|checar|revisa|revisalo|revise|verifica|check|look at)\b/.test(t)) pon('Ya lo reviso', "I'll check it");
       if(dinero){
-        if(ofi){ pon('Ya lo reviso', "I'll check it"); if(cant) pon('Ok, ' + cant.replace(/\s/g, '').replace(/^(?!\$)/, '$'), 'OK, ' + cant.replace(/\s/g, '').replace(/^(?!\$)/, '$')); pon('Mándame los recibos', 'Send me the receipts'); }
+        if(ofi){
+          // (11-dic, de los chats) piden SU pago o avisan de un cheque malo: contestar a eso, no pedir recibos
+          if(/\b(necesito|quiero|falta|manda\w*|deme|dame) (mi |el |un |su )?(pago|adelanto|dinero|cheque)\b/.test(t) || /\b(no me han? pagado|reboto|rebota|pagame|mi pago)\b/.test(t)){ pon('Ya te lo reviso', "I'll check it now"); pon('Hoy te pago', "I'll pay you today"); pon('Déjame revisar tus horas', 'Let me check your hours'); }
+          else { pon('Ya lo reviso', "I'll check it"); pon('Mándame los recibos', 'Send me the receipts'); }
+          if(cant) pon('Ok, ' + cant.replace(/\s/g, '').replace(/^(?!\$)/, '$'), 'OK, ' + cant.replace(/\s/g, '').replace(/^(?!\$)/, '$'));
+        }
         else if(/\$\s?\d|\b(pago|pague|te pague|te pagamos|adelanto|zelle|cheque|deposito|deposite|nomina|te mande|paid|payment|deposit|sent you)\b/.test(t)){ pon('Gracias, ya me llegó', 'Thanks, got it'); pon('Todavía no me llega', "Haven't got it yet"); }
       }
+      // (11-dic, sacado de los chats reales) su manera de preguntar y pedir
+      if(/\bverdad\??$/.test(t)){ pon('Sí, así es', "Yes, that's right"); pon('No, espera', 'No, hold on'); }
+      if(/\b(me avisan?|me avisas|avisame|avisenme|me dicen?)\b/.test(t)){ pon('Yo te aviso', "I'll let you know"); pon('Ahorita te confirmo', "I'll confirm in a bit"); }
+      if(/\b(quien (puede|va|quiere|podria)|alguien (puede|quiere|va))\b/.test(t)){ if(ofi) pon('Ahorita te digo quién va', "I'll tell you who's going"); else { pon('Yo puedo', 'I can'); pon('Yo no puedo hoy', "I can't today"); } }
+      if(/\b(el cliente (dice|quiere|pide)|dice el cliente|la senora (dice|quiere|pide)|el senor (dice|quiere|pide))\b/.test(t)){ if(ofi){ pon('Ok, hazlo como dice', 'OK, do as they say'); pon('Mándame foto primero', 'Send me a photo first'); } else pon('Yo le digo al cliente', "I'll tell the client"); }
       if(/\b(foto|fotos|picture|pictures|photo|photos|pic|pics)\b/.test(t)){
         if(/\b(manda|mandame|mandas|mandar|mandarme|mandes|toma|tomale|tomar|tomas|tomes|saca|sacale|sacar|send|take|need)\b/.test(t) || pregunta){ pon('Ya te las mando', 'Sending them now'); pon('Ahorita las tomo', "I'll take them now"); }
         else { pon('Se ven bien 👍', 'Looks good 👍'); pon('Gracias por las fotos', 'Thanks for the photos'); }
@@ -122631,18 +122655,19 @@ function lumiIncompleteSpeechReply(text){
       }
       if(hora){ pon('Sí, a las ' + hora, 'Yes, at ' + hora); pon('Ahí estaré', "I'll be there"); if(pregunta) pon('No puedo a esa hora', "Can't at that time"); }
       else if(/\b(manana|tomorrow)\b/.test(t) && pregunta){ pon('Sí, mañana', 'Yes, tomorrow'); pon('¿A qué hora?', 'What time?'); }
-      if(L.length === n0 && /\b(puedes|podrias|me ayudas|ayudame|necesito que|ocupo que|me haces|can you|could you|i need you|please)\b/.test(t)){ pon('Sí, claro', 'Sure'); pon('¿Para cuándo?', 'By when?'); pon('Ahorita no puedo', "Can't right now"); }
+      if(L.length === n0 && /\b(puedes|podrias|me ayudas|ayudame|necesito que|ocupo que|me haces|por favor|can you|could you|i need you|please)\b/.test(t)){ pon(ofi ? 'Sí, claro' : 'Sí jefe', 'Sure'); pon('Puedo, pero más tarde', 'I can, but later'); pon('Ahorita no puedo', "Can't right now"); }   // (11-dic) su voz
       if(/^\s*(buenos dias|buen dia|buenas|hola|good morning|good afternoon|good evening|good night|morning|hi|hello|hey)\b/.test(t)) {
         const hr = new Date().getHours(), parte = /buenos dias|buen dia|good morning|^\s*morning/.test(t) ? 0 : /buenas tardes|good afternoon/.test(t) ? 1 : /buenas noches|good evening|good night/.test(t) ? 2 : (hr < 12 ? 0 : hr < 19 ? 1 : 2);
         pon(['Buenos días 👋', 'Buenas tardes 👋', 'Buenas noches 👋'][parte], ['Good morning 👋', 'Good afternoon 👋', 'Good evening 👋'][parte]);
         if(!ofi && parte === 0) pon('¿Cuál es el plan de hoy?', "What's the plan today?"); }
       if(/\b(gracias|thanks|thank you)\b/.test(t) && !pregunta) pon('De nada 👍', "You're welcome 👍");
-      if(pregunta && L.length < 2){ pon('Sí', 'Yes'); pon('No', 'No'); pon('Déjame ver', 'Let me check'); }
+      if(pregunta && L.length < 2){ pon('Sí', 'Yes'); pon('No', 'No'); pon(ofi ? 'Déjame ver' : 'No sé', ofi ? 'Let me check' : "I don't know"); }   // (11-dic) ellos dicen «no sé»
       if(L.length >= 4) break;
     }
-    if(ruta){ pon('Recibido 👍', 'Got it 👍'); pon('Voy para allá', 'On my way'); }
+    if(ruta){ pon('Ok, voy 👍', "OK, I'm going 👍"); pon('Voy para allá', 'On my way'); }   // (11-dic) su voz
+    if(audioSolo){ pon('Ahorita lo escucho', "I'll listen in a bit"); if(ofi) pon('Mejor llámame', 'Better call me'); }   // (11-dic)
     if(fotoSola){ pon('Se ve bien 👍', 'Looks good 👍'); pon('Gracias por la foto', 'Thanks for the photo'); }
-    if(!L.length){ pon('Entendido 👍', 'Got it 👍'); pon('Gracias' + (quien ? ', ' + quien : ''), 'Thanks' + (quien ? ', ' + quien : '')); }
+    if(!L.length){ if(ofi){ pon('Ok 👍', 'OK 👍'); pon('Gracias' + (quien ? ', ' + quien : ''), 'Thanks' + (quien ? ', ' + quien : '')); } else { pon('Ok 👍', 'OK 👍'); pon('Muy bien jefe', 'Alright boss'); pon('Gracias jefe', 'Thanks boss'); } }   // (11-dic) el relleno con su voz
     return L.slice(0, 5);
   }
   function rrPintar(){
