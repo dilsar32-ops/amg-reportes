@@ -183,26 +183,50 @@
   }));
   const normalize=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
     .replace(/[^a-z0-9]+/g,' ').trim().replace(/^(?:(?:hey|hola|oye|ok|lumi|por favor|please) )+/,'');
+  // Expandir términos de obra sin convertir dictados o solicitudes de inventario en preguntas.
+  const vocabulary=[
+    [/\b(?:sheet rock|chiprock|gyprock|durlock|pladur|tabla ?rroca|tabla roca|drai?wo(?:l|ll)|draywall|draibol|dry wall|drai ?wall)\b/g,'drywall'],
+    [/\b(?:base boards?|beisbor|rodapies?|molduras? de piso|guardapolvos? del piso|zocalillos?|zoclos?|soclos?|zocalos)\b/g,'baseboard'],
+    [/\b(?:air ?muvers?|airmovers?|blowers?|turbinas?|sopladores?|sopladoras?|abanicos?)\b/g,'air movers'],
+    [/\b(?:dehus?|de hus?|deshumis?|dehums?)\b/g,'deshumidificador'],
+    [/\b(?:planta de luz|planta electrica|generador de luz)\b/g,'generador'],
+    [/\b(?:moshur|moistcher|moisture|moister|motion|moistur) map\b/g,'moisture map'],
+    [/\b(?:pick up|reco(?:gida|jo) de equipos?|conteo de maquinas|conteo de equipos)\b/g,'pickup'],
+    [/\b(?:checo|chequeo|cotejo|cuadro|cuadrar)\b/g,'verifico'],
+    [/\b(?:extractora|saco agua|saque agua|sacamos agua)\b/g,'extraccion'],
+    [/\b(?:cat|category|categoria) ?(?:tres|three|3)\b/g,'cat 3'],
+    [/\b(?:blackwater|aguas? (?:de (?:drenaje|alcantarilla|cloaca)|puercas?|(?:ta |esta )?(?:bien )?cochinas?|esta sucia)|fosa septica|septic|inodoro|toilet|sanitario|wc|cloaca|agua (?:viene )?de la taza|huele a cano|(?:se regreso|se devolvio) (?:el agua|la servida)|caca|popo|poop|no se de donde (?:salio|viene) el agua|no se si esta limpia el agua|idk where the water came from)\b/g,'sewage'],
+    [/\b(?:moo|hongo)\b/g,'moho']
+  ];
+  function fieldTerms(q){
+    for(const [pattern,term] of vocabulary)q=q.replace(pattern,term);
+    if(/\b(?:mojad\w*|empapad\w*|sec[ao]\w*|sewage|agua|humed\w*)\b/.test(q))q=q.replace(/\bcarpeta\b/g,'alfombra');
+    if(/\bextraccion\b/.test(q)&&/\b(?:documento|documentar|compruebo|pruebo)\b/.test(q))q+=' evidencia';
+    return q;
+  }
   function answer(text,english=false){
-    const q=normalize(text);
+    const raw=normalize(text).replace(/^(?:(?:compa|hey|bro|yo bro|yo(?= can)|carnal|jefe|mira|maje|mano|pana|lumi|oiga|vos|oye) )+/,'')
+      .replace(/\b(?:q|k|ke)\b/g,'que').replace(/\bago\b/g,'hago');
+    if(!raw||raw.length>1600)return null;
+    const q=fieldTerms(raw);
     const explicit=/^(?:consulta de campo|pregunta de campo|field guide|field question|guia de campo)\b/.test(q);
-    const en=/^(what|which|how|when|where|why|can|do|does|should|is|are|may|must|field|tell me)\b/.test(q) ||
+    const en=/\b(?:can|should|could) (?:we|i)\b/.test(raw) || /^(what|which|how|when|where|why|can|do|does|should|is|are|may|must|field|tell me)\b/.test(q) ||
       (english&&!/^(que|cual|como|cuando|por que|puedo|debo|es|cuanto\w*|consulta|pregunta|guia)\b/.test(q));
-    if(!q||q.length>1600)return null;
+    if(!explicit && /\b(?:troca|en (?:la|el) (?:camioneta|camion|van|bodega)|in (?:the|my) (?:truck|van)|dejo el team|dejo la cuadrilla|dejaron|recogieron|sacaron|me mandaron|mandaste|pagaron|registrame|apunta|subi|retira|pon (?:un|una|dos|tres|\d+)|registra|cambia)\b/.test(raw))return null;
     if(!explicit && /\b(?:manda\w*|envia\w*|mandame|abre\w*|borra\w*|elimina\w*|muestra\w*|ensename|busca\w*|agrega\w*|anota\w*|guarda\w*|llama\w*|dile|preguntale|programa\w*|sube\w*|whatsapp|mensajes?|chat|send|open|show|delete|schedule|save|call|upload|add|reply|payroll|nomina|labor log|clock in)\b/.test(q))return null;
     if(!explicit && /\b(?:donde esta[n]?|where (?:is|are)|who|quien|pagan|pago|pagos|salary|pay|paid|precio|cost|charges|cobro|firmad[oa]s?|signed|subieron|subio|uploaded|retiraron|retiro (?!de equipo)|instalaron|installed|removed|inventario|delivery|entrega|tengo en sitio|comprar|buy|ruta|route)\b/.test(q))return null;
     const aliases=q.replace(/\bcategor(?:ia|y) (?:tres|three)\b/g,'cat 3')
       .replace(/\bairmovers?\b/g,'air movers').replace(/\bdrai?wol\b/g,'drywall')
       .replace(/\b(?:agua de alcantarillado|aguas de alcantarilla|agua de cloaca|agua fecal|agua del drenaje|contaminated water|raw sewage|sewage backup|toilet overflow|gray water|grey water|agua gris|aguas grises|agua de inundacion|flood water|no se si el agua es limpia|agua de origen desconocido|fuente desconocida|origen desconocido|agua de origen incierto|agua de bano|aguas de alcantarillado|agua estancada|unknown source|source (?:is )?unknown|origen (?:es )?desconocido|no sabemos si es limpia|unknown origin|not sure if (?:the )?water is clean|don t know (?:the )?water source|flooded|flooding|storm surge|alcantarillado)\b/g,'sewage')
       .replace(/\b(?:n 95|n95)\b/g,'n95').replace(/\b(?:aislante de fibra|insulation fiberglass)\b/g,'fiberglass');
-    const hazard=/\b(?:asbestos|asbesto|amianto|plomo|lead|electric\w*|shock|quimic\w*|chemical\w*|cloro|lejia|bleach|amoniaco|ammonia|incendio|toxic\w*|gasolina|respirar|mareo|dizzy|breathing)\b/.test(q);
-    const materials=/\b(?:drywall|dry wall|tablaroca|tolaroca|sheetrock|carpet|alfombra|aislamiento|insulation|moho|mold|agua|water|secado|drying|extraccion|extraction|ventiladores|fans|air movers|deshumidificador\w*|dehumidifier\w*|hepa|gpp|s500|iicrc)\b/.test(q);
+    const hazard=/\b(?:cables? pelados?|corriente en el agua|enchufe mojado|live wires?|asbestos|asbesto|amianto|plomo|lead|electric\w*|shock|quimic\w*|chemical\w*|cloro|lejia|bleach|amoniaco|ammonia|incendio|toxic\w*|gasolina|respirar|mareo|dizzy|breathing)\b/.test(q);
+    const materials=/\b(?:concreto|hormigon|concrete|cinder block|vinilo|vinyl|subpiso|subfloor|sofa|tapizado|upholstered|fiberglass|fibra de vidrio|celulosa|cellulose|yeso|wallboard|drywall|dry wall|tablaroca|tolaroca|sheetrock|carpet|alfombra|aislamiento|insulation|moho|mold|agua|water|secado|drying|extraccion|extraction|ventiladores?|fans?|air movers|deshumidificador\w*|dehumidifier\w*|hepa|gpp|s500|iicrc)\b/.test(q);
     const prolonged=materials && (/\b(?:tres|cuatro|cinco|seis|siete|three|four|five|six|seven|varios|several) (?:dias|days)\b|\b(?:semana|week|weeks|semanas)\b/.test(q) ||
       Array.from(q.matchAll(/\b(\d+)\s*(dias?|days?|d|horas?|hrs?|hours?|h)\b/g)).some(m=>Number(m[1])*(m[2][0]==='d'?24:1)>48));
     const matches=cards.filter(c=>c.match.test(aliases)||(c.id==='tiempo'&&prolonged)).filter(c=>{
       if(explicit)return true;
       if(c.id==='fotos')return /\b(?:extraccion|extractor|extraction|extraer)\b/.test(q);
-      if(c.id==='pickup'||c.id==='mapa')return /\b(?:verifico|documento|documentar|comprobar|compruebo|debe incluir|reviso|verify|check|document|include|match)\b/.test(q);
+      if(c.id==='pickup'||c.id==='mapa')return /\b(?:verifico|documento|documentar|comprobar|compruebo|debe (?:incluir|tener)|reviso|verify|check|document|include|match)\b/.test(q);
       if(c.id==='unidad')return /\b(?:medir|mido|mide|measure|units|unidades|zocalo|baseboard)\b/.test(q);
       if(c.id==='lluvia')return materials||/\b(?:categoria|category|cat|clasifi\w*)\b/.test(q);
       if(c.id==='tiempo')return materials||/\bhongos\b/.test(q);
@@ -212,7 +236,8 @@
     const exact=/\b(?:s ?500|iicrc|gpp|psychrometr\w*|psicrometr\w*)\b/.test(q);
     const quantity=/\b(?:cuant\w*|how many|how much|calculate|calcula\w*|cantidad|formula|number of)\b/.test(q);
     if(!explicit && !matches.length && !exact && !(materials&&(hazard||quantity)))return null;
-    if(!explicit && !/[¿?]/.test(text) && !/^(?:que|cual\w*|como|cuando|por que|se puede|puedo|debo|es|cuant\w*|necesito saber|explica\w*|what|which|how|when|where|why|can|do|does|should|is|are|may|must|tell me|dry standard$|drying log$)\b/.test(q))return null;
+    const spoken=/\b(?:que (?:hago|hacemos)|se (?:puede|salva|deja)|puedo|prend[oa]|prendemos|le (?:doy|meto|metemos|pongo)|pongo|la (?:seco|dejo|quito)|lo (?:quitamos|quito|dejo|tum[bv]o|saco)|(?:lo |la )?dejo o|va (?:en lf|por pie|por lineal)|can (?:we|i)|should (?:we|i))\b/.test(q);
+    if(!explicit && !hazard && !spoken && !/[¿?]/.test(text) && !/^(?:que|cual\w*|como|cuando|donde pongo|por que|se puede|puedo|debo|es|cuant\w*|necesito saber|explica\w*|what|which|how|when|where|why|can|do|does|should|is|are|may|must|tell me|dry standard$|drying log$)\b/.test(q))return null;
     const fallback=en?'I cannot verify that from the field guides. Check with the supervisor before acting.':'Las guías de campo no permiten confirmarlo. Consulta al supervisor antes de actuar.';
     if(hazard)return (en?'Stop work and avoid exposure. ':'Detén el trabajo y evita la exposición. ')+fallback;
     const ids=new Set(matches.map(c=>c.id));
