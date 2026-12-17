@@ -13358,8 +13358,8 @@ html body.rd-medidas .rdmm-chip{width:100%; min-width:0;}
 </style>
 <script defer src="lumi-puntero.js?v=2"></script>
 <script defer src="lumi-campo.js?v=784"></script>
-<script defer src="lumi-tecnica.js?v=784"></script>
-<script async src="lumi-indice.js?v=784"></script>
+<script defer src="lumi-tecnica.js?v=785"></script>
+<script defer src="lumi-indice.js?v=784"></script>
 <script defer src="lumi-pickups.js?trazado=3"></script>
 <style id="medirEnPlano">
 /* ===== (25-nov-2026) MEDIR EN PLANO: la cuarta pestaña de Plano y medidas (su maqueta aprobada, forma A) ===== */
@@ -24683,7 +24683,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-17-R784';
+  const APP_BUILD = '2026-12-17-R785';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -99960,38 +99960,71 @@ function lumiIncompleteSpeechReply(text){
   // ===================== LUMI_UN_CAMINO_END =====================
   // Herramientas de campo. La foto elegida no se agrega a ninguna ficha.
   let campoEpoch=0;
-  function campoEnlaces(results){
+  // Only page identifiers go to the private reader. Never send question text or client data.
+  async function campoEnlaces(tecnica,texto){
     document.getElementById('campoFuentes')?.remove();
-    const log=document.getElementById('asConversacion');
+    const results=tecnica?.results||[], log=document.getElementById('asConversacion');
     if(!results.length||!log||!window.LumiIndice)return;
+    const owner=asChatOwner(),epoch=campoEpoch,en=tecnica.en;
     const host=document.createElement('div');host.id='campoFuentes';
+    const current=()=>host.isConnected&&campoEpoch===epoch&&SES?.user_id&&asChatOwner()===owner;
+    const pages=new Map(),groups=new Map();
     for(const x of results){
       const [title,url]=window.LumiIndice.docs[x.key];
       const a=document.createElement('a');a.href=url+'#page='+x.page;a.target='_blank';a.rel='noopener noreferrer';
       a.textContent=title+' · PDF p. '+x.page;
       a.style.cssText='display:block;padding:8px;background:#fff;color:#174f42;overflow-wrap:anywhere';
-      host.append(a);
-      if(x.snippet){
-        const quote=document.createElement('p');
-        quote.textContent=(asEn()?'Excerpt · ':'Fragmento · ')+x.snippet;
-        host.append(quote);
-      }
-      const txt=LumiTecnica.pageText(x);
-      if(txt!==undefined){
-        const box=document.createElement('details'),summary=document.createElement('summary'),p=document.createElement('div');
-        summary.textContent=asEn()?'Read page':'Leer página';p.textContent=txt||(asEn()?'No text on this page.':'Página sin texto.');
-        p.style.whiteSpace='pre-wrap';box.append(summary,p);host.append(box);
-      }
+      const slot=document.createElement('div');slot.textContent=en?'Checking source…':'Consultando fuente…';
+      host.append(a,slot);pages.set(x.key+':'+x.page,slot);
+      if(!groups.has(x.key))groups.set(x.key,[]);
+      groups.get(x.key).push(x.page);
     }
     log.after(host);
+    await Promise.all([...groups].map(async ([doc,numbers])=>{
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+      try{
+        const response=await authFetch('/rest/v1/rpc/lumi_campo_paginas',{
+          method:'POST',headers:cloudHeaders(),cache:'no-store',signal:controller.signal,
+          body:JSON.stringify({p_doc:doc,p_paginas:numbers,p_version:window.LumiIndice.sha})
+        });
+        if(!response.ok)throw Error();
+        const rows=await response.json();
+        if(!current()||!Array.isArray(rows))return;
+        for(const row of rows){
+          if(row.doc!==doc||!numbers.includes(row.pagina)||typeof row.texto!=='string')continue;
+          const slot=pages.get(doc+':'+row.pagina);
+          slot.replaceChildren();slot.dataset.loaded='1';
+          if(!row.texto.trim()||/^This page (is )?intentionally left blank/i.test(row.texto.trim())){
+            slot.textContent=en?'No readable text. See the PDF.':'Sin texto legible. Consulta el PDF.';continue;
+          }
+          if(tecnica.showExcerpt){
+            const part=LumiTecnica.excerpt(row.texto,texto);
+            if(part){
+              const quote=document.createElement('p');
+              quote.textContent=(en?'Excerpt · ':'Fragmento · ')+part;
+              slot.append(quote);
+            }
+          }
+          const box=document.createElement('details'),summary=document.createElement('summary'),p=document.createElement('div');
+          summary.textContent=en?'Read page':'Leer página';p.textContent=row.texto;
+          p.style.whiteSpace='pre-wrap';box.append(summary,p);slot.append(box);
+        }
+      }catch{}finally{
+        clearTimeout(timer);
+        if(current())for(const n of numbers){
+          const slot=pages.get(doc+':'+n);
+          if(!slot.dataset.loaded)slot.textContent=en?'Source unavailable. Open the PDF or try again.':'Fuente no disponible. Abre el PDF o vuelve a intentarlo.';
+        }
+      }
+    }));
   }
   function campoAccion(text){
     const q=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[¿?!.]/g,'').trim().replace(/^lumi[, ]+/,'');
     const photo=/^(?:analiza|revisa|lee|analizar|revisar) (?:una |la |esta )?foto de campo$|^(?:read|analyze|check) (?:a |this )?field photo$/.test(q);
-    const full=/^(?:cargar biblioteca|importar biblioteca|load library)$/.test(q);
+
     const stats=/^(?:pendientes de campo|field gaps)$/.test(q);
-    const help=/^(?:ayuda de campo|biblioteca|library|field help)$/.test(q);
-    if(!photo&&!full&&!stats&&!help)return false;
+    const help=/^(?:ayuda de campo|biblioteca|library|field help|cargar biblioteca|importar biblioteca|load library)$/.test(q);
+    if(!photo&&!stats&&!help)return false;
     const owner=asChatOwner(),english=asEn(),epoch=++campoEpoch;
     const active=()=>campoEpoch===epoch&&SES?.user_id&&asChatOwner()===owner;
     const say=(a,b)=>english?b:a;
@@ -100004,17 +100037,16 @@ function lumiIncompleteSpeechReply(text){
       reply(say('Consultas por revisar en este dispositivo','Questions to review on this device')+' · '+(entries.map(([k,v])=>k+' × '+v).join(', ')||'0'));return true;
     }
     if(help){
-      reply(say('Busca con «Biblioteca moho» o «Biblioteca FEMA 284». Para ver el texto aquí usa «Cargar biblioteca» con el índice JSON de Lumi. Prueba «Calcula volumen de 12 por 10 por 8 pies», «GPP 75 F 50%», «Analiza foto de campo» o «Pendientes de campo».','Try “Library mold” or “Library FEMA 284”. Use “Load library” with the Lumi JSON for inline text. Try “Calculate volume 12 by 10 by 8 feet”, “GPP 75 F 50%”, “Analyze field photo” or “Field gaps”.'));return true;
+      reply(say('La biblioteca ya está conectada. Pregunta directamente o escribe «Biblioteca moho» o «Biblioteca FEMA 284». Toca «Leer página» para ver el texto. Prueba «Calcula volumen de 12 por 10 por 8 pies», «GPP 75 F 50%», «Analiza foto de campo» o «Pendientes de campo».','Try “Library mold” or “Library FEMA 284”. The library is connected. Ask a question or tap “Read page” to see the source. Try “Calculate volume 12 by 10 by 8 feet”, “GPP 75 F 50%”, “Analyze field photo” or “Field gaps”.'));return true;
     }
-    asMostrarRespuesta(photo?say('La foto se enviará al analizador de Workspace. Evita rostros y datos personales. El resultado requiere revisión.','This photo goes to Workspace image analysis. Avoid faces and personal information. Review the result.'):say('Elige indice.json de Lumi. Se leerá en este equipo durante la sesión.','Choose Lumi’s indice.json. It stays on this device for this session.'));
-    const pick=document.createElement('input');pick.type='file';pick.accept=photo?'image/jpeg,image/png,image/webp':'.json';pick.id='campoAccion';
+    asMostrarRespuesta(say('La foto se enviará al analizador de Workspace. Evita rostros y datos personales. El resultado requiere revisión.','This photo goes to Workspace image analysis. Avoid faces and personal information. Review the result.'));
+    const pick=document.createElement('input');pick.type='file';pick.accept='image/jpeg,image/png,image/webp';pick.id='campoAccion';
     pick.style.cssText='display:block;max-width:95%;margin:10px auto;padding:9px;background:white;color:black';
     document.getElementById('asConversacion').after(pick);
     pick.onchange=async()=>{
       const file=pick.files?.[0];if(!file||!active())return;
       pick.remove();
       try{
-        if(full){await LumiTecnica.attach(file,active);reply(say('Biblioteca verificada. Prueba «Biblioteca EPA 29».','Library verified. Try “Library EPA 29”.'));return}
         if(!/^image\/(jpeg|png|webp)$/.test(file.type)||file.size>18000000)throw Error();
         const blob=await ctAchicar(file,1500,.82);
         const data=await new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=fail;r.readAsDataURL(blob)});
@@ -100033,7 +100065,7 @@ function lumiIncompleteSpeechReply(text){
           const labels=ocr.text.match(/\b(?:dehumidifier|air mover|hepa|lgr|extractor|deshumidificador|drywall|moisture map|equipment count|floor plan|measurements|ventilador|insulation|baseboard)\b/ig)||[];
           reply((ocr.confidence>=60&&labels.length?say('Solo texto detectado','Text only')+' · '+[...new Set(labels)].join(', '):say('Sin etiquetas legibles.','No readable labels.'))+' '+say('No se pudo confirmar el contenido visual.','Visual content unconfirmed.'));
         }
-      }catch{reply(photo?say('No pude verificar la imagen. Prueba una foto clara JPG o PNG.','Cannot verify image. Try a clear JPG or PNG.'):say('El archivo no coincide con la biblioteca verificada.','File does not match the verified library.'))}
+      }catch{reply(say('No pude verificar la imagen. Prueba una foto clara JPG o PNG.','Cannot verify image. Try a clear JPG or PNG.'))}
     };
     return true;
   }
@@ -100068,7 +100100,7 @@ function lumiIncompleteSpeechReply(text){
       const tecnica=window.LumiTecnica?.respond(texto,asEn(),asChatOwner());
       const campo=window.LumiTecnica?tecnica?.reply:window.LumiCampo.answer(texto,asEn());
       if(campo){
-        asPararOido(); asCallar(); asTranscribir(texto); asMostrarRespuesta(campo); campoEnlaces(tecnica?.results||[]);
+        asPararOido(); asCallar(); asTranscribir(texto); asMostrarRespuesta(campo); void campoEnlaces(tecnica,texto);
         if(AS.abierto)asHablar(campo,asSeguirOyendo);
         return;
       }

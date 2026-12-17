@@ -7,7 +7,7 @@ Object.assign(vocab,{
  libros:'books',libro:'books',papeles:'papers',documentos:'papers',mojados:'wet',mojadas:'wet',mojado:'wet',mojada:'wet',empapado:'wet',muebles:'furniture',tapiceria:'upholstered',tapizado:'upholstered',cortinas:'drapes',fibras:'fibers',suelos:'flooring',piso:'flooring',paredes:'walls',concreto:'concrete',vinilo:'vinyl',ceramica:'ceramic',baldosas:'tiles',subpiso:'subfloor',subsuelo:'subfloor',metal:'metals',yeso:'gypsum',vidrio:'fiberglass',celulosa:'cellulose',impermeable:'waterproof',perdida:'loss',perdidas:'losses',edificio:'building',contenido:'contents',danos:'damage',dano:'damage',hogar:'home',casas:'homes',escuelas:'schools',comercial:'commercial',calefaccion:'heating',poliza:'policy',siniestro:'claim',asegurado:'insured',aseguradora:'insurer',deducible:'deductible',depreciacion:'depreciation',vivienda:'dwelling',reparaciones:'repairs',limpiar:'clean',secar:'dry',secadores:'dryers',desinfeccion:'disinfectant',desinfectante:'disinfectant',detergente:'detergent',filtro:'filter',guantes:'gloves',mascara:'mask',proteccion:'protection',aspiradora:'vacuum',extraccion:'extraction',riesgos:'hazards',plomo:'lead',asbesto:'asbestos',aire:'air',esporas:'spores',peligros:'hazards',negativa:'negative',aislante:'insulation',biocidas:'biocides',escaleras:'stairs',tejas:'shingles',cimientos:'foundation',rastrero:'crawlspace',techos:'ceilings',regla:'rule',contaminada:'contaminated',contaminado:'contaminated',residuales:'sewage',salud:'health',mediciones:'readings',lecturas:'readings',capacidad:'capacity',instrumentos:'instruments',galones:'gallons',temperaturas:'temperatures',medidores:'meters',monitoreo:'monitoring',estandar:'standard',meta:'goal'
 });
 const stop=new Set('lumi biblioteca busca buscar consulta de campo pregunta en una para por como con sobre necesito puede puedo que hacer tengo cual donde dime segun debo hacer manejar debo tratar recomienda necesito tengo puedo hacer hacerle sobre manuales manual las los del hay son una esta eso usar pagina pdf page pages field guide library search book find what how why can may should the and for from with are this use about does after'.split(' '));
-let index,raw;
+let index;
 function search(text){
  const lib=root.LumiIndice;if(!lib)return [];
  const q=norm(text);
@@ -41,15 +41,23 @@ function search(text){
  return [...scores.values()].filter(x=>x.hits>=Math.ceil(terms.length/2)).sort((a,b)=>b.hits-a.hits||b.score-a.score).slice(0,4);
 }
 const ref=x=>root.LumiIndice.docs[x.key][0]+' · PDF p. '+x.page;
-async function attach(file,active=()=>true){
- if(!file||file.size>2500000)throw Error('archivo');
- const bytes=await file.arrayBuffer();
- const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
- if(!active()||sha!==root.LumiIndice.sha)throw Error('archivo');
- raw=JSON.parse(new TextDecoder().decode(bytes));
+function citedPages(reply){
+ const lib=root.LumiIndice;
+ if(!lib)return [];
+ const results=[];
+ for(const line of reply.split('\n')){
+   const m=line.match(/PDF pp?\. (\d+)(?:[–-](\d+))?/);
+   if(!m)continue;
+   const k=Object.keys(lib.docs).find(k=>line.startsWith(lib.docs[k][0]))||
+    (/^FEMA/.test(line)?'fema':/^EPA/.test(line)?'epa':null);
+   if(!k)continue;
+   for(let n=+m[1];n<=Math.min(+m[2]||+m[1],lib.docs[k][2])&&results.length<4;n++){
+     if(n>0&&!results.some(x=>x.key===k&&x.page===n))results.push({key:k,page:n});
+   }
+ }
+ return results;
 }
-function excerpt(x,text){
- const body=pageText(x);
+function excerpt(body,text){
  if(!body)return '';
  const keywords=norm(text).split(' ').filter(t=>t.length>2&&!stop.has(t));
  const terms=new Set(keywords.flatMap(t=>[t,Object.hasOwn(vocab,t)?vocab[t]:t]));
@@ -60,7 +68,6 @@ function excerpt(x,text){
  });
  return best<0?'':lines.slice(Math.max(0,best-1),best+2).join(' ').slice(0,420);
 }
-function pageText(x){return raw?.[x.key]?.paginas?.[x.page-1]?.texto}
 const fmt=n=>Number(n.toFixed(2)).toString();
 function calc(text,en){
  const t=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/(\d),(\d)/g,'$1.$2').replace(/×/g,'x').replace(/(\d)(ft|m|pies|feet)\b/g,'$1 $2').replace(/\b(ft|m)([23])\b/g,'$1');
@@ -112,7 +119,7 @@ function explain(text,en){
 }
 let memory=null;
 const riskText=/No uses ventiladores|Do not run fans|Detén el trabajo|Stop work|Stay away|agua y del cableado|tabla 2|Table 2|generador portátil|portable generator|HVAC|climatización|presión negativa|negative pressure|S500/;
-function reset(){memory=null;raw=null}
+function reset(){memory=null}
 function respond(text,english,owner){
  let q=norm(text);
  if(!owner||!q||q.length>1600)return null;
@@ -134,14 +141,15 @@ function respond(text,english,owner){
  const topic=q.match(/\b(?:drywall|sheet ?rock|tabla ?roca|alfombra|carpet|concreto|concrete|vinilo|vinyl|madera|wood|dehu|deshumidificador|dehumidifier|hvac|generador|generator)\b/)?.[0];
  let reply=guard?basic:(ask&&(calc(text,en)||explain(text,en)))||basic;
  const direct=/^(?:lumi )?(?:biblioteca|library)\b/.test(q);
+ const lookup=ask&&/\b(?:libros?|books?|papeles|papers|tapiceria|upholstery|cortinas|drapes|materiales|materials|escombros|debris|respirador|respirator|floodwater|inundacion|biocidas|biocides|esporas|spores|desinfeccion)\b/.test(q)&&/\b(?:agua|water|mojad\w*|wet|secar|dry|humedad|damp|moho|mold|inundacion|flood|limpieza|cleanup|epa|fema)\b/.test(q);
  const tech=/\b(?:drying|dehu|deshumidificador|psychrometrics|psicrometria|gpp|hepa|lgr|water class|clase de agua|drywall|humedad|desecante|moho|mold|secado|carpet|alfombra|mitigacion|flood damage)\b/.test(q);
  if(!guard&&ask&&/\b(?:que humedad tiene|esta seco ya|ya esta seco|esta seca ya|ya esta seca|is it dry|is .* dry yet|current moisture content)\b/.test(q)&&topic)reply=say('No puedo determinar el secado sin lecturas actuales. Necesito el material, la zona, la lectura y la referencia seca comparable.','I cannot determine dryness without current readings. Provide material, location, reading and a comparable dry reference.')+'\nFEMA NFIP · PDF p. 84';
  if(!reply&&/\b(?:clase|class)\b/.test(q)&&/\b(?:categoria|category)\b/.test(q)&&/\b(?:agua|water)\b/.test(q))reply=say('No tengo una definición verificada de ambas en esta biblioteca. Confirma la clasificación con el supervisor.','I have no verified answer defining both in this library. Check classification with the supervisor.');
- if(!reply&&!explicit&&!(ask&&tech&&/\b(que es|como se|como hago|como seco|puedo secar|what is|what s|how do i|what does|what are)\b/.test(q)))return null;
+ if(!reply&&!explicit&&!lookup&&!(ask&&tech&&/\b(que es|como se|como hago|como seco|puedo secar|what is|what s|how do i|what does|what are)\b/.test(q)))return null;
  if(direct&&!guard)reply=null;
  const pending=!reply||/no tengo una definicion|no tengo una definición|no verified answer|no puedo determinar|cannot determine|no permiten confirmarlo|cannot verify|no incluye el s500|not in this library/i.test(reply);
  const results=(pending||direct)&&!guard?search(text):[];
- if(!direct&&pending&&results.length&&pageText(results[0]))reply=reply||say('Encontré referencias. Abre el texto para revisar el alcance antes de actuar.','References found. Open the text and check the scope before acting.');
+ if(!reply&&lookup&&results.length)reply=say('Encontré estas referencias. Verifica el material y las condiciones antes de actuar.','I found these references. Verify material and conditions before acting.');
  if(!reply)reply=say('No tengo una respuesta verificada. Consulta al encargado antes de actuar.','I have no verified answer. Check with the supervisor before acting.');
  if(direct&&results.length&&!guard)reply=say('Coincidencias por contenido. Revisa la página original.','Content matches. Review the original page.');
  if(results.length)reply+='\n'+results.map(ref).join('\n');
@@ -160,7 +168,7 @@ function respond(text,english,owner){
      localStorage.setItem(key,JSON.stringify(record));
    }catch{}
  }
- return {reply,results:results.map(x=>({...x,snippet:excerpt(x,text)})),en}
+ return {reply,results:results.length?results:citedPages(reply),showExcerpt:!guard&&results.length>0,en}
 }
-root.LumiTecnica=Object.freeze({respond,search,calc,reset,attach,pageText});
+root.LumiTecnica=Object.freeze({respond,search,calc,reset,excerpt});
 })(globalThis);
