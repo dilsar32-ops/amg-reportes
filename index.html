@@ -24739,7 +24739,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-17-R788';
+  const APP_BUILD = '2026-12-19-R789';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -43101,6 +43101,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const nomCuarto = (room && room.roomName) || '';
     if(/^vanity$/i.test(nombre || '')) return FP_NO_ES_BANO_NOMBRE.test(nomCuarto) && !FP_ES_BANO_RE.test(nomCuarto);
     if(!/^cl[oó]set$/i.test(nombre || '')) return false;
+    if(/\b(stairs?|staircase|stairway|stairwell|escaleras?|gradas)\b/i.test(nomCuarto)) return true;   // (19-dic-2026) el descanso de una escalera no es un clóset
     const nivel = (room && room.level) || 1;
     const cuartos = ((data && data.rooms) || []).filter(r => r && !r.deleted && (r.level || 1) === nivel);
     if(room && !cuartos.includes(room)) cuartos.push(room);
@@ -54173,11 +54174,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     fpHint('Mirrored. Tap again to put it back.');
   }
 
+  // (19-dic-2026) un letrero que dice sq ft vale hasta el cambio que sigue: después decía 277.4 con 284.2 en el dibujo
+  function fpQuitarPistaDeSf(){ const h = $('#fpToolHint'); if(h && !h.hidden && /\d sq ft/.test(h.textContent || '')) h.hidden = true; }
   function fpCommitEdit(mutate, affectedRoomIdxs){
     if(!floorplanData) return;
     mutate();
     // (20-oct) Un tramo recortado que ya no está sobre su pared (la movieron) no se guarda.
     fpLimpiarRecortesViejos(floorplanData);
+    fpQuitarPistaDeSf();
     (affectedRoomIdxs||[]).forEach(ri => {
       const room = (floorplanData.rooms||[])[ri];
       if(room) recomputeRoomPerimeter(room);
@@ -55984,6 +55988,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         // (12-nov, revision) las puertas y ventanas de las paredes vecinas (se estiraron o acortaron) siguen sobre su pared
         fpAsentarAberturas(t.graph.ends.filter(o => !draggedSet.includes(o) && (t.movedNodes.has(o.a) || t.movedNodes.has(o.b))));
       }, [...new Set([t.end.roomIdx].concat(t.coupled.map(c => c.roomIdx)).concat([...movedWalls]))]);
+      if(fpInvAlSoltar(t, [t.end])) return;   // (19-dic-2026) la pared invisible: los dos espacios por donde quedó
       // (12-nov, revision) Si con ESTA movida dos cuartos quedan contando el mismo piso (4 sq ft o mas, lo que la revision ya
       // llama error, y mas de 1 sq ft nuevo), la pared regresa a su sitio y se avisa: el total que va al seguro no se infla.
       // Pasaba en planos con paredes prestadas: el contorno de un tercer cuarto brincaba encima del vecino al mover la compartida.
@@ -56034,6 +56039,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         });
         fpAsentarAberturas(t.connected);   // (12-nov, revision) las puertas y ventanas siguen a su pared (antes no se tocaba ninguna)
       }, [...rooms]);
+      if(fpInvAlSoltar(t, t.connected)) return;   // (19-dic-2026) la punta de una pared invisible: los dos espacios por donde quedó
       // (12-nov-2026, Molde-2) el mismo freno que al soltar una pared (arriba): si con ESTA esquina dos cuartos quedan contando el
       // mismo piso (4 sq ft o más, y más de 1 sq ft nuevo), la esquina regresa y se avisa. Antes la esquina se quedaba y el total
       // subía callado (en RD, "Mover libre" suelta solo esa pared y su punta entraba al cuarto de al lado).
@@ -56433,6 +56439,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const insp = floorplanData && floorplanData.inspection;
     floorplanData = restored;
     if(insp !== undefined) floorplanData.inspection = insp;
+    fpQuitarPistaDeSf();   // (19-dic-2026)
     saveFloorplanDraft();
     renderFloorplan(floorplanData);
     fpRenderEditHandles();
@@ -64636,6 +64643,45 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const b = munon(out[out.length - 1]); if(b) out.push(b);
     return out;
   }
+  // (19-dic-2026, Arpit Patel: la boca de la escalera) LA PUNTA EN UNA PARED DE ADENTRO que llega a la orilla por OTRAS paredes (el hueco
+  // de la escalera: la pared larga, la del fondo y la de afuera). fpInvAlargarPorMunon solo conoce una pared que toca la orilla ella misma;
+  // con dos, la línea de 3 ft se alargaba derecha hasta la pared de enfrente (18 ft), partía la sala de lado a lado y "Stairs" era el pedazo de
+  // abajo. Ahora la línea sigue esas paredes por el camino más corto hasta la orilla. Devuelve los puntos de la punta hacia la orilla o null.
+  function fpInvSeguirParedes(room, poly, p){
+    if(!room || !poly || poly.length < 3 || fpDistToPolygon(p, poly) <= FP_INV_PUNTA_FT) return null;
+    const JUNTO = 0.15, largo = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+    const ws = (room.walls || []).filter(w => w && w.start && w.end && !w._invisible && !w._removed && !w._ajena && !w._cierre).map(w => fpRecorteVigente(w) || w).filter(w => largo(w.start, w.end) > 0.05);
+    const nudos = [{ x: p.x, y: p.y, v: [] }];
+    const nudo = q => { let k = nudos.findIndex(n => largo(n, q) <= JUNTO); if(k < 0){ nudos.push({ x: q.x, y: q.y, v: [] }); k = nudos.length - 1; } return k; };
+    ws.forEach(w => { nudo(w.start); nudo(w.end); });
+    ws.forEach(w => { const vx = w.end.x - w.start.x, vy = w.end.y - w.start.y, L2 = vx * vx + vy * vy, en = [];
+      nudos.forEach((n, k) => { const t = ((n.x - w.start.x) * vx + (n.y - w.start.y) * vy) / L2, c = Math.max(0, Math.min(1, t)); if(largo(n, { x: w.start.x + vx * c, y: w.start.y + vy * c }) <= JUNTO) en.push({ k, t }); });
+      en.sort((a, b) => a.t - b.t);
+      for(let i = 0; i + 1 < en.length; i++){ const a = en[i].k, b = en[i + 1].k, d = largo(nudos[a], nudos[b]); nudos[a].v.push({ k: b, d }); nudos[b].v.push({ k: a, d }); } });
+    if(!nudos[0].v.length) return null;
+    const D = nudos.map(() => Infinity), de = nudos.map(() => -1), listo = nudos.map(() => false); D[0] = 0;
+    let meta = -1;
+    for(;;){ let k = -1; nudos.forEach((n, i) => { if(!listo[i] && D[i] < Infinity && (k < 0 || D[i] < D[k])) k = i; });
+      if(k < 0) break; listo[k] = true;
+      if(k && fpDistToPolygon(nudos[k], poly) <= 0.35){ meta = k; break; }
+      nudos[k].v.forEach(e => { if(D[k] + e.d < D[e.k] - 1e-9){ D[e.k] = D[k] + e.d; de[e.k] = k; } }); }
+    if(meta < 0) return null;
+    const ruta = []; for(let k = meta; k > 0; k = de[k]) ruta.unshift({ x: nudos[k].x, y: nudos[k].y });
+    const q = fpInvProyectar(poly, ruta[ruta.length - 1]); if(!q) return null; ruta[ruta.length - 1] = { x: q.q.x, y: q.q.y };
+    // sin puntos de más: los que van en la misma recta y los tramos de menos de medio pie
+    const todo = [{ x: p.x, y: p.y }].concat(ruta);
+    for(let i = 1; i + 1 < todo.length; ) if(fpDistSeg(todo[i], todo[i - 1], todo[i + 1]) < 0.05 || largo(todo[i - 1], todo[i]) < 0.5 || (i + 2 === todo.length && largo(todo[i], todo[i + 1]) < 0.5)) todo.splice(i, 1); else i++;
+    return todo.slice(1);
+  }
+  // El camino con sus puntas de adentro llevadas a la orilla por las paredes; null si ninguna punta lo necesita.
+  function fpInvAlargarPorParedes(room, camino){
+    if(!room || !Array.isArray(camino) || camino.length < 2) return null;
+    let poly = null; try{ poly = fpOrderedRoomPolygon(room); }catch(e){ poly = null; }
+    if(!poly || poly.length < 3) return null;
+    const out = fpInvAlargarPorMunon(room, camino).map(p => ({ x: p.x, y: p.y })), a = fpInvSeguirParedes(room, poly, out[0]), b = fpInvSeguirParedes(room, poly, out[out.length - 1]);
+    if(!a && !b) return null;
+    return (a ? a.slice().reverse() : []).concat(out, b || []);
+  }
   function fpInvVecinoCambia(x, y){ return x.ok !== y.ok || Math.abs(x.g - y.g) > FP_INV_TOL_VECINO || Math.abs(x.tot.perimeterFt - y.tot.perimeterFt) > FP_INV_TOL_VECINO ||
     Math.abs(x.tot.grossWallSqFt - y.tot.grossWallSqFt) > FP_INV_TOL_VECINO || JSON.stringify(x.filas) !== JSON.stringify(y.filas); }
   // El contorno `poly` (con sus huecos `gi`) como corte guardado para ese cuarto, sin ponérselo: fpAnilloPoner sobre una copia.
@@ -64715,7 +64761,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (revisión 2) Si lo ÚNICO que falla es el redondeo (una décima que se va de un lado al otro), la línea se corre a lo más
   // 0.05 ft (media pulgada) hasta que los números impresos cuadren. Devuelve { cand, san } (el primero que pase, o el de origen).
   function fpInvPartirAjustado(room, camino, data, opts){
-    camino = fpInvAlargarPorMunon(room, camino);   // (19-nov-2026, Plano)
+    // (19-dic-2026) la pared invisible (opts.paredes): primero por las paredes de adentro (la boca de la escalera); si así no se puede partir, como
+    // siempre. La pared sólida va como siempre (sus tramos se volverían paredes repetidas encima de las que ya hay).
+    const porParedes = opts && opts.paredes ? fpInvAlargarPorParedes(room, camino) : null;
+    if(porParedes){ const r = fpInvPartirAjustado0(room, porParedes, data, opts); if(!r.cand.error && r.san && r.san.ok) return r; }
+    return fpInvPartirAjustado0(room, fpInvAlargarPorMunon(room, camino), data, opts);   // (19-nov-2026, Plano)
+  }
+  function fpInvPartirAjustado0(room, camino, data, opts){
     let cand = fpInvCandidatos(room, camino, opts);
     if(cand.error) return { cand, san: null };
     let san = fpInvCandados(room, cand, data);
@@ -64747,7 +64799,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!room) return false;
     // (19-nov-2026, Plano) como la pared sólida: un hueco a más de 1 ft de la línea no estorba (los candados igual revisan que los dos
     // espacios cierren y que el piso no cambie). El dueño no podía hacer su Hallway: el Dining Room trae un muñón suelto lejos de la línea.
-    const { cand, san } = fpInvPartirAjustado(room, camino, floorplanData, { hueco: true });
+    const { cand, san } = fpInvPartirAjustado(room, camino, floorplanData, { hueco: true, paredes: true });
     if((cand.error || !san.ok) && dado && dado.callado) return false;   // (19-nov-2026) otro cuarto de la misma línea: sin aviso
     // (19-nov-2026, Sin excusas) lo poco que todavía no se puede partir (la línea encima de una pared, un cuarto que no cierra) se dice en
     // una frase con lo que hay que hacer, sin el motivo técnico
@@ -64980,6 +65032,97 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // puntas siguen donde estaban). En memoria sobre `d`; devuelve { keep, otro } o null.
   // (revisión 2) La pared de antes (`o`, guardada al partir) con lo que se le cambió después en su pedazo `w` (alto, studs,
   // confianza...): todo menos la geometría, el id y las marcas de partir.
+  // (19-dic-2026, Arpit Patel) SE MOVIÓ LA LÍNEA. En RD la punta que se arrastra se suelta de las demás paredes (__rdvLibre), y el contorno de los
+  // dos espacios seguía por la punta de ANTES: la línea quedaba en un lado y el borde, chueco, en otro (Arpit: 284.2 y 84.8, en diagonal). Si lo que
+  // quedó está sano (la línea va por el borde de los dos espacios, el piso suma lo mismo y ninguna pared de verdad se torció) se deja igual que
+  // siempre. Si no, se toma el plano de antes de moverla, se juntan los dos espacios y se vuelven a partir por donde él la dejó (el mismo
+  // motor y los mismos candados); cada espacio conserva su nombre y su índice. Devuelve 'igual' (no hacía falta), 'hecho' o 'no' (ahí no parte).
+  function fpInvTrasMover(par){
+    const d = floorplanData; if(!d || d.merged === false || !par) return 'igual';
+    const dueno = x => { const l = []; (x.rooms || []).forEach((r, i) => { if(r && !r.deleted && (r.walls || []).some(w => w && w._invisible && w._invPar === par)) l.push(i); }); return l; };
+    const cont = r => { try{ const gi = {}, p = fpOrderedRoomPolygon(r, gi); return p && p.length >= 3 && !gi.roto ? p.map(q => ({ x: q.x, y: q.y })) : null; }catch(e){ return null; } };
+    const lejos = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), piso = pg => Math.abs(fpPolygonAreaSqFt(pg));
+    const dos = dueno(d); if(dos.length !== 2) return 'igual';
+    const foto = fpUndoStack[fpUndoStack.length - 1]; let t = null, hecho = null;
+    try{ t = foto ? JSON.parse(foto) : null; }catch(e){ t = null; }
+    if(!t || String(dueno(t)) !== String(dos)) return 'igual';
+    const [ki, oi] = dos, L0 = fpAnilloLinea(t.rooms[ki], par); if(!L0) return 'igual';
+    // la línea que él dibujó: sin los tramos de las puntas que van encima de una pared de verdad (esos los puso la app y se vuelven a buscar)
+    const reales = r => (r.walls || []).filter(w => w && w.start && w.end && !w._invisible && !w._removed);
+    const encima = (a, b) => reales(t.rooms[ki]).concat(reales(t.rooms[oi])).some(w => [a, b, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }].every(q => fpDistSeg(q, w.start, w.end) <= 0.15));
+    const base = L0.slice(); while(base.length > 2 && encima(base[0], base[1])) base.shift(); while(base.length > 2 && encima(base[base.length - 1], base[base.length - 2])) base.pop();
+    // dónde quedó cada punto (la punta que se soltó de la otra mitad de la línea se la lleva: la línea no se rompe)
+    const ahoraW = new Map(); dos.forEach(i => (d.rooms[i].walls || []).forEach(w => { if(w && w._invisible && w._invPar === par) ahoraW.set(i + ':' + w.id, w); }));
+    const linea = base.map(p => { let m = null; dos.forEach(i => (t.rooms[i].walls || []).forEach(w => { if(!w || !w._invisible || w._invPar !== par) return; const n = ahoraW.get(i + ':' + w.id); if(!n) return;
+      ['start', 'end'].forEach(k => { if(lejos(w[k], p) < 0.03 && lejos(n[k], w[k]) > 0.02 && (!m || lejos(n[k], p) > lejos(m, p))) m = { x: n[k].x, y: n[k].y }; }); })); return m || { x: p.x, y: p.y }; });
+    const quieta = linea.every((p, i) => lejos(p, base[i]) <= 0.02);   // la punta regresó a su lugar: solo se compone si el borde ya venía chueco
+    const sano = () => { fpUsarContextoDePlano(d); const pg = dos.map(i => cont(d.rooms[i])); if(!pg[0] || !pg[1] || !fpAnilloLinea(d.rooms[ki], par)) return false;
+      const demas = x => (x.rooms || []).map((r, i) => { if(!r || r.deleted || dos.includes(i) || !(r.walls || []).length) return 0; try{ return fpRoomDisplayAreaSqFt(r) || 0; }catch(e){ return 0; } });
+      const deAhora = demas(d); fpUsarContextoDePlano(t); const p0 = dos.map(i => cont(t.rooms[i])), deAntes = demas(t); fpUsarContextoDePlano(d);
+      if(deAntes.some((v, i) => Math.abs(v - (deAhora[i] || 0)) > 0.15)) return false;   // ningún vecino cambia de piso
+      if(!p0[0] || !p0[1] || Math.abs(piso(pg[0]) + piso(pg[1]) - piso(p0[0]) - piso(p0[1])) > 0.15) return false;
+      for(let i = 0; i < linea.length; i++) for(const q of [linea[i]].concat(i ? [{ x: (linea[i].x + linea[i - 1].x) / 2, y: (linea[i].y + linea[i - 1].y) / 2 }] : [])) if(pg.some(g => fpDistToPolygon(q, g) > 0.1)) return false;
+      return dos.every(i => { const antes = new Map(reales(t.rooms[i]).map(w => [String(w.id), w])); return reales(d.rooms[i]).every(w => { const a = antes.get(String(w.id)); if(!a) return true;
+        const ux = a.end.x - a.start.x, uy = a.end.y - a.start.y, vx = w.end.x - w.start.x, vy = w.end.y - w.start.y, l = Math.hypot(ux, uy) * Math.hypot(vx, vy); return l < 0.01 || Math.abs(ux * vy - uy * vx) / l < 0.02; }); }); };
+    if(sano()) return 'igual';
+    const GEO = ['walls', 'doors', 'windows', 'openings', 'objects', '_subAreas', '_anillo'];
+    try{
+      fpUsarContextoDePlano(t);
+      const antesK = cont(t.rooms[ki]), antesO = cont(t.rooms[oi]), otro0 = Object.assign({}, t.rooms[oi]);
+      (t._moistureMarks || []).forEach(m => { if(m && m.roomIdx === oi) m._deInv = 1; });
+      const u = fpInvUnirEn(t, par), K = u && t.rooms[u.keep], pJ = K && cont(K);
+      if(pJ){
+        // una punta que ya no toca la orilla se pega a la pared más cercana (la punta a 1.2 ft, la pared a 0.8 ft), como al tocar
+        const pega = p => { if(fpDistToPolygon(p, pJ) <= 0.35) return p; let m = null;
+          (K.walls || []).forEach(w => { if(!w || !w.start || !w.end || w._invisible || w._removed) return;
+            [w.start, w.end].forEach(q => { const dd = Math.hypot(q.x - p.x, q.y - p.y); if(dd < 1.2 && (!m || m.k || dd < m.dd)) m = { dd, k: 0, q: { x: q.x, y: q.y } }; });
+            const vx = w.end.x - w.start.x, vy = w.end.y - w.start.y, L2 = vx * vx + vy * vy; if(L2 < 1e-6) return;
+            const s = Math.max(0, Math.min(1, ((p.x - w.start.x) * vx + (p.y - w.start.y) * vy) / L2)), q = { x: w.start.x + vx * s, y: w.start.y + vy * s }, dd = Math.hypot(q.x - p.x, q.y - p.y);
+            if(dd < 0.8 && (!m || (m.k && dd < m.dd))) m = { dd, k: 1, q }; });
+          return m ? m.q : p; };
+        const camino = linea.map((p, i) => i && i < linea.length - 1 ? { x: p.x, y: p.y } : pega(p));
+        // una punta en el aire no se alarga hasta la pared de enfrente: a lo más 2.5 ft (sin contar las paredes que sigue)
+        const aire = [camino[0], camino[camino.length - 1]].filter(p => fpDistToPolygon(p, pJ) > 0.35 && !fpInvSeguirParedes(K, pJ, p) && !fpInvAlargarPorMunon(K, camino).some(q => fpDistToPolygon(q, pJ) <= 0.35 && encima(p, q)));
+        const r = fpInvPartirAjustado(K, camino, t, { hueco: true, paredes: true }), LF = r.san && r.san.ok ? fpAnilloLinea(r.cand.roomA, r.cand.par) : null;
+        if(LF && aire.every(p => Math.min(lejos(p, LF[0]), lejos(p, LF[LF.length - 1])) <= 2.5)){
+          const cand = r.cand, pA = cont(cand.roomA), pB = cont(cand.roomB), enc = (a, b) => fpEncimeSqFt(a, b) || 0;
+          // cada nombre con el pedazo donde estaba (el grande se queda con el primero, salvo que esté claro que es del otro)
+          if(pA && pB && antesK && antesO && enc(pA, antesO) + enc(pB, antesK) > enc(pA, antesK) + enc(pB, antesO) + 1 && enc(pB, antesK) > 1)
+            GEO.forEach(k => { const x = cand.roomA[k], y = cand.roomB[k]; if(y === undefined) delete cand.roomA[k]; else cand.roomA[k] = y; if(x === undefined) delete cand.roomB[k]; else cand.roomB[k] = x; });
+          fpAnilloFijar(t, r.san.fijar);
+          fpInvPonerMitad(K, cand);
+          const nuevo = Object.assign({}, otro0); GEO.concat(['deleted', '_invUnido', '_invOrig', '_invRaiz', '_invRotulo', '_labelOffsetPx', '_labelVista']).forEach(k => { delete nuevo[k]; });
+          t.rooms[oi] = Object.assign(nuevo, cand.roomB, { roomName: otro0.roomName });
+          fpUsarContextoDePlano(t);
+          // la humedad pintada: el relleno del cuarto entero se vuelve dos; lo del otro espacio regresa con él si cae en su pedazo
+          const pK = cont(K), pO = cont(t.rooms[oi]), mismo = (a, b) => a && b && a.length === b.length && a.every((q, i) => Math.hypot(q.x - b[i].x, q.y - b[i].y) < 0.3), marks = t._moistureMarks || [];
+          marks.slice().forEach(m => { if(!m) return; const era = m._deInv; delete m._deInv; if(m.roomIdx !== ki) return;
+            if(m.type === 'fill' && (!m.corners || mismo(m.corners, pJ))){ m.corners = pK; marks.push(Object.assign({}, m, { roomIdx: oi, corners: pO, _invPar: cand.par })); return; }
+            const ps = m.corners || m.points || []; if(era && ps.length && pO){ const c = ps.reduce((s, q) => ({ x: s.x + q.x / ps.length, y: s.y + q.y / ps.length }), { x: 0, y: 0 }); if(fpPointInPolygon(c, pO)) m.roomIdx = oi; } });
+          hecho = { ki, oi, par: cand.par };
+        }
+      }
+    }catch(e){ console.error('mover pared invisible', e); hecho = null; }
+    finally{ fpUsarContextoDePlano(floorplanData); }
+    if(!hecho) return quieta ? 'igual' : 'no';
+    t._handEdited = true;
+    if(!fpRestoreSnapshot(JSON.stringify(t))) return 'no';
+    const rK = floorplanData.rooms[hecho.ki], rO = floorplanData.rooms[hecho.oi], n1 = v => (Math.round(v * 10) / 10).toFixed(1);
+    [rK, rO].forEach(r => recomputeRoomPerimeter(r)); saveFloorplanDraft();
+    const w = (rK.walls || []).find(x => x && x._invisible && x._invPar === hecho.par); if(w) openFloorplanWallDetail(hecho.ki, w.id);
+    fpRenderEditHandles();
+    fpHint((rK.roomName || ('Room ' + (hecho.ki + 1))) + ' ' + n1(fpRoomDisplayAreaSqFt(rK)) + ' · ' + (rO.roomName || ('Room ' + (hecho.oi + 1))) + ' ' + n1(fpRoomDisplayAreaSqFt(rO)) + ' sq ft');
+    return 'hecho';
+  }
+  // Al soltar: true = ya quedó atendida (partida de nuevo, o regresada a su sitio porque ahí no divide nada). Solo cuando lo que movió es la línea
+  // misma (con una pared de verdad, como siempre); pointerId -1 = un largo tecleado, con su propia revisión.
+  function fpInvAlSoltar(t, ends){
+    const ws = (ends || []).map(o => o && o.wall).filter(Boolean), w = ws[0]; if(!w || t.pointerId === -1 || !ws.every(x => x._invisible && x._invPar)) return false;
+    const r = fpInvTrasMover(w._invPar); if(r === 'igual') return false;
+    if(r === 'no'){ fpRestoreSnapshot(fpUndoStack.pop()); fpDevolverAntes(t.antes);
+      fpHint(r135('Ahí la línea no divide el cuarto: se quedó donde estaba.', 'The line does not divide the room there: it stayed where it was.')); }
+    return true;
+  }
   function fpInvConCambios(o, w){
     const x = JSON.parse(JSON.stringify(o));
     const fijas = new Set(['id', 'start', 'end', 'lengthFt', '_invUnir', '_recorte', '_overrideDropped', '_lengthOverrideFt']);
