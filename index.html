@@ -15496,7 +15496,20 @@ html body.cala-trd.cala-trd.cala-trd #caltHome > .rdm-ini .rdm-cal .rd-hoy-n{whi
 <style id="escPedazo">
 /* «escribiendo…»: un solo pedazo encima del fondo de la plática, no un renglón de lado a lado */
 html body .msg-root .msg-chat > .msg-esc-puntos:not([hidden]){position:relative; z-index:3; margin-top:-48px !important; margin-bottom:16px !important;}
-html body .msg-root .msg-chat > .msg-burbujas:has(+ .msg-esc-puntos:not([hidden])){padding-bottom:60px !important;}
+html body .msg-root .msg-chat:not(.esc-hueco) > .msg-burbujas:has(+ .msg-esc-puntos:not([hidden])){padding-bottom:60px !important;}
+</style>
+<style id="sinBrincos">
+/* (22-dic) abajo de la plática siempre hay 50 px: los usa la fila de respuestas, los puntitos o quedan libres. Así nada sube ni baja */
+html body .msg-root .msg-burbujas{overflow-anchor:none;}
+/* al abrir/cerrar el teclado, la orilla de abajo se va junto con él (antes de un jalón: la plática bajaba 34 y luego subía) */
+html body .msg-root .msg-barra{transition:padding-bottom .3s cubic-bezier(.3,.45,.25,1);}
+@media (prefers-reduced-motion:reduce){html body .msg-root .msg-barra{transition:none;}}
+html body .msg-root .msg-chat.esc-hueco > .msg-burbujas::after{content:""; display:block; flex:none; height:50px;}
+html body .msg-root .msg-chat.esc-hueco:has(> .rr-fila:not(.rr-cerrada)) > .msg-burbujas::after{height:0;}
+html body .msg-root .msg-chat.esc-hueco > .rr-fila{transition:opacity .18s ease;}
+html body .msg-root .msg-chat.esc-hueco:has(> .msg-esc-puntos:not([hidden])) > .msg-burbujas::after{height:50px !important;}
+html body .msg-root .msg-chat.esc-hueco:has(> .msg-esc-puntos:not([hidden])) > .rr-fila{height:0 !important; max-height:0 !important; padding-top:0 !important; padding-bottom:0 !important; opacity:0 !important; pointer-events:none; transition:none;}
+html body .msg-root.stk-on .msg-chat.esc-hueco > .msg-burbujas::after{height:50px !important;}
 </style>
 </head>
 <body>
@@ -24745,7 +24758,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-22-R793';
+  const APP_BUILD = '2026-12-22-R794';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -123499,6 +123512,7 @@ function lumiIncompleteSpeechReply(text){
     const todas = (MSG.con && !lumi) ? rrOpciones(rrPendientes(MSG.rrMs)) : [];
     const ver = !!MSG.con && !lumi && todas.length > 0 && !!ta && !String(ta.value || '').trim() && !MSG.adjunto && !MSG.editando && !(rec && !rec.hidden) && root.classList.contains('en-chat');
     const clave = (ver ? 1 : 0) + '|' + todas.join('·');
+    { const ch = root.querySelector('.msg-chat'), h = !!MSG.con && !lumi; if(ch && ch.classList.contains('esc-hueco') !== h) ch.classList.toggle('esc-hueco', h); }   // (22-dic) sin brincos
     if(f.dataset.k === clave) return; f.dataset.k = clave;
     f.classList.toggle('rr-cerrada', !ver); f.hidden = false;
     f.innerHTML = todas.map((x, i) => '<button type="button" class="rr-chip' + (i === 0 ? ' rr-lista' : '') + '" data-rr="' + esc(x) + '" style="--i:' + i + '"' + (ver ? '' : ' tabindex="-1"') + '>' + esc(x) + '</button>').join('');
@@ -126000,11 +126014,13 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const prev = box.scrollTop, abajo = !box.childElementCount || (box.scrollHeight - prev - box.clientHeight) < 40, recien = MSG.irAlAbrir; MSG.irAlAbrir = false;
     const nuevoHtml = html || '<p class="hint msg-vacio">Todavía no hay mensajes. Escriba el primero.</p>';
     if(!recien && box._msgHtml === nuevoHtml && box.firstChild){ msgVozPintarEstado(); const vn0 = root.querySelector('.msg-volver-n'); if(vn0){ const n0 = msgSinLeerOtros(); vn0.textContent = n0 ? String(n0) : ''; } return; }   // (R103) igual que antes: nada se mueve
+    const ancla = (abajo || recien) ? [] : (() => { const t = box.getBoundingClientRect().top, L = []; for(const n of box.children){ const r = n.getBoundingClientRect(); if(r.height && r.bottom > t + 1 && n.dataset.msgId){ L.push([n, r.top]); if(L.length === 4) break; } } return L; })();   // (22-dic) sin brincos
     msgMorph(box, nuevoHtml); box._msgHtml = nuevoHtml;   // (7-nov) solo lo que cambió: no se recarga al mandar
     // (R79) como WhatsApp: al abrir, en la raya de "no leídos" si hay; si no, al final
     const raya = recien ? box.querySelector('.msg-noleidos') : null; if(recien) MSG.pegadoAbajo = !raya;
     if(raya) box.scrollTop = Math.max(0, raya.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 8);
-    else box.scrollTop = (abajo || recien) ? box.scrollHeight : prev;
+    else if(abajo || recien) box.scrollTop = box.scrollHeight;
+    else { if(box.scrollTop !== prev) box.scrollTop = prev; const a = ancla.find(x => x[0].isConnected && x[0].parentElement === box), d = a ? a[0].getBoundingClientRect().top - a[1] : 0; if(Math.abs(d) >= 1) box.scrollTop = prev + d; }
     msgVozPintarEstado();
     const vn = root.querySelector('.msg-volver-n'); if(vn){ const n = msgSinLeerOtros(); vn.textContent = n ? String(n) : ''; }
     msgAbajoContar();
@@ -128949,7 +128965,10 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       root.querySelector('.msg-casa-in').addEventListener('input', msgPintarCasa);
       root.querySelector('.msg-cli-q').addEventListener('input', msgCliPintar);
       root.querySelector('.msg-casa-in').addEventListener('change', () => { msgPintarCasa(); root.querySelector('.msg-casa-caja').hidden = true; });
-      const ta0 = root.querySelector('.msg-texto'); ta0.addEventListener('input', () => { ta0.style.height = 'auto'; ta0.style.height = Math.min(ta0.scrollHeight, 132) + 'px'; msgPintarBotones(); });
+      const ta0 = root.querySelector('.msg-texto'); ta0.addEventListener('input', () => {
+        const bb = root.querySelector('.msg-burbujas'), y = bb ? bb.scrollTop : 0, fin = !!bb && bb.scrollHeight - y - bb.clientHeight < 40;   // (22-dic) sin brincos: medir la caja no mueve la plática
+        ta0.style.height = 'auto'; ta0.style.height = Math.min(ta0.scrollHeight, 132) + 'px'; msgPintarBotones();
+        if(bb){ const q = fin ? bb.scrollHeight : y; if(fin || bb.scrollTop !== y) bb.scrollTop = q; } });
       ta0.addEventListener('focus', () => { msgTeclado(); setTimeout(msgTeclado, 300); setTimeout(msgTeclado, 650); });
       ta0.addEventListener('blur', () => setTimeout(msgTeclado, 120));
       // (16-nov-2026, su pedido: "como en WhatsApp, si le doy enter en la computadora, lo envía") En la compu Enter manda y
