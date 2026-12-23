@@ -24758,7 +24758,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-22-R796';
+  const APP_BUILD = '2026-12-22-R797';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -123664,7 +123664,7 @@ function lumiIncompleteSpeechReply(text){
     if(cambio){ await msgCargarLecturas(); otro(); msgMarcarEntregados(); msgMarcarEntregadosGrupos(); }
     return cambio;
   }
-  async function msgCargar(rapido){ const r = await msgCargar0(rapido); try{ mavRevisar(); }catch(e){} return r; }   // (4-dic) el aviso de mensaje nuevo
+  async function msgCargar(rapido){ const r = await msgCargar0(rapido); try{ mavRevisar(); }catch(e){} try{ msgPetPagadasRevisar(); }catch(e){} return r; }   // (4-dic) el aviso de mensaje nuevo
   async function msgCargar0(rapido){
     if(rapido && msgRapidoVale()){ const c = await msgCargarNuevo(); if(c !== null) return c; }
     await msgCargarTodo();
@@ -126837,6 +126837,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const e = msgPetEstadoVisto(m);
     if(e === 'hecha') return m.peticion === 'reporte' ? 'Visto' : 'Lista';
     if(e === 'pendiente' && !msgPetDinero(m)) return 'Pendiente';
+    if(e === 'recibida_auto' && /^Pagado el /.test(String(m.estado_nota || ''))) return idiEn() ? 'Paid ✓' : 'Pagado ✓';   // (22-dic) se cerró sola: ya estaba pagada en Pagos
     const txt = (ofi && MSG_PET_TXT_OFI[e]) || MSG_PET_TXT[e] || 'Pendiente';
     return idiEn() && MSG_PET_TXT_EN[txt] ? MSG_PET_TXT_EN[txt] : txt;   // (Integrador) "En espera" se traduce aquí y no en el diccionario global (Lumi usa "En espera" = "Standing by")
   }
@@ -127187,6 +127188,62 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
       const a = MSG.con ? root.querySelector('.msg-aviso') : null; if(a) a.textContent = 'No se pudo mandar. Revise su internet.'; else msgPetAviso('No se pudo mandar. Revise su internet.');
       return false;
     }
+  }
+  // ---- (22-dic-2026) LAS PETICIONES YA PAGADAS: su queja «no desaparecen cuando ya pasaron varios días y ya le pagué a la persona» ----
+  // Pura. pets = todas las peticiones; pagos = [{ con, id, amount, kind, note, settlement, accepted, resolved_accepted, at, dia }] (at = cuándo se
+  // guardó, o null si solo se sabe el día); cierres = [{ con, at }] (sus horas o días cerrados). Cuenta solo lo de DESPUÉS del pedido (o de su
+  // «no lo recibí»): 1) la fila con la marca de esta petición, 2) la misma cantidad (±$1), 3) sus horas cerradas. Un pago sirve para UNA sola
+  // petición (las ya resueltas toman el suyo primero) y un pago rechazado sin resolver deja la petición abierta. Da [{ m, dia }].
+  function msgPetPagadas(pets, pagos, cierres, ahora){
+    const out = [], usados = new Set(), hoy = ahora || Date.now(), t = x => Date.parse(x || '');
+    const abierta = m => ['pendiente', 'en_espera', 'no_recibida'].includes(m.estado || 'pendiente');
+    const lista = (pets || []).filter(m => m && m.tipo === 'peticion' && !m.borrado_at && !m._pendiente && msgPetDinero(m) && m.estado !== 'negada' && Number.isFinite(t(m.created_at)))
+      .sort((a, b) => (abierta(a) - abierta(b)) || t(a.created_at) - t(b.created_at));
+    for(const m of lista){
+      const con = msgKeyDe(m), desde = m.estado === 'no_recibida' ? (t(m.estado_at) || t(m.created_at)) : t(m.created_at), dia0 = dayOf(new Date(desde).toISOString());
+      const despues = f => f.at ? (t(f.at) >= desde && t(f.at) < hoy - 60000) : String(f.dia || '') > dia0;
+      const suyos = (pagos || []).filter(f => f && f.con === con && despues(f)), malo = f => f.accepted === false && f.resolved_accepted !== true;
+      if(abierta(m) && suyos.some(malo)) continue;
+      const libres = suyos.filter(f => !usados.has(f.id) && !malo(f)), marca = f => MSG_CAJA_MARCA_RE.exec(String(f.note || ''));
+      const familia = f => f.settlement ? m.peticion === 'pago' : (!f.kind || f.kind === 'pago' || f.kind === 'adelanto');
+      const f = libres.find(x => msgCajaEsSuya(m, x)) || (Number(m.monto) > 0.005 ? libres.find(x => !marca(x) && familia(x) && Math.abs(Math.abs(+x.amount || 0) - Number(m.monto)) <= 1) : null);
+      if(f) usados.add(f.id);
+      if(!abierta(m)) continue;
+      const c = f ? null : (cierres || []).filter(x => x && x.con === con && t(x.at) >= desde && t(x.at) < hoy - 60000).sort((a, b) => t(a.at) - t(b.at))[0];
+      if(f || c) out.push({ m, dia: f ? (f.dia || dayOf(f.at)) : dayOf(c.at) });
+    }
+    return out;
+  }
+  // la oficina pregunta a Pagos solo si hay peticiones de dinero abiertas, cada 30 s a lo más; si algo falla, no se toca nada
+  async function msgPetPagadasRevisar(){
+    if(MSG.petPagOcupado || Date.now() - (MSG.petPagAt || 0) < 30000 || !cloudOn() || msgEsCasual() || !msgSoyOficina() || !msgPetOk() || !msgPetCiclo() || msgCajaAbierta()) return;
+    const pets = (MSG.lista || []).filter(m => m && m.tipo === 'peticion' && !m.borrado_at && msgPetDinero(m) && !msgMio(m) && /^[ct]:/.test(msgKeyDe(m) || ''));
+    const pend = pets.filter(msgPetEsperaOficina); if(!pend.length) return;
+    MSG.petPagOcupado = true; MSG.petPagAt = Date.now(); const d0 = MSG.dueno;
+    try{
+      const ids = k => [...new Set(pend.map(msgKeyDe).filter(x => x[0] === k).map(x => x.slice(2)))], C = ids('c'), T = ids('t');
+      const desde = new Date(Math.min(...pend.map(m => Date.parse(m.created_at) || Date.now())) - 86400000).toISOString(), en = a => 'in.(' + a.map(encodeURIComponent).join(',') + ')', q = encodeURIComponent(desde);
+      const pide = async u => { const r = await authFetch('/rest/v1/' + u + '&limit=1000', { headers: cloudHeaders() }); if(!r.ok) throw new Error('HTTP ' + r.status); const a = await r.json(); if(!Array.isArray(a) || a.length >= 1000) throw new Error('lista'); return a; };
+      const [cp, te, kp, ch] = await Promise.all([
+        C.length ? pide('crew_payments?select=id,user_id,amount,kind,note,settlement,accepted,resolved_accepted,created_at' + (AUTO_OK_READY ? ',confirm_sent_at' : '') + '&user_id=' + en(C) + (AUTO_OK_READY ? '&or=(created_at.gte.' + q + ',confirm_sent_at.gte.' + q + ')' : '&created_at=gte.' + q)) : [],
+        C.length ? pide('time_entries?select=user_id,paid_at&user_id=' + en(C) + '&paid_at=gte.' + q) : [],
+        T.length ? pide('casual_payments?select=id,casual_worker_id,amount,kind,note,paid_on,created_at&casual_worker_id=' + en(T) + '&created_at=gte.' + q) : [],
+        T.length ? pide('casual_hours?select=casual_worker_id,paid_at&casual_worker_id=' + en(T) + '&paid_at=gte.' + q) : []]);
+      if(MSG.dueno !== d0) return;
+      const pagos = cp.map(f => Object.assign({}, f, { con: 'c:' + f.user_id, at: f.confirm_sent_at || null, dia: dayOf(f.created_at) })).concat(kp.map(f => Object.assign({}, f, { con: 't:' + f.casual_worker_id, at: f.created_at, dia: String(f.paid_on || '').slice(0, 10) || dayOf(f.created_at) })));
+      const cierres = te.map(f => ({ con: 'c:' + f.user_id, at: f.paid_at })).concat(ch.map(f => ({ con: 't:' + f.casual_worker_id, at: f.paid_at })));
+      let n = 0;
+      for(const x of msgPetPagadas(pets, pagos, cierres)){
+        const m = x.m, p = x.dia.split('-'), dia = 'Pagado el ' + (+p[2]) + ' ' + MSG_CAJA_MESES[+p[1] - 1], nota = (dia + (m.estado_nota ? ' · ' + m.estado_nota : '')).slice(0, 500);
+        // solo si sigue como la vimos: lo que otro manager o la persona contestó mientras tanto no se pisa
+        const r = await authFetch('/rest/v1/mensajes?id=eq.' + encodeURIComponent(m.id) + '&estado=' + (m.estado ? 'eq.' + encodeURIComponent(m.estado) : 'is.null'), { method: 'PATCH', headers: Object.assign(cloudHeaders(), { Prefer: 'return=representation' }), body: JSON.stringify({ estado: 'recibida_auto', estado_nota: nota }) });
+        if(MSG.dueno !== d0) return; if(!r.ok) continue;
+        const a = await r.json(); if(!Array.isArray(a) || !a.length) continue;
+        const cambio = { estado: 'recibida_auto', estado_nota: nota, estado_at: a[0].estado_at || new Date().toISOString(), estado_por: a[0].estado_por || null };
+        [MSG.lista, MSG.petsExtra].forEach(l => (l || []).forEach(y => { if(y && y.id === m.id) Object.assign(y, cambio); })); n++;
+      }
+      if(n && MSG.root){ if(MSG.con) msgPintarChat(); else msgPintarGente(); }
+    }catch(e){} finally { MSG.petPagOcupado = false; }
   }
   // ---- (Cajero, 5-nov-2026) EL DINERO DEL CHAT: lo que la oficina ya mandó queda ANOTADO en Pagos ----
   // Su pedido: que "Enviado" en un adelanto o un pago, o escribirle "ya te mandé el Zelle", deje el dinero anotado en Pagos con la
