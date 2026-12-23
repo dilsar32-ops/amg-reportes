@@ -25243,7 +25243,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-23-R800';
+  const APP_BUILD = '2026-12-23-R801';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -41868,6 +41868,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return 'g' + FP_GEO_V + '-' + h.toString(36);
   }
   function fpGeoYaLista(d){ return !!(d && !d._handEdited && d._geoLista && d._geoLista === fpFirmaGeo(d)); }
+  // (23-dic-2026, Sesgo) un plano que se escanea o se arregla desde hoy reparte su piso suelto con la regla de hoy (ver fpPisoSueltoCon)
+  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 2)) d._pisoSueltoV = 2; }
   function fpSellarGeo(d){ if(d && !d._handEdited) d._geoLista = fpFirmaGeo(d); }
   // El arreglo de siempre al abrir un plano guardado (antes copiado en cuatro lugares). `avisar`: escribe los errores en la consola.
   function fpPrepararGeometria(d, avisar){
@@ -41885,6 +41887,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       try{ fpValidarParches(d); }catch(e){ w('parches', e); }
       floorplanRectifyWalls(d); floorplanRefineGeometry(d); floorplanCloseCorners(d);
       try{ fpResolverParedesAjenas(d); }catch(e){ w('paredes ajenas', e); }
+      try{ fpCoserParedes(d); }catch(e){ w('costura', e); }   // (23-dic-2026) las puntas entre cuartos vecinos, ya con las ajenas devueltas
+      fpMarcarPisoSuelto(d);   // (23-dic-2026, Sesgo) y su piso suelto con la regla de hoy
       fpSellarGeo(d);
       // (27-nov-2026, Brújula) y si llegó sin unir: cada cuarto ya enderezado en el suyo, ahora se junta (fpJuntarComoCasa)
       fpJuntarComoCasa(d, w);
@@ -41902,6 +41906,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function fpJuntarComoCasa(d, w){
     if(!fpJuntarYArreglar(d, w)) return false;
     try{ fpResolverParedesAjenas(d); }catch(e){ if(w) w('paredes ajenas', e); }
+    try{ fpCoserParedes(d); }catch(e){ if(w) w('costura', e); }   // (23-dic-2026) las puntas entre cuartos vecinos
+    fpMarcarPisoSuelto(d);
     fpSellarGeo(d);
     fpJunFirmar(d);   // (ronda 6) la firma completa de los cuartos, con las paredes ajenas ya devueltas (ver fpJunFirmaCuartos)
     return true;
@@ -44406,6 +44412,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // Las paredes del cuarto de al lado que se vieron por una abertura se
       // le devuelven a su dueño (13-oct, el Hallway de Harold encima de la sala).
       try{ fpResolverParedesAjenas(result); }catch(e){ console.warn('paredes ajenas', e); }
+      try{ fpCoserParedes(result); }catch(e){ console.warn('costura', e); }   // (23-dic) puntas entre cuartos
+      fpMarcarPisoSuelto(result);
       fpSellarGeo(result);   // (12-nov) ya arreglado: al abrirlo no se le vuelve a pasar (ver fpPrepararGeometria)
       fpJuntarComoCasa(result, (q, e) => console.warn(q, e));   // (27-nov-2026, Brújula) sin unir: se junta como casa si pasa los candados
       (result.rooms||[]).forEach(room => {
@@ -61770,6 +61778,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // termina por dentro del piso cerrado de otro cuarto (más de 1 ft adentro) no es borde de este: se deja fuera del contorno y se
   // reporta (gapInfo.apartadas). Si un puente no tiene rodeo razonable, se queda la recta y el contorno se avisa como roto
   // (gapInfo.cruzaPiso): nunca un número exacto sobre piso de otro.
+  const FP_SUELTO_SESGO = 3;   // (23-dic-2026, Sesgo) ver fpPisoSueltoCon
   const FP_PISO_MIN_SQFT = 4, FP_PISO_ORILLA = 0.5, FP_PISO_PUENTE_MAX = 3.5, FP_PISO_ADENTRO = 0.5, FP_PISO_HONDO = 1.0, FP_PLANOS_VISTOS = 8;
   // Los planos que el motor ha visto (el de la pantalla, el del editor, la copia que se dibuja). El plano de un cuarto es el que lo
   // contiene (por identidad); si ninguno lo contiene, la regla no se aplica y el contorno sale como siempre.
@@ -62879,7 +62888,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     let s = (d.merged === false ? 'M' : '') + d.rooms.length;
     d.rooms.forEach(r => {
       if(!r || typeof r !== 'object' || r.deleted){ s += '|x'; return; }
-      s += '|' + (r.level || 1) + (r._sinAjenas ? 's' : '') + (r._anillo ? 'A' + (r._anillo.n || '') : '');
+      s += '|' + (d._pisoSueltoV ? 'P' + d._pisoSueltoV : '') + (r.level || 1) + (r._sinAjenas ? 's' : '') + (r._anillo ? 'A' + (r._anillo.n || '') : '');
       (r.walls || []).forEach(w => { s += ';' + (w ? w.id + '@' + pt(w.start) + '>' + pt(w.end) + (w._recorte ? 'r' + pt(w._recorte.start) + '>' + pt(w._recorte.end) : '') +
         (w._ajena ? 'a' : '') + (w._cierre ? 'c' : '') + (w._added ? '+' : '') + (w._inferido ? 'f' : '') + (w._studWall ? 's' + (w._studPairId || '') : '') +
         (w._invisible ? 'i' + (w._invPar || '') : '') + (w._invUnir ? 'u' : '') + (w._removed ? 'q' : '') : '-'); });
@@ -63357,22 +63366,49 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     for(let i = 0; i < nC; i++){ if(!pos(i)) continue; areaCelda[celda[i]] += caras[i].area; let alguien = false; st.forEach(s => { if(s[i] === 1) alguien = true; }); if(alguien || dueno[i] >= 0) deAlguien[celda[i]] += caras[i].area; }
     const totales = new Map(), total = ri => { if(!totales.has(ri)){ let t = 0; const s = st.get(ri); for(let i = 0; i < nC; i++) if(pos(i) && s[i] === 1) t += caras[i].area; totales.set(ri, t); } return totales.get(ri); };
     const suyo = (ri, c) => { if(!enCelda.has(ri)){ const a = new Float64Array(nCel), s = st.get(ri); for(let i = 0; i < nC; i++) if(pos(i) && s[i] === 1) a[celda[i]] += caras[i].area; enCelda.set(ri, a); } return enCelda.get(ri)[c]; };
-    const suelta = i => { if(!pos(i) || celdaAfuera[celda[i]] || dueno[i] >= 0) return false; let ok = true; st.forEach((s, q) => { if(!cambios.has(q) && s[i] !== 0) ok = false; }); return ok; };
+    // (23-dic-2026, Sesgo) EL PEDAZO QUE LA LÍNEA SESGADA LE QUITA A SU CUARTO. Revisión de los 104 planos de Workspace: de los
+    // pedazos de piso que ningún cuarto cuenta junto a la línea de cierre de un cuarto, la regla 1 no daba dos clases que eran del
+    // cuarto (el dueño: "le puso una línea sesgada y le quita ese pedacito que le pertenece a ese cuarto"):
+    //  - el pedazo "llegaba a la calle", pero solo a través del piso del mismo cuarto: un cuarto abierto por otro lado (la lavandería
+    //    que da al sótano por su lado derecho) perdía el rincón de 3.5 sq ft que su diagonal dejaba entre sus paredes. Ahora el
+    //    pedazo es de la calle solo si sale a ella sin cruzar pared ni cierre y sin pasar por el piso del cuarto que lo cortó
+    //    (cerradoPara). Pasar por el piso de OTRO cuarto sí cuenta como salir: un espacio abierto entre varios cuartos (el hueco
+    //    sin escanear entre la cocina y el pasillo, 154 sq ft en un plano) no se le da a la sala que lo toca con su diagonal.
+    //  - la línea iba sesgada entre 3° y 10° (las dos paredes no quedan a la misma altura: la línea casi derecha deja una astilla
+    //    entre ella y la pared, en un baño, un clóset). Ahora cuenta como sesgada desde FP_SUELTO_SESGO (3°): una línea de cierre
+    //    derecha de verdad (el barandal de una escalera, el hueco de un pasillo) va a menos de 3° de la cuadrícula del plano.
+    // Solo en un plano escaneado o arreglado desde hoy (d._pisoSueltoV, lo pone fpMarcarPisoSuelto): los planos ya guardados de
+    // los clientes no cambian sus pies² solos.
+    const v2 = !!(d && d._pisoSueltoV >= 2);
+    const cerradoPara = (piezaCaras, q) => { const sq = st.get(q), vis = new Uint8Array(nC), cola = piezaCaras.slice(); cola.forEach(i => { vis[i] = 1; });
+      while(cola.length){ const i = cola.pop(); if(!pos(i)) return false;
+        for(const h of caras[i].hs){ const x = A[H[h].e]; if(barrera(x)) continue; const g = f[H[h].tw]; if(vis[g] || (sq && sq[g] === 1 && pos(g))) continue; vis[g] = 1; cola.push(g); } }
+      return true; };
+    // Y lo que la regla da desde hoy (el pedazo que antes se tenía por de la calle, o la línea entre 3° y 10°) tiene que ser un rincón SUYO: de su orilla sin pared, casi nada (media ft o menos) va por el contorno de otro cuarto. Ni piso
+    // que va adentro del contorno de otro cuarto (aunque ese esté "needs review" o rehecho). Un pedazo
+    // entre la diagonal de dos cuartos (el paso abierto entre la sala y la cocina) no es de ninguno de los dos: se queda como está.
+    const bordeDeOtros = (piezaCaras, q) => { const en = new Uint8Array(nC); piezaCaras.forEach(i => { en[i] = 1; }); let L = 0;
+      piezaCaras.forEach(i => caras[i].hs.forEach(h => { const x = A[H[h].e]; if(barrera(x) || en[f[H[h].tw]]) return; if([...x.par.keys()].some(r => r !== q)) L += x.L; })); return L; };
+    const suelta = i => { if(!pos(i) || (!v2 && celdaAfuera[celda[i]]) || dueno[i] >= 0) return false; let ok = true; st.forEach((s, q) => { if(!cambios.has(q) && s[i] !== 0) ok = false; }); return ok; };
     // solo lo que deja un CORTE EN DIAGONAL (lo que aprobó el dueño): el puente del cuarto que da al pedazo va a más de 10° de la
     // cuadrícula de las paredes del plano (su ángulo módulo 90°, pesado por el largo; un plano escaneado chueco tiene su cuadrícula
     // chueca). Un pedazo que solo da a puentes rectos (el barandal de una escalera, el hueco de un pasillo) se queda sin contar,
     // como siempre: puede no ser piso.
     let cx = 0, cy = 0; paredes.forEach(P => { const L = D2(P), g = 4 * Math.atan2(P.b.y - P.a.y, P.b.x - P.a.x); cx += L * Math.cos(g); cy += L * Math.sin(g); });
     const rejilla = Math.atan2(cy, cx) / 4;
-    const chueco = (a, b) => { let g = (Math.atan2(b.y - a.y, b.x - a.x) - rejilla) * 180 / Math.PI; g = ((g % 90) + 90) % 90; return Math.min(g, 90 - g) > 10; };
+    const chueco = (a, b, tope) => { let g = (Math.atan2(b.y - a.y, b.x - a.x) - rejilla) * 180 / Math.PI; g = ((g % 90) + 90) % 90; return Math.min(g, 90 - g) > (tope != null ? tope : v2 ? FP_SUELTO_SESGO : 10); };
     const diag = new Map(); base.forEach((r, ri) => diag.set(ri, r.poly.map((q, k) => chueco(q, r.poly[(k + 1) % r.poly.length]))));
+    const diag10 = new Map(); if(v2) base.forEach((r, ri) => diag10.set(ri, r.poly.map((q, k) => chueco(q, r.poly[(k + 1) % r.poly.length], 10))));   // (Sesgo) la regla de siempre
     // el pedazo: las caras sueltas que se tocan sin cruzar pared ni cierre; quién lo cortó en diagonal
     const pieza = new Int32Array(nC).fill(-1), cortaron = [];
     for(let i0 = 0; i0 < nC; i0++){
-      if(pieza[i0] >= 0 || !suelta(i0)) continue; const id = cortaron.length, set = new Set(), cola = [i0]; pieza[i0] = id;
+      if(pieza[i0] >= 0 || !suelta(i0)) continue; const id = cortaron.length, set = new Set(), siempre = new Set(), cola = [i0]; pieza[i0] = id;
       while(cola.length){ const i = cola.pop(); caras[i].hs.forEach(h => { const x = A[H[h].e]; if(barrera(x)) return; const g = f[H[h].tw];
-        x.t.forEach(t => { if(t.o != null && diag.get(t.o)[t.k] && recibe(t.o) && st.get(t.o)[g] === 1) set.add(t.o); });
+        x.t.forEach(t => { if(t.o != null && diag.get(t.o)[t.k] && recibe(t.o) && st.get(t.o)[g] === 1){ set.add(t.o); if(v2 && diag10.get(t.o)[t.k]) siempre.add(t.o); } });
         if(pieza[g] < 0 && suelta(g)){ pieza[g] = id; cola.push(g); } }); }
+      // (Sesgo) lo que la regla de siempre ya daba (cerrado entre paredes, línea a más de 10°) se da igual; lo nuevo, solo si es un rincón suyo
+      if(v2 && set.size){ const pc = []; for(let i = 0; i < nC; i++) if(pieza[i] === id) pc.push(i); const deCalle = pc.some(i => celdaAfuera[celda[i]]);
+        [...set].forEach(q => { if(!deCalle && siempre.has(q)) return; if(!cerradoPara(pc, q) || bordeDeOtros(pc, q) > 0.5 || pc.some(i => [...st].some(([r, sr]) => r !== q && sr[i] !== 0))) set.delete(q); }); }
       cortaron.push(set);
     }
     const cand = new Map();   // cara suelta -> [cuartos en orden]
@@ -67734,6 +67770,148 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const antes = data._corners || { closed: 0, squared: 0, trimmed: 0, maxMoveFt: 0 };
     data._corners = { closed: antes.closed + cuenta.closed, squared: antes.squared + cuenta.squared,
                       trimmed: antes.trimmed + cuenta.trimmed, maxMoveFt: Math.max(antes.maxMoveFt || 0, cuenta.maxMoveFt) };
+    return cuenta;
+  }
+  // (23-dic-2026) LA COSTURA ENTRE CUARTOS. La revisión de los 104 planos de Workspace (23-dic) encontró que el asistente de
+  // esquinas de arriba solo mira las paredes de UN cuarto, y casi todas las puntitas y esquinas abiertas que se ven en las hojas
+  // son entre DOS cuartos vecinos: la pared del pasillo que se pasa 8" de la pared del clóset, o la de la sala que se queda a 6"
+  // de la de la cocina. Él: "paredes que no llegan a unirse o que están separadas por un poquito, o puntas que sobresalen un
+  // poquito... son errores que hay que arreglar desde el código". Una punta SUELTA (que no toca ninguna pared) se cose a la
+  // pared de verdad más cercana que tiene enfrente o atrás:
+  //   T  - la otra pared pasa por en medio: si la punta la cruzó (hasta 15") se recorta a esa pared; si se quedó cortita
+  //        (hasta 9") se alarga hasta tocarla.
+  //   L/X - la otra pared también termina ahí con su punta suelta: las dos se llevan a donde se cruzan sus rectas (cada una se
+  //        mueve hasta 9"; hasta 15" si es un recorte).
+  //   ESQUINA - la otra pared termina ahí pero ya hace esquina con una tercera: la punta se lleva a esa esquina (si queda a
+  //        3" o menos de su recta). Es el caso que más se repitió en los planos reales (30 de 76).
+  // Candados (los mismos cuidados del asistente de esquinas): plano unido; casi a escuadra (60-90°); nunca contra una pared en
+  // diagonal o de menos de 1.5 ft (la que está mal puede ser ESA: el clóset con la esquina mocha); nunca una pared ajena,
+  // invisible, de un cuarto partido, con recorte, de stud, agregada o movida a mano; la puerta o ventana se queda entera; el
+  // pedazo que se quita no lo lleva otra pared encima; lo que se alarga no cruza otra pared, ni una abertura, ni el camino del
+  // técnico. Y el candado de los pies² (van al seguro): después de cada costura se vuelve a medir el piso; si un cuarto cambia
+  // más de 1 sq ft o se queda «needs review», la costura se deshace. Es arreglo de dibujo, no mueve piso de nadie.
+  // Cada punta queda marcada como las del asistente (_cornerTrimmed / _cornerClosed con `from`, `costura: true`): lleva su † en
+  // la vista y «Reopen» la devuelve. Va DESPUÉS del asistente de esquinas. Solo pasa al llegar un escaneo y en un plano sin
+  // sellar: los planos guardados y sellados de los clientes no cambian solos.
+  const FP_COSER = { pasaMax: 1.25, cortaMax: 0.75, toca: 0.2, sobre: 0.12, paredMin: 1.5, angMin: 60, rectaDeg: 12, puertaLibre: 0.25, minResto: 1.0, pisoMax: 1.0 };
+  function fpCoserParedes(data){
+    const cuenta = { trimmed: 0, extended: 0, maxMoveFt: 0, undone: 0 };
+    if(!data || !data.rooms || data.merged === false) return cuenta;
+    const D = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const r2 = v => Math.round(v * 100) / 100;
+    const alSeg = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+    const fueraDeEje = (a, b) => { const g = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI) % 90; return Math.min(g, 90 - g); };
+    const niveles = [...new Set(data.rooms.filter(r => r && !r.deleted).map(r => r.level || 1))];
+    niveles.forEach(level => {
+      const cuartos = data.rooms.map((r, ri) => ({ r, ri })).filter(x => x.r && !x.r.deleted && (x.r.level || 1) === level && !fpInvPartido(x.r));
+      if(!cuartos.length) return;
+      const path = fpWalkedPath(data, level);
+      const todas = [];
+      cuartos.forEach(({ r, ri }) => (r.walls || []).forEach(w => {
+        if(!w || !w.start || !w.end || w._ajena || w._invisible || w._cierre || w._removed || (w._studWall && !w._studPairId)) return;
+        if(D(w.start, w.end) < 0.05) return;
+        todas.push({ w, ri, r });
+      }));
+      const largo = x => D(x.w.start, x.w.end);
+      const tocaAlgo = (p, yo) => todas.some(o => o !== yo && (D(o.w.start, p) <= FP_COSER.toca || D(o.w.end, p) <= FP_COSER.toca || alSeg(p, o.w.start, o.w.end) <= FP_COSER.sobre));
+      const recta = o => largo(o) >= FP_COSER.paredMin && fueraDeEje(o.w.start, o.w.end) <= FP_COSER.rectaDeg;
+      const movible = (x, punta) => !(x.w._added || x.w._geomEdited || fpRecorteVigente(x.w)
+        || [x.w._cornerClosed, x.w._cornerTrimmed].some(m => m && m.end === punta) || x.w._cornerSquared || x.w._cornerNodeMoved);
+      const huecos = x => { const L = largo(x), ux = (x.w.end.x - x.w.start.x) / L, uy = (x.w.end.y - x.w.start.y) / L;
+        return [].concat(x.r.doors || [], x.r.windows || [], x.r.openings || []).filter(o => o && o.position && !o._removed && String(o.wallId) === String(x.w.id))
+          .map(o => { const t = (o.position.x - x.w.start.x) * ux + (o.position.y - x.w.start.y) * uy, m = (+floorplanOpeningEffectiveWidth(o) || 0) / 2; return [t - m, t + m]; }); };
+      // Las puntas donde un cuarto sigue su contorno con una línea de cierre: esa punta es el principio de la pared que falta
+      // (una sala real del 15-dic: lo que se "pasaba" del baño era la pared que sigue hasta la esquina), no una puntita.
+      const puentes = [];
+      cuartos.forEach(({ r }) => { const gi = {}; try{ fpOrderedRoomPolygon(r, gi); }catch(e){} (gi.bridgeSegs || []).forEach(s => { if(s && s.a && s.b) puentes.push(s.a, s.b); }); });
+      const esPuente = p => puentes.some(q => D(q, p) <= 0.15);
+      const cruzaOtra = (a, b, ...fuera) => todas.some(o => fuera.indexOf(o) < 0 && fpSegmentsCross(a, b, o.w.start, o.w.end));
+      // ¿Se puede llevar la punta de x a c? (d = cuánto se mueve; recorte si c queda sobre la pared)
+      const sePuede = (x, punta, c, ...fuera) => {
+        const e = x.w[punta], otra = punta === 'end' ? x.w.start : x.w.end, L = largo(x);
+        const t = ((c.x - otra.x) * (e.x - otra.x) + (c.y - otra.y) * (e.y - otra.y)) / L;   // c a lo largo de la pared, desde la otra punta
+        const d = Math.abs(L - t), recorte = t < L;
+        if(d < 0.03 || d > (recorte ? FP_COSER.pasaMax : FP_COSER.cortaMax)) return null;
+        if(recorte){
+          if(esPuente(e)){ return null; }
+          // Lo que queda antes del cruce es menos de 1 ft: la pared entera es una espina que sale de una esquina y se mete al
+          // cuarto (la diagonal de 7" del clóset que entra al pasillo). Se recorta toda solo si su otra punta sí está pegada a
+          // la casa y no lleva ninguna puerta ni ventana; si no, no se adivina.
+          if(t < FP_COSER.minResto && (L > FP_COSER.pasaMax + FP_COSER.minResto || !tocaAlgo(otra, x) || huecos(x).length)){ return null; }                                   // la pared entera sería la puntita: no se adivina
+          const desde = punta === 'end' ? t : 0, hasta = punta === 'end' ? L : L - t;
+          if(huecos(x).some(([a, b]) => b > desde - FP_COSER.puertaLibre && a < hasta + FP_COSER.puertaLibre)) return null;
+          if(fpSegmentoCubierto(data, { a: c, b: e }, level, [x.w])) return null;    // ese pedazo es pared de alguien más
+        }else{
+          if(cruzaOtra(e, c, x, ...fuera)) return null;
+          if(path.length && fpPathCrossesSegment({ a: e, b: c }, path, 4)) return null;
+          if(fpAiOpeningOnBridge(data, { a: e, b: c }, level)) return null;
+          if(huecos(x).some(([a, b]) => (punta === 'end' ? b > L - 0.05 : a < 0.05))) return null;   // una puerta que llega a la punta
+        }
+        return { d, recorte };
+      };
+      const medir = () => cuartos.map(({ r }) => ({ a: fpRoomDisplayAreaSqFt(r), rev: !!fpPisoPorRevisar(r) }));
+      const mover = (x, punta, c, recorte, d) => {
+        const e = x.w[punta];
+        const antes = { punta, p: { x: e.x, y: e.y }, len: x.w.lengthFt, marca: recorte ? '_cornerTrimmed' : '_cornerClosed' };
+        antes.tenia = x.w[antes.marca];
+        x.w[antes.marca] = { end: punta, from: { x: e.x, y: e.y }, ft: r2(d), costura: true };
+        x.w[punta] = { x: Math.round(c.x * 1000) / 1000, y: Math.round(c.y * 1000) / 1000 };
+        x.w.lengthFt = r2(D(x.w.start, x.w.end));
+        return () => { x.w[punta] = antes.p; x.w.lengthFt = antes.len; if(antes.tenia) x.w[antes.marca] = antes.tenia; else delete x.w[antes.marca]; };
+      };
+      const probadas = new Set();
+      const base = medir();   // el tope de pies² se cuenta contra como llegó el piso, no contra la costura anterior (no se suman)
+      for(let vuelta = 0; vuelta < 3; vuelta++){
+        let hizo = 0;
+        todas.forEach(x => ['start', 'end'].forEach(punta => {
+          const e = x.w[punta], otra = punta === 'end' ? x.w.start : x.w.end, L = largo(x);
+          const clave = x.w.id + '|' + punta;
+          if(probadas.has(clave) || !movible(x, punta) || tocaAlgo(e, x)) return;
+          const ux = (e.x - otra.x) / L, uy = (e.y - otra.y) / L;
+          // Las candidatas, de la más cercana a la más lejana.
+          const cand = [];
+          todas.forEach(o => {
+            if(o === x || !recta(o)) return;
+            const oL = largo(o), vx = (o.w.end.x - o.w.start.x) / oL, vy = (o.w.end.y - o.w.start.y) / oL;
+            // una espina (la pared entera cabe en una puntita) se recorta aunque llegue en diagonal; las demás, casi a escuadra
+            if(Math.acos(Math.min(1, Math.abs(ux * vx + uy * vy))) * 180 / Math.PI < (L <= FP_COSER.pasaMax ? 20 : FP_COSER.angMin)) return;
+            const den = ux * vy - uy * vx; if(Math.abs(den) < 1e-6) return;
+            const t = ((o.w.start.x - e.x) * vy - (o.w.start.y - e.y) * vx) / den;
+            const u = ((o.w.start.x - e.x) * uy - (o.w.start.y - e.y) * ux) / den;
+            const c = { x: e.x + ux * t, y: e.y + uy * t };
+            if(Math.abs(t) > FP_COSER.pasaMax) return;
+            if(u >= 0.1 && u <= oL - 0.1) cand.push({ o, c, d: Math.abs(t), T: true });
+            else {
+              const suPunta = u < 0.1 ? 'start' : 'end', f = o.w[suPunta];
+              if(D(f, c) > FP_COSER.pasaMax) return;
+              if(movible(o, suPunta) && !tocaAlgo(f, o)) cand.push({ o, c, d: Math.abs(t) + D(f, c), T: false, suPunta });
+              // la otra ya hace esquina con una tercera: esta punta se lleva a ESA esquina (si queda casi en su recta)
+              else if(Math.abs((f.x - e.x) * uy - (f.y - e.y) * ux) <= 0.25) cand.push({ o, c: { x: f.x, y: f.y }, d: D(e, f), T: true, esquina: true });
+            }
+          });
+          cand.sort((p, q) => p.d - q.d);
+          for(const k of cand){
+            const a = sePuede(x, punta, k.c, k.o); if(!a) continue;
+            let b = null; if(!k.T){ b = sePuede(k.o, k.suPunta, k.c, x); if(!b) continue; }
+            const antes = medir();
+            const deshacer = [mover(x, punta, k.c, a.recorte, a.d)];
+            if(b) deshacer.push(mover(k.o, k.suPunta, k.c, b.recorte, b.d));
+            const despues = medir();
+            const malo = despues.some((q, i) => (q.rev && !antes[i].rev) || (!q.rev && Math.abs(q.a - base[i].a) > FP_COSER.pisoMax));
+            if(malo){ deshacer.reverse().forEach(f => f()); cuenta.undone++; continue; }
+            [a, b].filter(Boolean).forEach(m => { if(m.recorte) cuenta.trimmed++; else cuenta.extended++; cuenta.maxMoveFt = Math.max(cuenta.maxMoveFt, r2(m.d)); });
+            hizo++;
+            break;
+          }
+          probadas.add(clave);
+        }));
+        if(!hizo) break;
+        probadas.clear();
+      }
+    });
+    const antes = data._costura || { trimmed: 0, extended: 0, maxMoveFt: 0 };
+    data._costura = { trimmed: antes.trimmed + cuenta.trimmed, extended: antes.extended + cuenta.extended, maxMoveFt: Math.max(antes.maxMoveFt || 0, cuenta.maxMoveFt) };
     return cuenta;
   }
   // Reopen: deshacer TODO lo que el asistente cerró solo en un plano, punta
