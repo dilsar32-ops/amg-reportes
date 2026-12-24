@@ -4785,6 +4785,10 @@ html.cam-nativa body > .fcam{visibility:visible !important;}
 .fcam .listo[hidden]{display:none;}
 /* el pellizco y los botones de zoom en la cámara nueva del chat (Mensajes) */
 .mcw .mcw-zoom{display:flex; gap:6px; align-items:center; justify-content:center; padding:0 0 6px;}
+/* (24-dic-2026) compartido desde otras apps: la banda arriba de la lista de platicas */
+.comp-banda{display:flex; align-items:center; justify-content:space-between; gap:10px; margin:8px 10px 2px; padding:11px 8px 11px 13px; border-radius:12px; background:#0e2f23; border:1px solid #1d5c44; color:#d7ffe9; font-weight:700; font-size:14.5px;}
+.comp-banda span{min-width:0;}
+.comp-banda .comp-quitar{flex:0 0 auto; background:none; border:0; color:#9fd8bd; font-size:17px; line-height:1; padding:6px 10px; cursor:pointer;}
 .mcw .mcw-zoom[hidden]{display:none;}
 .mcw .mcw-zoom button{margin:0; padding:8px 10px; min-width:44px; border:0; border-radius:14px; background:var(--vidrio, rgba(28,28,30,.5)); color:#fff; font:600 13px/1.2 "Avenir Next", -apple-system, sans-serif; -webkit-tap-highlight-color:transparent;}
 .mcw .mcw-zoom button.on{background:#fff; color:#111;}
@@ -25283,7 +25287,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-24-R803';
+  const APP_BUILD = '2026-12-24-R804';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -130930,6 +130934,149 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   }
   // el aviso tocado ("Mensaje de X"): se abre la plática con quien lo mandó
   function mensajesTocoAviso(d){ if(!d || d.abrir !== 'mensajes') return; window.__msgTocoAt = Date.now(); window.__msgPend = d; msgAbrirPendiente(); }
+  // ===== (24-dic-2026) COMPARTIDO DESDE OTRAS APPS. Su pedido con capturas: compartir una foto desde Fotos
+  // y que salga Workspace, como WhatsApp. La extension nativa (Compartir) guarda fotos/PDF en el App Group;
+  // CompartidoPlugin los pasa a Documents/compartido; aqui se recogen: se abre Mensajes encima, la banda dice
+  // «escoge la platica», la primera foto queda puesta en la caja (el manda con su boton) y los PDF se van de
+  // una vez, como el PDF pegado. Solo con la app nueva (1.4+): sin el plugin, nada de esto corre.
+  const COMP = { cola: [], leyendo: false, key: null };
+  const compPlugin = () => { try{ const p = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Compartido; return p && typeof p.pendientes === 'function' ? p : null; }catch(e){ return null; } };
+  async function compRevisar(){
+    const cn = compPlugin(); if(!cn || COMP.leyendo) return;
+    COMP.leyendo = true;
+    try{
+      const h = await cn.hay();
+      if(h && h.n > 0){
+        const r = await cn.pendientes();
+        let destino = '', texto = '', mandar = false;
+        for(const it of ((r && r.items) || [])){
+          try{
+            const b = await ctLeerBlob(it.path);
+            const esPdf = String(it.tipo || '') === 'pdf';
+            COMP.cola.push(new File([b], String(it.nombre || (esPdf ? 'Documento.pdf' : 'foto.jpg')), { type: esPdf ? 'application/pdf' : 'image/jpeg' }));
+            if(it.destino){ destino = String(it.destino); if(it.mandar) mandar = true; }
+            if(it.texto && !texto) texto = String(it.texto);
+          }catch(e){}
+          try{ await ctBorrarArchivo(it.path); }catch(e){}
+        }
+        if(COMP.cola.length){
+          COMP.key = null;
+          COMP.destino = (mandar && destino) ? destino : null;
+          COMP.texto = COMP.destino ? texto : '';
+          COMP.mandar = !!COMP.destino;
+          if(COMP.destino){
+            // el ya escogio la platica (y toco Mandar) en la hoja de compartir: directo a ella
+            try{ mavAbrir(COMP.destino); }catch(e){ COMP.destino = null; COMP.mandar = false; COMP.texto = ''; }
+          }
+          if(!COMP.destino){
+            if(!window.__msgPend) window.__msgPend = { abrir: 'mensajes' };
+            try{ msgAbrirPendiente(); }catch(e){}
+            compBandaPronto(40);
+          }
+        }
+      }
+    }catch(e){}
+    COMP.leyendo = false;
+  }
+  // la banda puede tardar: la lista se monta despues de la puerta (reintenta ~28 s)
+  function compBandaPronto(n){ compPintarBanda(); if(n > 0 && COMP.cola.length && !(MSG.root && MSG.root.querySelector('.comp-banda'))) setTimeout(() => compBandaPronto(n - 1), 700); }
+  function compPintarBanda(){
+    const root = MSG.root, ya = root && root.querySelector('.comp-banda');
+    if(!COMP.cola.length){ if(ya) ya.remove(); return; }
+    const lista = root && root.querySelector('.msg-lista'); if(!lista) return;
+    const fotos = COMP.cola.filter(f => f.type !== 'application/pdf').length, pdfs = COMP.cola.length - fotos;
+    const que = [fotos ? (fotos === 1 ? msgEstEs('1 foto', '1 photo') : fotos + msgEstEs(' fotos', ' photos')) : '', pdfs ? (pdfs === 1 ? '1 PDF' : pdfs + ' PDF') : ''].filter(Boolean).join(' + ');
+    const b = ya || document.createElement('div');
+    b.className = 'comp-banda';
+    b.innerHTML = '<span>\ud83d\udcce ' + esc(que) + ' \u2014 ' + esc(msgEstEs('escoge la pl\u00e1tica', 'pick the chat')) + '</span><button type="button" class="comp-quitar" aria-label="Cancelar">\u2715</button>';
+    if(!ya) lista.insertBefore(b, lista.firstChild);
+  }
+  document.addEventListener('click', e => {
+    const q = e.target && e.target.closest && e.target.closest('.comp-quitar'); if(!q) return;
+    e.preventDefault(); e.stopPropagation(); COMP.cola = []; COMP.key = null; compPintarBanda();
+  }, true);
+  // al escoger la platica: los PDF se van de una vez; la primera foto queda puesta en la caja
+  async function compAlAbrir(key){
+    if(!COMP.cola.length || !key) return;
+    if(COMP.mandar && COMP.destino){
+      if(key === COMP.destino) await compAutoMandar();
+      return;   // escogido en la hoja: a otra platica no se le pega nada
+    }
+    COMP.key = key; compPintarBanda();
+    const pdfs = COMP.cola.filter(f => f.type === 'application/pdf');
+    COMP.cola = COMP.cola.filter(f => f.type !== 'application/pdf');
+    for(const f of pdfs){ try{ await msgMandarDocumento(f); }catch(e){} }
+    if(COMP.cola.length && !MSG.adjunto) await compPonerFoto();
+  }
+  async function compPonerFoto(){
+    const f = COMP.cola.shift(); if(!f) return;
+    try{
+      const blob = await ctAchicar(f, 1600, 0.82);
+      if(MSG.adjunto){ try{ URL.revokeObjectURL(MSG.adjunto.url); }catch(e){} }
+      MSG.adjunto = Object.assign({ blob, url: URL.createObjectURL(blob) }, await msgMedidas(blob));
+      msgPintarAdjunto();
+      if(COMP.cola.length) msgAvisoBreve(msgEstEs('Al mandar esta foto se pone la que sigue (quedan ' + COMP.cola.length + ').', 'After you send this one the next photo is loaded (' + COMP.cola.length + ' left).'));
+    }catch(e){ msgAvisoBreve(msgEstEs('No se pudo leer la foto compartida.', 'Could not read the shared photo.')); }
+  }
+  // el ya escogio platica y toco «Mandar» en la hoja de compartir: aqui se manda solo
+  // (el texto opcional va con la primera foto; un borrador escrito en la caja no se toca)
+  async function compAutoMandar(){
+    if(COMP.mandando) return; COMP.mandando = true;
+    try{
+      const dest = COMP.destino;
+      try{ msgAvisoBreve(msgEstEs('Mandando lo compartido\u2026', 'Sending what you shared\u2026')); }catch(e){}
+      const root = MSG.root, ta = root && root.querySelector('.msg-texto');
+      const pdfs = COMP.cola.filter(f => f.type === 'application/pdf');
+      const fotos = COMP.cola.filter(f => f.type !== 'application/pdf');
+      COMP.cola = []; compPintarBanda();
+      let texto = String(COMP.texto || '');
+      for(const f of pdfs){ try{ if(MSG.con === dest) await msgMandarDocumento(f); }catch(e){} }
+      for(const f of fotos){
+        try{
+          const blob = await ctAchicar(f, 1600, 0.82);
+          if(MSG.con !== dest) break;
+          if(MSG.adjunto){ try{ URL.revokeObjectURL(MSG.adjunto.url); }catch(e){} }
+          MSG.adjunto = Object.assign({ blob, url: URL.createObjectURL(blob) }, await msgMedidas(blob));
+          msgPintarAdjunto();
+          const antes = ta ? ta.value : '';
+          if(ta) ta.value = texto;
+          texto = '';
+          await compMsgMandar0();
+          if(ta && antes && ta.value !== antes) ta.value = antes;
+        }catch(e){}
+      }
+      if(!fotos.length && texto && ta && MSG.con === dest){ const antes = ta.value; ta.value = texto; await compMsgMandar0(); if(antes && ta.value !== antes) ta.value = antes; }
+    } finally { COMP.mandando = false; COMP.destino = null; COMP.mandar = false; COMP.texto = ''; }
+  }
+  // ---- el espejo de platicas para la hoja de compartir: la misma lista (fijados + recientes) que Mensajes ----
+  function compListaEspejo(){
+    const por = msgPorPlatica();
+    let filas = (msgEsCasual() ? [] : [{ key: 'todos', name: 'Todo el equipo' }]).concat(MSG.grupos.filter(msgGrupoEnLista).map(g => ({ key: 'g:' + g.id, name: g.nombre })));
+    for(const k of por.keys()) if(!filas.some(f => f.key === k)) filas.push({ key: k, name: msgNombre(k) });
+    const fo = msgFijOrden();
+    for(const k of fo.keys()) if(!filas.some(f => f.key === k) && msgFijExiste(k)) filas.push({ key: k, name: msgNombre(k) });
+    filas = filas.filter(f => f.name && (por.has(f.key) || !msgBorradaSinFijar(f.key)) && !msgArchivada(f.key));
+    filas.sort((a, b) => { const ua = por.get(a.key), ub = por.get(b.key); return (msgFijRango(fo, a.key) - msgFijRango(fo, b.key)) || msgFilaFecha(b.key, ub).localeCompare(msgFilaFecha(a.key, ua)) || a.name.localeCompare(b.name); });
+    return filas.slice(0, 60).map(f => ({ k: String(f.key), n: String(f.name), g: (f.key === 'todos' || String(f.key).startsWith('g:')) ? 1 : 0 }));
+  }
+  let compEspejoT = 0;
+  function compEspejo(){
+    const cn = compPlugin(); if(!cn || typeof cn.espejo !== 'function') return;
+    const ya = Date.now(); if(ya - compEspejoT < 8000) return; compEspejoT = ya;
+    try{ const ps = compListaEspejo(); if(ps.length) Promise.resolve(cn.espejo({ platicas: ps })).catch(() => {}); }catch(e){}
+  }
+  // enganches: al abrir una platica (poner lo compartido) y al mandar (poner la foto que sigue)
+  const compMsgAbrir0 = msgAbrir;
+  msgAbrir = async function(key){ const r = await compMsgAbrir0.apply(this, arguments); try{ await compAlAbrir(key); }catch(e){} return r; };
+  const compMsgMandar0 = msgMandar;
+  msgMandar = async function(){ const r = await compMsgMandar0.apply(this, arguments); try{ if(COMP.key && COMP.key === MSG.con && COMP.cola.length && !MSG.adjunto) await compPonerFoto(); }catch(e){} return r; };
+  const compPintarGente0 = msgPintarGente;
+  msgPintarGente = function(){ const r = compPintarGente0.apply(this, arguments); try{ compEspejo(); }catch(e){} return r; };
+  const compPintarTiles0 = msgPintarTiles;
+  msgPintarTiles = function(){ const r = compPintarTiles0.apply(this, arguments); try{ compEspejo(); }catch(e){} return r; };
+  document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') setTimeout(compRevisar, 300); });
+  setTimeout(compRevisar, 1200);   // al arrancar la app
+  try{ window.__comp = { revisar: compRevisar, C: COMP, banda: compPintarBanda, espejo: compEspejo, lista: compListaEspejo }; }catch(e){}
   // (notif al chat) Red nativa: si el WebView se recargo (iOS mato su proceso en segundo plano) el toque se le entrego al listener
   // de la pagina muerta. El nativo lo guarda (Alarma.ultimoToque); aqui se recoge al arrancar. Sin ese metodo no hace nada.
   async function msgToqueNativo(){
