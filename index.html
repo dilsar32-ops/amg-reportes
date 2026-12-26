@@ -25287,7 +25287,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-24-R805';
+  const APP_BUILD = '2026-12-25-R806';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -41919,7 +41919,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   function fpGeoYaLista(d){ return !!(d && !d._handEdited && d._geoLista && d._geoLista === fpFirmaGeo(d)); }
   // (23-dic-2026, Sesgo) un plano que se escanea o se arregla desde hoy reparte su piso suelto con la regla de hoy (ver fpPisoSueltoCon)
-  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 2)) d._pisoSueltoV = 2; }
+  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 3)) d._pisoSueltoV = 3; }   // 2: Sesgo (23-dic); 3: Cuña (24-dic)
   function fpSellarGeo(d){ if(d && !d._handEdited) d._geoLista = fpFirmaGeo(d); }
   // El arreglo de siempre al abrir un plano guardado (antes copiado en cuatro lugares). `avisar`: escribe los errores en la consola.
   function fpPrepararGeometria(d, avisar){
@@ -55282,8 +55282,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // un toque que cae donde siempre pegaba (esquina a 1.2 ft, pared a 0.8 ft) pega igual que antes; solo si no, pega por el tamaño del
     // dedo, a lo que le quede más cerca (esquina o pared)
     const clasE = bestEnd && bestEndD < 1.2, clasL = bestLine && bestLineD < 0.8;
+    // (25-dic-2026, Escuadra) Un plano de Workspace del 24-dic: la técnica partió el pasillo tocando la pared de la izquierda a unos
+    // pies de la esquina, y la esquina se llevó el toque (ganaba siempre que estuviera a menos de 1.2 ft, aunque la pared estuviera
+    // pegada al dedo): la línea salió de esquina a esquina, en diagonal, y el clóset quedó en un triángulo de 12.8 sq ft (medía 25.7).
+    // Ahora, si el toque cae sobre la pared, la esquina solo gana a menos de 0.45 ft o si está a no más del doble que la pared.
+    const esquinaGana = clasE && (!clasL || bestEndD <= Math.max(0.45, 2 * bestLineD));
     let pego = null;
-    if(clasE || clasL){ pego = clasE ? bestEnd : bestLine; pego.lejos = false; }
+    if(clasE || clasL){ pego = esquinaGana ? bestEnd : (clasL ? bestLine : bestEnd); pego.lejos = false; }
     else if(bestEnd || bestLine){ pego = bestEnd && (!bestLine || bestEndD <= bestLineD) ? bestEnd : bestLine; pego.lejos = true; }
     return pego;
   }
@@ -62868,11 +62873,27 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       (w._invisible ? 'i' : '') + (w._studWall ? 's' + (w._studPairId || '') : '') + (w._inferido ? 'f' : '') + (w._movedByHand ? 'm' : '') + (w._geomEdited ? 'g' : '') + (w._added ? '+' : ''); }); });
     return s;
   }
+  // (24-dic, Cuña) La cuadrícula de unas paredes: su ángulo módulo 90°, pesado por el largo (como el piso suelto).
+  function fpRejillaDe(paredes){
+    let cx = 0, cy = 0; (paredes || []).forEach(w => { const a = w.start || w.a, b = w.end || w.b; if(!a || !b) return; const L = Math.hypot(b.x - a.x, b.y - a.y), g = 4 * Math.atan2(b.y - a.y, b.x - a.x); cx += L * Math.cos(g); cy += L * Math.sin(g); });
+    return Math.atan2(cy, cx) / 4;
+  }
+  // Cuántos grados se sale de la cuadrícula (promedio, pesado por el largo) la parte del borde de P que va por dentro del piso Q.
+  function fpSesgoDentro(P, Q, rejilla){
+    let L = 0, G = 0;
+    P.forEach((a, k) => { const b = P[(k + 1) % P.length], l = Math.hypot(b.x - a.x, b.y - a.y); if(l < 0.05) return;
+      const n = Math.max(1, Math.ceil(l / 0.25)); let dentro = 0;
+      for(let j = 0; j < n; j++){ const t = (j + 0.5) / n, m = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }; if(fpPointInPolygon(m, Q) && fpDistAlBorde(m, Q) > 0.05) dentro++; }
+      if(!dentro) return;
+      let g = (Math.atan2(b.y - a.y, b.x - a.x) - rejilla) * 180 / Math.PI; g = ((g % 90) + 90) % 90; g = Math.min(g, 90 - g);
+      const w = l * dentro / n; L += w; G += w * g; });
+    return L > 0.1 ? G / L : null;
+  }
   // Las decisiones del plano (una vez por firma de paredes y de puertas): por cuarto, el contorno de siempre y los pisos que cede.
   function fpPisoDobleDe(d){
     fpContornoPropio(d, -1);
     const c = fpPisoCache.get(d); if(!c) return null;
-    const sello = fpSelloPuertas(d);
+    const sello = fpSelloPuertas(d) + '|v' + (d._pisoSueltoV || 0);
     if(c.dobles && c.dobles.sello === sello) return c.dobles;
     const out = { sello, base: new Map(), cede: new Map(), final: new Map() };
     c.dobles = out;
@@ -62894,12 +62915,37 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(A.nivel !== B.nivel) continue;
       const g = grupos.get(A.i); if(g && g.includes(B.i)) continue;                                // un solo piso partido con la línea invisible
       if(Math.min(A.caja[2], B.caja[2]) - Math.max(A.caja[0], B.caja[0]) < 0.02 || Math.min(A.caja[3], B.caja[3]) - Math.max(A.caja[1], B.caja[1]) < 0.02) continue;
-      const la = fpLineaDentroDe(A.p, B.p, A.paredes, B.paredes); if(la.total < FP_DOBLE_LINEA_MIN) continue;
-      const lb = fpLineaDentroDe(B.p, A.p, B.paredes, A.paredes); if(lb.total < FP_DOBLE_LINEA_MIN) continue;
+      const la = fpLineaDentroDe(A.p, B.p, A.paredes, B.paredes), lb = fpLineaDentroDe(B.p, A.p, B.paredes, A.paredes);
+      // (24-dic-2026, Cuña) Revisión de los 104 planos de Workspace: quedaban 5 pisos contados dos veces y la regla no decidía en dos
+      // formas. Solo en los planos de hoy (d._pisoSueltoV >= 3: escaneo nuevo o plano sin sellar); los guardados no cambian sus pies².
+      //  - EL CUARTO ADENTRO DE OTRO: el contorno del pasillo dio la vuelta por las paredes de la entrada y la encerró entera (23 de sus
+      //    24 sq ft en los dos números). El de afuera no mete ninguna línea en el de adentro y la regla lo tomaba por "lo envuelve".
+      //    Un cuarto escaneado aparte nunca es piso de otro: el de afuera cede si el de adentro está casi entero en él (90%) y es
+      //    chico al lado suyo (60% o menos: si no, es el mismo cuarto escaneado dos veces y no se sabe cuál vale). Si quitarlo
+      //    dejara un hoyo (el de adentro no llega a su orilla), fpRecortarPiso no lo hace.
+      if(la.total < FP_DOBLE_LINEA_MIN || lb.total < FP_DOBLE_LINEA_MIN){
+        if(!(d._pisoSueltoV >= 3) || (la.total < FP_DOBLE_LINEA_MIN && lb.total < FP_DOBLE_LINEA_MIN)) continue;
+        const fuera = la.total < FP_DOBLE_LINEA_MIN ? A : B, dentro = fuera === A ? B : A;
+        const sf0 = fpEncimeSqFt(A.p, B.p, 0.1);
+        if(sf0 < FP_PISO_MIN_SQFT || sf0 < 0.9 * dentro.area || dentro.area > 0.6 * fuera.area) continue;
+        if(!out.cede.has(fuera.i)) out.cede.set(fuera.i, []);
+        out.cede.get(fuera.i).push({ q: dentro.i, poly: dentro.p, sf: Math.round(sf0 * 10) / 10 });
+        continue;
+      }
       const sf = fpEncimeSqFt(A.p, B.p, 0.1); if(sf < FP_DOBLE_MIN_SQFT) continue;
       if(2 * sf / (la.total + lb.total) < FP_DOBLE_ANCHO_MIN) continue;                            // una franja del grueso de una pared
       const fa = la.real / la.total, fb = lb.real / lb.total;
-      const gana = fa >= fb + FP_DOBLE_VENTAJA ? A : fb >= fa + FP_DOBLE_VENTAJA ? B : null;
+      let gana = fa >= fb + FP_DOBLE_VENTAJA ? A : fb >= fa + FP_DOBLE_VENTAJA ? B : null;
+      //  - LA CUÑA ENTRE DOS LÍNEAS DE CIERRE: dos cuartos sin pared entre ellos (la lavandería y el cuarto de servicio, la sala y la
+      //    cocina) cierran cada uno con su propia línea; las dos salen casi del mismo punto y se abren en cuña, y la cuña sale en los dos
+      //    números (18 y 4.8 sq ft). Ninguna de las dos líneas es pared, así que la pared no decide. Se queda una sola línea: la más
+      //    derecha con la cuadrícula del plano (la que más parece una división de verdad); a menos de 5° de diferencia, la del cuarto
+      //    más chico (el grande cede: pierde menos de lo suyo). Solo si ninguna de las dos pasa por una pared de verdad de nadie.
+      if(!gana && d._pisoSueltoV >= 3 && la.real + la.comun + la.suya < 0.2 && lb.real + lb.comun + lb.suya < 0.2){
+        const rej = fpRejillaDe(cs.filter(x => x.nivel === A.nivel).flatMap(x => x.paredes));
+        const ga = fpSesgoDentro(A.p, B.p, rej), gb = fpSesgoDentro(B.p, A.p, rej);
+        if(ga != null && gb != null) gana = ga < gb - 5 ? A : gb < ga - 5 ? B : A.area <= B.area ? A : B;
+      }
       if(!gana) continue;                                                                          // dos paredes de verdad: no se sabe (ver arriba)
       const pierde = gana === A ? B : A, lp = gana === A ? lb : la;
       if(lp.comun + lp.suya >= FP_DOBLE_LINEA_MIN && lp.comun + lp.suya >= FP_DOBLE_VENTAJA * lp.total) continue;   // el que gana pasó por encima de su propia pared
@@ -65392,12 +65438,58 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(Object.keys(rotulos).length) room._invRotulo = rotulos; else delete room._invRotulo;
   }
   // La orquestación: corta, revisa, pide el nombre del espacio nuevo (un solo paso) y solo entonces parte. Cancelar = nada cambia.
+  // (25-dic-2026, Escuadra) LA LÍNEA DE PARTIR CASI DERECHA. Una raya de pared a pared que va chueca entre 1° y 20° de la cuadrícula
+  // del cuarto casi siempre es un dedo que cayó en el lugar equivocado (la esquina, en el clóset del 24-dic), no un cuarto en
+  // diagonal. Se pone a escuadra corriendo UNA de las dos puntas por la pared donde está (la que menos se mueve), si la punta
+  // corrida sigue en esa pared y en la orilla del cuarto, la línea no queda encima de otra pared, se mueve a lo más 35 % de lo
+  // largo de la línea (y no más de 4 ft) y la línea queda de 1 ft o más. Devuelve { a, b, mueve } o null (se deja como la trazó).
+  function fpCorteAEscuadra(room, a, b){
+    if(!room || !a || !b) return null;
+    const L = Math.hypot(b.x - a.x, b.y - a.y); if(L < 1) return null;
+    let poly = null; try{ poly = fpOrderedRoomPolygon(room); }catch(e){ poly = null; } if(!poly || poly.length < 3) return null;
+    const ws = (room.walls || []).filter(w => w && w.start && w.end && !w._ajena && !w._removed && !w._invisible).map(w => fpRecorteVigente(w) || w)
+      .filter(w => Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y) > 0.3);
+    if(!ws.length) return null;
+    let cx = 0, cy = 0; ws.forEach(w => { const l = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y), g = 4 * Math.atan2(w.end.y - w.start.y, w.end.x - w.start.x); cx += l * Math.cos(g); cy += l * Math.sin(g); });
+    const th = Math.atan2(cy, cx) / 4;
+    let g = (Math.atan2(b.y - a.y, b.x - a.x) - th) * 180 / Math.PI; g = ((g % 90) + 90) % 90; const dev = Math.min(g, 90 - g);
+    if(dev <= 1 || dev > 20) return null;
+    // el eje de la cuadrícula más cerca de la línea
+    const ejes = [th, th + Math.PI / 2].map(t => ({ x: Math.cos(t), y: Math.sin(t) }));
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const eje = Math.abs(u.x * ejes[0].x + u.y * ejes[0].y) >= Math.abs(u.x * ejes[1].x + u.y * ejes[1].y) ? ejes[0] : ejes[1];
+    const dSeg = (p, w) => { const dx = w.end.x - w.start.x, dy = w.end.y - w.start.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((p.x - w.start.x) * dx + (p.y - w.start.y) * dy) / L2)) : 0;
+      return Math.hypot(p.x - w.start.x - t * dx, p.y - w.start.y - t * dy); };
+    let mejor = null;
+    [[a, b, 0], [b, a, 1]].forEach(([E, O, k]) => {
+      ws.filter(w => dSeg(E, w) <= 0.1).forEach(w => {
+        // la recta por O a lo largo del eje, contra la recta de la pared w
+        const wx = w.end.x - w.start.x, wy = w.end.y - w.start.y, den = eje.x * wy - eje.y * wx; if(Math.abs(den) < 1e-6) return;
+        const t = ((w.start.x - O.x) * wy - (w.start.y - O.y) * wx) / den, P = { x: O.x + t * eje.x, y: O.y + t * eje.y };
+        const sw = ((P.x - w.start.x) * wx + (P.y - w.start.y) * wy) / (wx * wx + wy * wy); if(sw < -0.01 || sw > 1.01) return;
+        const mueve = Math.hypot(P.x - E.x, P.y - E.y), L2 = Math.hypot(P.x - O.x, P.y - O.y);
+        if(mueve < 0.05 || mueve > Math.min(4, 0.35 * L) || L2 < 1 || fpDistToPolygon(P, poly) > 0.06) return;
+        // que no quede encima de una pared (a lo largo de ella)
+        const m = { x: (P.x + O.x) / 2, y: (P.y + O.y) / 2 }; if(ws.some(x => dSeg(m, x) <= 0.2)) return;
+        if(!mejor || mueve < mejor.mueve) mejor = k === 0 ? { a: P, b: { x: O.x, y: O.y }, mueve } : { a: { x: O.x, y: O.y }, b: P, mueve };
+      });
+    });
+    return mejor;
+  }
+  function fpNotaEscuadra(e){ return e ? r135(' · La línea quedó a escuadra (una punta se corrió ' + fpFeetInches(e.mueve) + ' por su pared). Si la quería chueca: Deshacer.',
+    ' · The line was squared (one end slid ' + fpFeetInches(e.mueve) + ' along its wall). If you wanted it slanted: Undo.') : ''; }
   function fpPartirConParedInvisible(roomIdx, camino, dado){
     if(!floorplanData) return false;
     const room = (floorplanData.rooms || [])[roomIdx];
     if(!room) return false;
     // (19-nov-2026, Plano) como la pared sólida: un hueco a más de 1 ft de la línea no estorba (los candados igual revisan que los dos
     // espacios cierren y que el piso no cambie). El dueño no podía hacer su Hallway: el Dining Room trae un muñón suelto lejos de la línea.
+    // (25-dic, Escuadra) la raya de dos puntas casi derecha, a escuadra (si así también parte; si no, como la trazó)
+    let esc = dado && dado.escuadra || null;
+    if(!esc && !(dado && dado.sinEscuadra) && Array.isArray(camino) && camino.length === 2){
+      const e = fpCorteAEscuadra(room, camino[0], camino[1]);
+      if(e){ const r = fpInvPartirAjustado(room, [e.a, e.b], floorplanData, { hueco: true, paredes: true }); if(!r.cand.error && r.san.ok){ camino = [e.a, e.b]; esc = e; } }
+    }
     const { cand, san } = fpInvPartirAjustado(room, camino, floorplanData, { hueco: true, paredes: true });
     if((cand.error || !san.ok) && dado && dado.callado) return false;   // (19-nov-2026) otro cuarto de la misma línea: sin aviso
     // (19-nov-2026, Sin excusas) lo poco que todavía no se puede partir (la línea encima de una pared, un cuarto que no cierra) se dice en
@@ -65420,7 +65512,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // (R135) en RD el nombre se pide con la pregunta de la app; al escribirlo se vuelve a partir con ese nombre (Cancelar = nada cambia)
     if(!nombre && rdEnPantalla()) return rdNombreDelPlano({ titulo: r135('Nombre del espacio nuevo', 'Name of the new space'),
         texto: r135(`${n1(pieB)} sq ft. ${nombre0} queda con ${n1(pieA)} sq ft.`, `${n1(pieB)} sq ft. ${nombre0} keeps ${n1(pieA)} sq ft.`),
-        si: r135('Partir el cuarto', 'Split the room') }, level).then(t => t ? fpPartirConParedInvisible(roomIdx, camino, { nombre: t }) : false);
+        si: r135('Partir el cuarto', 'Split the room') }, level).then(t => t ? fpPartirConParedInvisible(roomIdx, camino, { nombre: t, escuadra: esc, sinEscuadra: true }) : false);
     if(!nombre) for(;;){
       const v = prompt('Nombre del espacio nuevo (' + n1(fpRoomDisplayAreaSqFt(cand.roomB)) + ' sq ft). ' + nombre0 + ' queda con ' + n1(fpRoomDisplayAreaSqFt(cand.roomA)) + ' sq ft.', '');
       if(v == null) return false;
@@ -65452,7 +65544,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }, [roomIdx, newIdx].concat((san.fijar || []).map(f => f.i)));
     if(typeof fpMemRememberRoom === 'function') fpMemRememberRoom(nombre, cand.roomB);
     fpHint(nombre0 + ' ' + n1(fpRoomDisplayAreaSqFt(room)) + ' · ' + nombre + ' ' + n1(fpRoomDisplayAreaSqFt(cand.roomB)) + ' sq ft'
-      + ((cand.cortados || []).length ? r135(' · ' + cand.cortados.join(', ') + ' ya no va aparte: la línea lo cortó', ' · ' + cand.cortados.join(', ') + ' is no longer listed apart: the line cut it') : ''));
+      + ((cand.cortados || []).length ? r135(' · ' + cand.cortados.join(', ') + ' ya no va aparte: la línea lo cortó', ' · ' + cand.cortados.join(', ') + ' is no longer listed apart: the line cut it') : '')
+      + fpNotaEscuadra(esc));
     return true;
   }
   // (12-nov-2026, Molde) PARED SÓLIDA DE LADO A LADO: PARTE EL CUARTO EN DOS CUARTOS. Antes la pared nueva solo entraba a la lista
@@ -65476,6 +65569,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!poly || poly.length < 3) return false;
     // las dos puntas en su orilla (opts.revisado: ya lo miró fpCuartosQueParte, con el tamaño del dedo)
     if(!(opts && opts.revisado) && (fpDistToPolygon(entry.start, poly) > 0.35 || fpDistToPolygon(entry.end, poly) > 0.35)) return false;
+    // (25-dic, Escuadra) la pared de lado a lado casi derecha, a escuadra: se prueba así primero; si así no parte, como la trazó
+    if(!(opts && opts.sinEscuadra)){
+      const e = fpCorteAEscuadra(room, entry.start, entry.end);
+      if(e){ const copia = Object.assign({}, entry, { start: e.a, end: e.b, lengthFt: Math.round(Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y) * 100) / 100 });
+        if(fpPartirConParedSolida(roomIdx, copia, Object.assign({}, opts || {}, { sinEscuadra: true, escuadra: e }))){ Object.assign(entry, copia); return true; } }
+    }
     const { cand, san } = fpInvPartirAjustado(room, [entry.start, entry.end], d, { hueco: true });
     if(cand.error || !san.ok) return false;
     const par = cand.par, partido0 = fpInvPartido(room);
@@ -65550,7 +65649,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     fpSetTool('select');
     openFloorplanWallDetail(roomIdx, entry.id);
     const dice = () => nombre0 + ' ' + n1(fpRoomDisplayAreaSqFt(room)) + ' · ' + nuevo.roomName + ' ' + n1(fpRoomDisplayAreaSqFt(nuevo)) + ' sq ft';
-    fpHint(dice());
+    fpHint(dice() + fpNotaEscuadra(opts && opts.escuadra));
     if(rdEnPantalla()) rdPedirTexto({ chips: ['Closet', 'Pantry', 'Laundry', 'Bathroom', 'Hallway', 'Office'],
         titulo: r135('Nombre del espacio nuevo', 'Name of the new space'),
         texto: r135(`${n1(fpRoomDisplayAreaSqFt(nuevo))} sq ft. ${nombre0} queda con ${n1(fpRoomDisplayAreaSqFt(room))} sq ft.`, `${n1(fpRoomDisplayAreaSqFt(nuevo))} sq ft. ${nombre0} keeps ${n1(fpRoomDisplayAreaSqFt(room))} sq ft.`),
