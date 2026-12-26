@@ -25287,7 +25287,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-25-R806';
+  const APP_BUILD = '2026-12-25-R807';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -41919,7 +41919,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   function fpGeoYaLista(d){ return !!(d && !d._handEdited && d._geoLista && d._geoLista === fpFirmaGeo(d)); }
   // (23-dic-2026, Sesgo) un plano que se escanea o se arregla desde hoy reparte su piso suelto con la regla de hoy (ver fpPisoSueltoCon)
-  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 3)) d._pisoSueltoV = 3; }   // 2: Sesgo (23-dic); 3: Cuña (24-dic)
+  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 4)) d._pisoSueltoV = 4; }   // 2: Sesgo (23-dic); 3: Cuña (24-dic); 4: Cierre (25-dic)
   function fpSellarGeo(d){ if(d && !d._handEdited) d._geoLista = fpFirmaGeo(d); }
   // El arreglo de siempre al abrir un plano guardado (antes copiado en cuatro lugares). `avisar`: escribe los errores en la consola.
   function fpPrepararGeometria(d, avisar){
@@ -63003,6 +63003,105 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!c.niveles.has(L)){ c.niveles.set(L, new Map()); c.niveles.set(L, fpContornosNivel(d, L)); }
     return c.niveles.get(L).get(ri) || null;
   }
+  // (25-dic-2026, Cierre) LA LÍNEA QUE LA APP TRAZA SOLA, A ESCUADRA. Donde no hay pared, el contorno se cierra con un puente
+  // (gi.bridgeSegs) de la punta de una pared a la punta de otra, y si esas puntas no están alineadas el puente sale en diagonal: un
+  // plano de Workspace del 24-dic, entre el pasillo y la sala, a 25°, un triángulo de 2.5 sq ft en el cuarto que no es; el clóset de
+  // al lado, con su lado derecho a 4° aunque su pared estaba ahí, recta. Ahora el puente chueco (de 1.5° a 44° de la cuadrícula, de
+  // 0.8 ft o más, que deja un triángulo de 3 sq ft o menos y no más del 12 % del cuarto: lo grande no se adivina) se vuelve una
+  // escuadra de dos tramos derechos, si cada tramo sigue una pared que llega a su punta (paralela y en su
+  // misma línea); de las dos escuadras posibles va la que deja el piso más cerca de lo que midió el escáner y, si el escáner no
+  // decide, la que inventa menos línea (la que más va por paredes que ya están). El cuarto de al lado que usaba el mismo puente lleva la misma escuadra
+  // (nada se encima ni queda sin dueño), y la esquina nueva no puede caer dentro de un tercer cuarto ni cruzar el contorno.
+  function fpCierresAEscuadra(d, idx, out){
+    const paredes = [];
+    idx.forEach(ri => ((d.rooms[ri] || {}).walls || []).forEach(w => { if(!w || !w.start || !w.end || w._removed) return;
+      const v = (typeof fpRecorteVigente === 'function' && fpRecorteVigente(w)) || w; const l = Math.hypot(v.end.x - v.start.x, v.end.y - v.start.y);
+      if(l > 0.2) paredes.push({ a: v.start, b: v.end, l, inv: !!w._invisible }); }));
+    if(paredes.length < 3) return;
+    const th = fpRejillaDe(paredes.filter(w => !w.inv).map(w => ({ start: w.a, end: w.b }))), cs = Math.cos(th), sn = Math.sin(th);
+    const aG = p => ({ x: p.x * cs + p.y * sn, y: -p.x * sn + p.y * cs }), deG = q => ({ x: q.x * cs - q.y * sn, y: q.x * sn + q.y * cs });
+    const dSeg = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)) : 0;
+      return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+    const dLin = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy); return L ? Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / L : Infinity; };
+    const paral = (u, w, tol) => { const lu = Math.hypot(u.x, u.y), lw = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y); if(!lu || !lw) return false;
+      return Math.abs(u.x * (w.b.y - w.a.y) - u.y * (w.b.x - w.a.x)) / (lu * lw) <= Math.sin(tol * Math.PI / 180); };
+    // el tramo p -> c sigue una pared que llega a p (paralela y en su misma línea)
+    const sigue = (p, c) => { const u = { x: c.x - p.x, y: c.y - p.y }; if(Math.hypot(u.x, u.y) < 0.05) return true;
+      return paredes.some(w => !w.inv && paral(u, w, 4) && dSeg(p, w.a, w.b) <= 0.25 && dLin(p, w.a, w.b) <= 0.2 && dLin(c, w.a, w.b) <= 0.25); };
+    // cuánto del tramo NO va por una pared (lo que se inventa)
+    const libre = (p, c) => { const L = Math.hypot(c.x - p.x, c.y - p.y), n = Math.max(1, Math.ceil(L / 0.1)), u = { x: c.x - p.x, y: c.y - p.y }; let f = 0;
+      for(let i = 0; i < n; i++){ const t = (i + 0.5) / n, m = { x: p.x + t * u.x, y: p.y + t * u.y }; if(!paredes.some(w => paral(u, w, 6) && dSeg(m, w.a, w.b) <= 0.15)) f++; }
+      return f * L / n; };
+    const cruza = (p1, p2, q1, q2) => { const o = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      const d1 = o(q1, q2, p1), d2 = o(q1, q2, p2), d3 = o(p1, p2, q1), d4 = o(p1, p2, q2); return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9)); };
+    const cerca = (p, q, t) => Math.hypot(p.x - q.x, p.y - q.y) <= (t || 0.06);
+    // los tramos nuevos, sin sus puntas (las puntas de dos cuartos vecinos no caen en el mismo punto exacto)
+    const corto = (p, q) => { const L = Math.hypot(q.x - p.x, q.y - p.y), e = Math.min(0.15, L / 3) / (L || 1); return [{ x: p.x + e * (q.x - p.x), y: p.y + e * (q.y - p.y) }, { x: q.x - e * (q.x - p.x), y: q.y - e * (q.y - p.y) }]; };
+    const cruzaL = (P, C, Q, a, b) => { const [p1, c1] = corto(P, C), [c2, q2] = corto(C, Q); return cruza(p1, C, a, b) || cruza(C, q2, a, b); };
+    const medido = ri => { const ap = (((d.rooms[ri] || {})._apiProbe || {}).floorAreasSqFt) || []; const v = ap.reduce((t, x) => t + (+x || 0), 0); return v > 1 ? v : 0; };
+    const hechos = new Set();
+    for(let vuelta = 0; vuelta < 24; vuelta++){
+      let cambio = false;
+      for(const ri of idx){
+        const A = out.get(ri); if(!A || !A.poly || A.poly.length < 3 || (d.rooms[ri] || {})._anillo) continue;
+        const P0 = A.poly, n = P0.length;
+        for(let k = 0; k < n && !cambio; k++){
+          const P = P0[k], Q = P0[(k + 1) % n], L = Math.hypot(Q.x - P.x, Q.y - P.y); if(L < 0.8) continue;
+          const clave = ri + ':' + [P, Q].map(t => t.x.toFixed(2) + ',' + t.y.toFixed(2)).sort().join('|'); if(hechos.has(clave)) continue;
+          // un puente o un lado sin pared (el motor a veces cierra sin anotarlo como puente: el clóset del 24-dic)
+          // y en los dos casos, que de verdad no vaya por una pared (la pared un poco chueca es pared: no se le quita su lugar)
+          if(libre(P, Q) < 0.5 * L) continue;
+          const Pg = aG(P), Qg = aG(Q); let g = Math.atan2(Qg.y - Pg.y, Qg.x - Pg.x) * 180 / Math.PI; g = ((g % 90) + 90) % 90; const dev = Math.min(g, 90 - g);
+          if(dev <= 1.5 || dev > 44) continue;
+          hechos.add(clave);
+          // donde hay paredes en ángulo de verdad (una de 1.2 ft o más, fuera de la cuadrícula, que llega a una de las puntas o corre junto
+          // al puente) la diagonal puede ser la forma del cuarto: no se toca
+          { const M = { x: (P.x + Q.x) / 2, y: (P.y + Q.y) / 2 }, u = { x: Q.x - P.x, y: Q.y - P.y };
+            const chueca = w => { const a = aG(w.a), b = aG(w.b); let gw = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI; gw = ((gw % 90) + 90) % 90; return Math.min(gw, 90 - gw) >= 5; };
+            if(paredes.some(w => !w.inv && w.l >= 1.2 && chueca(w) && (Math.min(Math.hypot(w.a.x - P.x, w.a.y - P.y), Math.hypot(w.b.x - P.x, w.b.y - P.y), Math.hypot(w.a.x - Q.x, w.a.y - Q.y), Math.hypot(w.b.x - Q.x, w.b.y - Q.y)) <= 0.25
+              || (paral(u, w, 15) && dSeg(M, w.a, w.b) <= 0.6)))) continue; }
+          // el vecino que usa el mismo puente
+          let B = null; for(const rj of idx){ if(rj === ri) continue; const X = out.get(rj); if(!X || !X.poly || (d.rooms[rj] || {})._anillo) continue;
+            const m = X.poly.length; for(let j = 0; j < m; j++){ const a = X.poly[j], b = X.poly[(j + 1) % m]; if((cerca(a, P) && cerca(b, Q)) || (cerca(a, Q) && cerca(b, P))){ B = { rj, j }; break; } } if(B) break; }
+          // otro cuarto que corre por este mismo puente pero no con el mismo lado exacto (partido en pedazos): no se toca, quedaría una astilla
+          if(!B){ const M = { x: (P.x + Q.x) / 2, y: (P.y + Q.y) / 2 };
+            if(idx.some(rj => { if(rj === ri) return false; const X = out.get(rj); return X && X.poly && X.poly.length >= 3 && fpDistToPolygon(M, X.poly) <= 0.15; })) continue; }
+          const ops = [];
+          [{ x: Qg.x, y: Pg.y }, { x: Pg.x, y: Qg.y }].forEach(cg => {
+            const C = deG(cg); if(!sigue(P, C) || !sigue(Q, C)) return;
+            // solo lo chico: donde falta un buen pedazo de pared, la forma de verdad no se sabe y la escuadra sería adivinar
+            const tri = Math.abs(fpContornoArea([P, C, Q])); if(tri > 3 || tri > 0.12 * fpContornoArea(P0) || (B && tri > 0.12 * fpContornoArea(out.get(B.rj).poly))) return;
+            const nuevoA = P0.slice(0, k + 1).concat([C], P0.slice(k + 1));
+            // sin cruzar el contorno
+            for(let j = 0; j < n; j++){ if(j === k) continue; const a = P0[j], b = P0[(j + 1) % n]; if(cruzaL(P, C, Q, a, b)) return; }
+            // ninguna pared adentro del triángulo (la escuadra no puede brincar una pared; un pedacito de menos de 1.2 ft no cuenta: el de la puerta)
+            const enTri = p => { const o = (a, b) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x), s1 = o(P, C), s2 = o(C, Q), s3 = o(Q, P);
+              if(!((s1 > 0 && s2 > 0 && s3 > 0) || (s1 < 0 && s2 < 0 && s3 < 0))) return false; return dSeg(p, P, C) > 0.12 && dSeg(p, C, Q) > 0.12 && dSeg(p, Q, P) > 0.12; };
+            if(paredes.some(w => { if(w.l < 1.2) return false; const n2 = Math.max(2, Math.ceil(w.l / 0.1)); for(let i = 0; i <= n2; i++){ const t = i / n2; if(enTri({ x: w.a.x + t * (w.b.x - w.a.x), y: w.a.y + t * (w.b.y - w.a.y) })) return true; } return false; })) return;
+            // ni un tercer cuarto
+            const cen = { x: (P.x + Q.x + C.x) / 3, y: (P.y + Q.y + C.y) / 3 }, C2 = { x: C.x + 0.1 * (cen.x - C.x), y: C.y + 0.1 * (cen.y - C.y) };
+            for(const rj of idx){ if(rj === ri || (B && rj === B.rj)) continue; const X = out.get(rj); if(X && X.poly && X.poly.length >= 3 && (fpPointInPolygon(cen, X.poly) || fpPointInPolygon(C2, X.poly))) return; }
+            let nuevoB = null; if(B){ const X = out.get(B.rj).poly; nuevoB = X.slice(0, B.j + 1).concat([{ x: C.x, y: C.y }], X.slice(B.j + 1));
+              const m = X.length; for(let j = 0; j < m; j++){ if(j === B.j) continue; const a = X[j], b = X[(j + 1) % m]; if(cruzaL(P, C, Q, a, b)) return; } }
+            const err = [[ri, nuevoA]].concat(B ? [[B.rj, nuevoB]] : []).reduce((t, [r, pl]) => { const ap = medido(r), a0 = fpContornoArea(out.get(r).poly); if(!ap || Math.abs(a0 - ap) > 0.12 * ap) return t; return t + Math.abs(fpContornoArea(pl) - ap) / ap; }, 0);
+            ops.push({ C, nuevoA, nuevoB, libre: libre(P, C) + libre(C, Q), err });
+          });
+          if(!ops.length) continue;
+          ops.sort((x, y) => Math.abs(x.err - y.err) >= 0.03 ? x.err - y.err : x.libre - y.libre);
+          const o = ops[0];
+          const puentes = gi => { const bs = (gi.bridgeSegs || []).filter(b => !(b && b.a && b.b && ((cerca(b.a, P) && cerca(b.b, Q)) || (cerca(b.a, Q) && cerca(b.b, P)))));
+            // un tramo nuevo es puente solo si casi todo él va sin pared (el que va por una pared es pared: perímetro, pared y rodapié)
+            [[P, o.C], [o.C, Q]].forEach(([a, b]) => { const dd = Math.hypot(b.x - a.x, b.y - a.y); if(dd > 0.05 && libre(a, b) >= 0.5 * dd) bs.push({ a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, d: dd }); });
+            const g = JSON.parse(JSON.stringify(gi)); g.bridgeSegs = bs; g.bridges = bs.map(b => b.d); g.escuadra = (gi.escuadra || 0) + 1; return g; };
+          out.set(ri, { poly: o.nuevoA, gi: puentes(A.gi) });
+          if(B){ const X = out.get(B.rj); out.set(B.rj, { poly: o.nuevoB, gi: puentes(X.gi) }); }
+          cambio = true;
+        }
+        if(cambio) break;
+      }
+      if(!cambio) break;
+    }
+  }
   function fpContornosNivel(d, L){
     const out = new Map(), idx = [];
     d.rooms.forEach((r, ri) => { if(r && typeof r === 'object' && !r.deleted && (r.level || 1) === L) idx.push(ri); });
@@ -63012,6 +63111,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(Array.isArray(poly)) out.set(ri, { poly, gi });
     });
     if(typeof fpPisoSuelto === 'function'){ try{ fpPisoSuelto(d, idx, out); }catch(e){} }
+    if(d._pisoSueltoV >= 4 && typeof fpCierresAEscuadra === 'function'){ try{ fpCierresAEscuadra(d, idx, out); }catch(e){} }   // (25-dic, Cierre)
     // (19-nov-2026, Sin excusas) un cuarto con su corte exacto guardado (fpAnilloContorno) sale tal cual: las reglas de arriba ya iban en el corte
     if(typeof fpAnilloContorno === 'function') idx.forEach(ri => { const room = d.rooms[ri]; if(!room || !room._anillo) return; const gi = {}; let p = null; try{ p = fpAnilloContorno(room, gi); }catch(e){ p = null; } if(p) out.set(ri, { poly: p, gi }); });
     return out;
@@ -68497,6 +68597,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     (room.doors||[]).forEach((d, di) => {
       if(d._removed) return;
       if(seenNear('doorway', d.position.x, d.position.y)) return;
+      // (25-dic-2026, Cierre) ninguna puerta de abrir mide más de 6 ft: la «puerta» más ancha que nadie escogió a mano es un paso
+      // (el escáner llama puerta al paso ancho; en un sótano, una de 10.6 ft se dibujaba como una hoja de 10.6 ft cruzando el cuarto).
+      // Se dibuja como paso; sus medidas no cambian, y se puede escoger (con el tipo de puerta a mano vuelve a ser puerta).
+      { const wP = wallsById[d.wallId], anchoP = floorplanOpeningEffectiveWidth(d) || 0;
+        if(wP && d.position && !d._doorStyle && anchoP > 6){
+          const pdx = wP.end.x - wP.start.x, pdy = wP.end.y - wP.start.y, pL = Math.hypot(pdx, pdy) || 1, pux = pdx / pL, puy = pdy / pL;
+          const pa = { x: d.position.x - pux * anchoP / 2, y: d.position.y - puy * anchoP / 2 }, pb = { x: d.position.x + pux * anchoP / 2, y: d.position.y + puy * anchoP / 2 };
+          s += fpVista() ? `<line x1="${X(pa.x)}" y1="${Y(pa.y)}" x2="${X(pb.x)}" y2="${Y(pb.y)}" stroke="#5b6573" stroke-width="1.4"/>`
+            : `<line x1="${X(pa.x)}" y1="${Y(pa.y)}" x2="${X(pb.x)}" y2="${Y(pb.y)}" stroke="#9aa3ad" stroke-width="2" stroke-dasharray="6,4"/>`;
+          s += fpOpeningHitTarget('fp-door', roomIdx, esc(String(d.id != null ? d.id : di)), d, wP, X, Y);
+          return; } }
       // La puerta de un clóset se dibuja corrediza (su pedido, 14-oct: "se ve más limpio" que el arco). Solo
       // cuando nadie escogió el tipo a mano (_doorStyle).
       let dDib = (!d._doorStyle && fpEsPuertaDeCloset(d, room, allRooms)) ? Object.assign({}, d, { _doorStyle: 'sliding' }) : d;
