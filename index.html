@@ -25500,7 +25500,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R816';
+  const APP_BUILD = '2026-12-28-R817';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -110007,9 +110007,13 @@ function lumiIncompleteSpeechReply(text){
     const que = RDTJ_QUE[dat.que], fotos = (Array.isArray(m.adjuntos) ? m.adjuntos : []).filter(a => a && a.tipo === 'imagen' && msgFotoDe(a)).map(a => '<img class="rdtj-capt" loading="lazy" src="' + esc(msgFotoDe(a)) + '" data-msg-foto="' + esc(msgFotoDe(a)) + '" alt="">').join('');
     const tc = !!t && rdtjEsC(dat);   // (R550) la tarjeta C: nota, etiquetas, quién lo pidió, teléfono y acceso
     const jefe = !!card && (msgMio(card) || msgSoyOficina());
-    const telC = tc ? rdtjTelHref(dat.telefono) : '', codC = tc ? rdtjCodVe(card, mia, jefe) : '', accC = tc ? rdtjAccesoTxt(dat, codC, mia) : '';
+    // (R817, el dueño: «cada tarjeta de nuevo trabajo tiene que tener su número… solo puchar para llamar») «Llamar» en TODA tarjeta con teléfono:
+    // antes salía solo en la tarjeta con nota/etiquetas y NUNCA en «TRABAJO TOMADO», aunque el número venía. Sin número: se busca en CompanyCam.
+    const telC = rdtjTelHref(dat.telefono) || rdtjTelHref(rdtjTelSabido(dat)), codC = tc ? rdtjCodVe(card, mia, jefe) : '', accC = tc ? rdtjAccesoTxt(dat, codC, mia) : '';
+
     const voy = !!(mia && mia.va), otro = est.van.find(p => p.k !== yo) || null, cerrada = (!!t && !voy && (!!otro || !!est.cerrado)) || !!est.cancelado;
     const anul = !!est.cancelado;   // (R737) TRABAJO CANCELADO
+    if(!telC && !cerrada && !anul && !est.cerrado) rdtjTelBuscar(m.id, dat);   // (R817) por detrás
     const titulo = anul ? rdtjEs('TRABAJO CANCELADO', 'JOB CANCELLED') : voy ? rdtjEs('VAS TÚ', 'YOU\'RE GOING') : (tom || otro) ? rdtjEs('TRABAJO TOMADO', 'JOB TAKEN') : est.cerrado ? rdtjEs('TRABAJO CERRADO', 'JOB CLOSED') : rdtjEs('NUEVO TRABAJO', 'NEW JOB');
     const corta = d => String(d || '').replace(/,?\s*[A-Z]{2}\s*\d{5}(-\d{4})?\s*$/, '').trim() || String(d || '');
     const chip = (ic, c, cl, txt, href) => (href ? '<a class="k4-chip ' + cl + '" href="' + esc(href) + '">' : '<span class="k4-chip ' + cl + '">') + rdtjSvg(ic, c) + txt + (href ? '</a>' : '</span>');
@@ -110079,6 +110083,42 @@ function lumiIncompleteSpeechReply(text){
         + (!est.cerrado && !est.van.length && !otro && !tom ? '<button type="button" class="k4-cerrar k4-cerrar-g" data-rdtj-cerrar="' + esc(card.id) + '">' + rdtjEs('Cerrar', 'Close') + '</button>' : '') + '</div>';
     }
     return h + '</div>';
+  }
+  // ==== (R817, 28-dic-2026) EL TELÉFONO DEL CLIENTE, SOLO ====
+  // La tarjeta salió sin número (solo la foto, o Lumi no lo halló): cada teléfono que la ve lo busca por detrás en el proyecto de CompanyCam
+  // (telefonos_cliente, ~1 s) y pone «Llamar» en la tarjeta sin que nadie haga nada. Se recuerda en el aparato; si no hay, vuelve a buscar a los 10 min.
+  const RDTJ_TEL = { mem: null, va: {} };
+  const rdtjTelClave = d => rdtjNorm(String((d && d.cliente) || '')) + '|' + rdtjNorm(String((d && d.direccion) || ''));
+  function rdtjTelMem(){ if(!RDTJ_TEL.mem){ try{ RDTJ_TEL.mem = JSON.parse(localStorage.getItem('rdtj_tel_cc') || '{}') || {}; }catch(e){ RDTJ_TEL.mem = {}; } } return RDTJ_TEL.mem; }
+  function rdtjTelSabido(d){ try{ const x = rdtjTelMem()[rdtjTelClave(d)]; return x && x.t ? String(x.t) : ''; }catch(e){ return ''; } }
+  function rdtjTelPoner(id, tel){
+    try{
+      const href = rdtjTelHref(tel), root = MSG.root; if(!href || !root) return;
+      root.querySelectorAll('.rdtj-tj.k4').forEach(tj => {
+        if(tj.dataset.msgId !== String(id) || tj.querySelector('.k4-chip.az[href^="tel:"]') || tj.classList.contains('cerrada') || tj.classList.contains('anulado')) return;
+        let caja = tj.querySelector('.k4-chips');
+        if(!caja){ caja = document.createElement('div'); caja.className = 'k4-chips'; const dir = tj.querySelector('.k4-dir') || tj.querySelector('.rdtj-n'); if(!dir) return; dir.insertAdjacentElement('afterend', caja); }
+        caja.insertAdjacentHTML('beforeend', '<a class="k4-chip az" href="' + esc(href) + '">' + rdtjSvg(RDTJ_SVC.tel, '#1f5fd6') + rdtjEs('Llamar', 'Call') + '</a>');
+      });
+    }catch(e){}
+  }
+  function rdtjTelBuscar(id, d){
+    try{
+      if(!d || !(String(d.cliente || '').trim() || String(d.direccion || '').trim())) return;
+      const k = rdtjTelClave(d), mem = rdtjTelMem(), x = mem[k];
+      if(x && x.t){ setTimeout(() => rdtjTelPoner(id, x.t), 0); return; }
+      if(RDTJ_TEL.va[k] || (x && Date.now() - (x.at || 0) < 600000)) return;
+      if(typeof signedIn === 'function' && !signedIn()) return; if(navigator.onLine === false) return;
+      RDTJ_TEL.va[k] = 1;
+      const pid = /^\d{1,20}$/.test(String(d.project_id || '')) ? String(d.project_id) : undefined;
+      Promise.race([ccLlamar({ accion: 'telefonos_cliente', nombre: String(d.cliente || ''), direccion: String(d.direccion || ''), project_id: pid }), new Promise((_, no) => setTimeout(() => no(new Error('tardó')), 12000))])
+        .then(r => { const ts = (r && Array.isArray(r.telefonos)) ? r.telefonos : [], t = String((r && r.sugerido) || (ts[0] && ts[0].telefono) || '');
+          mem[k] = { t: rdtjTelHref(t) ? t : '', at: Date.now() };
+          try{ const ks = Object.keys(mem); if(ks.length > 300) ks.sort((a, b) => (mem[a].at || 0) - (mem[b].at || 0)).slice(0, ks.length - 300).forEach(q => delete mem[q]); localStorage.setItem('rdtj_tel_cc', JSON.stringify(mem)); }catch(e){}
+          if(mem[k].t) rdtjTelPoner(id, mem[k].t); })
+        .catch(() => { mem[k] = { t: '', at: Date.now() - 540000 }; })   // falló la señal: otro intento en 1 min
+        .then(() => { delete RDTJ_TEL.va[k]; });
+    }catch(e){}
   }
   // ==== (R816, 28-dic-2026) «VER EN COMPANYCAM ›» en la tarjeta del trabajo (NUEVO TRABAJO / VAS TÚ / TRABAJO TOMADO): un toque y abre el
   // proyecto de ESE cliente en CompanyCam (las notas del Project Manager, el teléfono, qué hay que hacer). Pedido del dueño: la cuadrilla
