@@ -25512,7 +25512,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R820';
+  const APP_BUILD = '2026-12-28-R821';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -85446,7 +85446,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   let ccMandando = false;
   async function ccEnviar(tab, fuente){
     if(ccMandando) return null;
-    if(!ccDisponible()){ alert('Mandar a CompanyCam funciona en la app del teléfono.'); return null; }
+    // (R821) EN TODOS LADOS (28-dic-2026, Amilcar: «debe funcionar en todos lados»): sin la app del teléfono
+    // (Chrome, Android, la computadora) ya no se corta aquí; cada hoja va a la nube y la nube la sube (ccSubirDesdeWeb).
+    const ccWeb = !ccDisponible();
     if(!signedIn()){ alert('Inicie sesión en la app para mandar a CompanyCam.'); return null; }
     { const FF = { equipment: ['#e-date', 'El conteo de equipo'], comms: ['#c-date', 'Comunicación'], drying: ['#d-reportdate', 'El reporte de secado'], materials: ['#m-date', 'La hoja de materiales'] }[tab];   // (R615)
       if(FF && window.__fechaFutura && !(await window.__fechaFutura($(FF[0]), FF[1]))) return null; }
@@ -85516,6 +85518,17 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         ccAviso('&#9729;&#65039; La nube está subiendo ' + paquete.items.length + (paquete.items.length === 1 ? ' foto' : ' fotos') + ' a «' + esc(proyecto.nombre) + '». Puede guardar el teléfono.', 6000);
         return Object.assign({}, proyecto, { nube: envio });
       }
+      if(ccWeb){
+        let subidas = 0;
+        try{ subidas = await ccSubirDesdeWeb(proyecto, cliente, paquete.items, forzar); }
+        catch(e){ hideOverlay(); alert('No se pudo subir a CompanyCam: ' + (e.message || e)); return null; }
+        hideOverlay();
+        enviados[clave] = { firma: paquete.firma, at: Date.now() };
+        Object.keys(enviados).sort((a, b) => enviados[b].at - enviados[a].at).slice(200).forEach(k => delete enviados[k]);
+        ccGuardar(CC_ENVIADOS_KEY, enviados);
+        ccAviso('&#10003; Ya está en «' + esc(proyecto.nombre) + '»: ' + subidas + (subidas === 1 ? ' hoja' : ' hojas') + ' en CompanyCam.', 6000);
+        return proyecto;
+      }
       showOverlay('Guardando para subir…');
       try{ await ccEncolar(proyecto, tab, cliente, paquete.items, { forzar, ref: fuente.ref || null }); }
       catch(e){ hideOverlay(); alert('No se pudo guardar en el teléfono para subir: ' + e.message); return null; }
@@ -85528,6 +85541,35 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       ccProcesarCola();
       return proyecto;
     } finally { ccMandando = false; hideOverlay(); }
+  }
+
+  // (R821) Sin la app del teléfono: el navegador no puede subir directo a CompanyCam (su almacén S3 no acepta
+  // páginas web), así que cada hoja va a la nube (accion foto_directa) y la nube hace los tres pasos, como con
+  // Contents. Una por una, con su número en pantalla; si una falla se dice cuántas ya subieron.
+  async function ccSubirDesdeWeb(proyecto, cliente, items, forzar){
+    const n = items.length, LIMITE = 4500000;
+    let hechas = 0;
+    for(let k = 0; k < n; k++){
+      const it = items[k];
+      if(!it || !it.dataUrl) throw new Error((hechas ? hechas + ' de ' + n + ' ya subieron. ' : '') + 'Esa hoja está guardada solo en el teléfono: mándela desde la app del teléfono.');
+      showOverlay('Subiendo a CompanyCam… ' + (k + 1) + ' de ' + n);
+      let d = String(it.dataUrl);
+      if(!/^data:image\/jpeg;base64,/.test(d) || d.length > LIMITE) d = await ccAJpeg(d, d.length > LIMITE ? 1800 : 2400);
+      if(d.length > LIMITE) d = await ccAJpeg(d, 1300);
+      const quien = String((cliente && (cliente.nombre || cliente.direccion)) || proyecto.nombre || '');
+      const nombre = (quien + ' - ' + String(it.descripcion || '')).replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) + '.jpg';
+      let falla = null;
+      for(let intento = 0; intento < 3; intento++){
+        try{
+          await ccLlamar({ accion: 'foto_directa', project_id: String(proyecto.id), data: d.split(',')[1], filename: nombre,
+            descripcion: String(it.descripcion || '').slice(0, 300), captured_at: it.capturada || new Date().toISOString(), tags: (it.tags || []).slice(0, 5), forzar: !!forzar });
+          falla = null; break;
+        }catch(e){ falla = e; if(e.permanente || e.sesion || intento === 2) break; await ccEsperar(1500 * (intento + 1)); }
+      }
+      if(falla) throw new Error((hechas ? hechas + ' de ' + n + ' ya subieron. ' : '') + (falla.message || falla));
+      hechas++;
+    }
+    return hechas;
   }
 
   // Lo que se va a subir, en la misma pantalla de Vista previa.
