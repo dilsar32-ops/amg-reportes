@@ -25493,7 +25493,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R811';
+  const APP_BUILD = '2026-12-28-R812';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -106284,7 +106284,7 @@ function lumiIncompleteSpeechReply(text){
   // los planos subidos desde esta salida que llevan 10 min sin cambiar (el técnico ya terminó). Cada error se le dice UNA vez por
   // plano (se anota en asistente_ajustes, para todos los aparatos); si lo vuelve a subir con el error arreglado, no se dice nada.
   // El id del mensaje sale del plano y sus errores: dos aparatos a la vez chocan con el mismo y no se repite.
-  const LUMI_PLANOS_DESDE = 1798306928743   // la hora de esta salida: lo de antes no se manda de golpe;
+  const LUMI_PLANOS_DESDE = 1798475352583   // la hora de esta salida: lo de antes no se manda de golpe;
   async function lumiPlanoMarcado(d, L, errs){
     try{
       const cuartos = d.rooms.map((r, ri) => ({ r, ri })).filter(x => x.r && !x.r.deleted && (x.r.level || 1) === L && (x.r.walls || []).length);
@@ -106324,14 +106324,19 @@ function lumiIncompleteSpeechReply(text){
     try{
       if(typeof SES === 'undefined' || !SES || SES.role !== 'manager' || !isManager() || AS.sandbox || !cloudOn()) return;
       if(typeof window.fpErroresParaTecnico !== 'function' || typeof window.__mepPrepararParaLumi !== 'function') return;
+      // (R812, 28-dic) 36 avisos salieron de madrugada, de planos viejos que la app volvió a guardar de golpe. Solo de 7:00 a 21:00 (Nueva York).
+      try{ const hNY = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date()) % 24; if(!(hNY >= 7 && hNY < 21)) return; }catch(e){ return; }
       if(window.__lumiPlanosOcupada) return; window.__lumiPlanosOcupada = true;
       const owner = lumiBasicOwner(), co = '&company_id=eq.' + encodeURIComponent(SES.company_id), llave = 'lumi_planos_avisados';
       const quieto = Date.now() - 10 * 60000;
       const filas = await lumiBasicGet('/rest/v1/floor_plans?select=id,plan_id,created_by,author_name,job,at_ms' + co + '&deleted_at=is.null&at_ms=gte.' + LUMI_PLANOS_DESDE + '&at_ms=lte.' + quieto + '&order=at_ms.desc&limit=200', owner);
       if(!Array.isArray(filas) || !filas.length) return;
       const est = (await lumiPaySetting(owner, llave)) || {}, vistos = est.vistos || {}, dichos = est.dichos || {};
-      const nuevos = filas.filter(f => f && f.plan_id && vistos[f.plan_id] !== +f.at_ms).slice(0, 4);
-      if(!nuevos.length) return;
+      const todosNuevos = filas.filter(f => f && f.plan_id && vistos[f.plan_id] !== +f.at_ms);
+      if(!todosNuevos.length) return;
+      // (R812) más de 12 planos «nuevos» a la vez no es la cuadrilla subiendo: es la app guardando planos viejos de golpe. Se apuntan como vistos, sin avisar.
+      if(todosNuevos.length > 12){ todosNuevos.forEach(f => { vistos[f.plan_id] = +f.at_ms; }); await lumiPaySetting(owner, llave, { vistos, dichos }); return; }
+      const nuevos = todosNuevos.slice(0, 4);
       const perfiles = await lumiBasicAll('/rest/v1/profiles?select=id,full_name,status' + co, owner);
       for(const f of nuevos){
         let mandar = [], d = null;
@@ -106343,6 +106348,8 @@ function lumiIncompleteSpeechReply(text){
           const firma = e => [e.nivel, e.tipo].concat((e.ri || []).map(ri => String((d.rooms[ri] || {}).roomName || ri)).sort()).join('|');
           const ya = new Set(dichos[f.plan_id] || []);
           mandar = errs.filter(e => !ya.has(firma(e)));
+          { const j0 = f.job || raw.job || {};   // (R812) plano de prueba (sin dirección, o cliente de 1-2 letras): no se avisa
+            if(!String(j0.address || '').trim() || String(j0.client || '').trim().length < 3) mandar = []; }
           if(mandar.length){
             const job = f.job || raw.job || {}, casa = [job.client, job.address].filter(Boolean).join(' · ') || 'sin dirección';
             const p = perfiles.find(x => String(x.id) === String(f.created_by) && x.status !== 'removed');
@@ -109825,8 +109832,18 @@ function lumiIncompleteSpeechReply(text){
       if(eq.length === 1) return rdtjVoy(card, eq[0]);
       if(eq.length > 1){
         // dos «Team vero» (el viejo sin encargado y el de Vero como encargada): va al que tiene encargado, si es uno solo
-        let conEnc = []; try{ conEnc = eq.filter(g => typeof RDGE !== 'undefined' && RDGE.enc && RDGE.enc.has(g.id)); }catch(x){}
-        if(conEnc.length === 1) return rdtjVoy(card, conEnc[0]);
+        // (R812, 28-dic) Aroldo tomó un trabajo y se fue a «team samuel»: está en los dos equipos y «Team harold» no tenía encargado GUARDADO
+        // (la pantalla lo enseña como encargado porque lo creó). Ahora: 1) va al equipo donde ÉL es el encargado, con la misma regla de la
+        // pantalla (rdgeDe: el escogido, o quien lo creó); 2) dos grupos con el MISMO nombre: al que tiene encargado; 3) si no, pregunta.
+        try{ if(RDGE.ok !== true) await rdgeCargar(); }catch(x){}
+        let mios = []; try{ mios = eq.filter(g => rdgeDe(g) === MSG.yo); }catch(x){}
+        if(mios.length === 1) return rdtjVoy(card, mios[0]);
+        if(mios.length > 1){ let puestos = []; try{ puestos = mios.filter(g => RDGE.enc.get(g.id) === MSG.yo); }catch(x){} if(puestos.length === 1) return rdtjVoy(card, puestos[0]); }
+        const igual = g => String(g.nombre || '').trim().toLowerCase();
+        if(!mios.length && eq.every(g => igual(g) === igual(eq[0]))){
+          let conEnc = []; try{ conEnc = eq.filter(g => RDGE.enc && RDGE.enc.has(g.id)); }catch(x){}
+          if(conEnc.length === 1) return rdtjVoy(card, conEnc[0]);
+        }
         rdtjConQue(card, eq); return;
       }
       // (17-dic-2026, revisión) la tarjeta llegó al chat de un grupo y no estoy en otro equipo: el «voy» ya sale en ese grupo; a un grupo
