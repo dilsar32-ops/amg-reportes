@@ -25512,7 +25512,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R819';
+  const APP_BUILD = '2026-12-28-R820';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -130540,10 +130540,40 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   }
   function msgGrupoNuevoAbrir(){
     const root = MSG.root; if(!root) return; const pnl = root.querySelector('.msg-grupo-nuevo'); pnl.hidden = false; MSG.grupoNuevo = true; msgPintarNuevo();
-    root.querySelector('.msg-grupo-nombre').value = ''; root.querySelector('.msg-grupo-aviso').textContent = '';
+    root.querySelector('.msg-grupo-nombre').value = ''; root.querySelector('.msg-grupo-aviso').textContent = ''; MSG.equAviso = '';
     msgGenteOpciones(pnl.querySelector('.msg-grupo-gente'), []); try{ if(typeof k9GrupoNuevo === 'function') k9GrupoNuevo(pnl); }catch(e){}
     try{ if(typeof k10GrupoNuevo === 'function') k10GrupoNuevo(); }catch(e){}   // (3-dic) como WhatsApp: primero la gente, luego foto y nombre en una línea
       // (R664)   // (1-nov, ronda 2) sin autofoco: el teclado no se abre solo, como en los demás formularios
+  }
+  // (28-dic-2026) EQUIPOS REPETIDOS («Team Harold» y «Team Haroldo» son la misma persona): antes de crear o renombrar,
+  // la app compara el nombre con los grupos ya cargados (MSG.grupos). Se compara sin mayúsculas, sin acentos, sin las
+  // palabras team/equipo/grupo y sin la h muda (harold = arold = aroldo); igual, contenido (arold está en aroldo) o a una
+  // letra de distancia = parece el mismo equipo. Primer toque avisa y NO crea; el segundo toque con el mismo nombre sí.
+  function msgEquNorm(s){
+    s = String(s || '').toLowerCase();
+    try{ s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }catch(e){}
+    s = s.replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(team|equipo|grupo|de|del|la|los|las|el)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    return s.replace(/(^| )h/g, '$1');   // la h muda al empezar palabra: harold -> arold, haroldo -> aroldo
+  }
+  function msgEquLeven1(a, b){
+    if(a === b) return true;
+    if(Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, dif = 0;
+    while(i < a.length && j < b.length){
+      if(a[i] === b[j]){ i++; j++; continue; }
+      if(++dif > 1) return false;
+      if(a.length > b.length) i++; else if(b.length > a.length) j++; else { i++; j++; }
+    }
+    return dif + (a.length - i) + (b.length - j) <= 1;
+  }
+  function msgEquParecido(nombre, exceptoId){
+    const n = msgEquNorm(nombre); if(n.length < 3) return null;
+    for(const g of (MSG.grupos || [])){
+      if(!g || !g.nombre || (exceptoId != null && String(g.id) === String(exceptoId))) continue;
+      const m = msgEquNorm(g.nombre); if(m.length < 3) continue;
+      if(m === n || (n.length >= 4 && m.length >= 4 && (m.indexOf(n) >= 0 || n.indexOf(m) >= 0 || msgEquLeven1(n, m)))) return g;
+    }
+    return null;
   }
   async function msgGrupoCrear(){
     const root = MSG.root; if(!root || msgEsCasual()) return; const pnl = root.querySelector('.msg-grupo-nuevo'), aviso = root.querySelector('.msg-grupo-aviso');
@@ -130551,6 +130581,15 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     if(!nombre){ aviso.textContent = 'Escriba el nombre del grupo'; return; }
     if(!sel.length){ aviso.textContent = '¿Quiénes van en el grupo?'; return; }
     if(!cloudOn()){ aviso.textContent = 'No se pudo mandar. Revise su internet.'; return; }
+    const ya = msgEquParecido(nombre);   // (28-dic) el equipo repetido: primer toque avisa, el segundo manda
+    if(ya && MSG.equAviso !== msgEquNorm(nombre)){
+      MSG.equAviso = msgEquNorm(nombre);
+      const ng = (ya.miembros || []).length;
+      aviso.textContent = msgEstEs('Ya existe «' + ya.nombre + '»' + (ng ? ' (' + ng + (ng === 1 ? ' persona)' : ' personas)') : '') + '. Si es el mismo equipo, úselo. Para crear otro de todos modos, toque Crear grupo otra vez.',
+        'There is already "' + ya.nombre + '"' + (ng ? ' (' + ng + (ng === 1 ? ' person)' : ' people)') : '') + '. If it is the same team, use it. To create another anyway, tap Create group again.');
+      return;
+    }
+    MSG.equAviso = '';
     aviso.textContent = 'Mandando…';
     try{
       const k10T = (MSG.k10Tipo && !MSG.grupoSinTipo) ? MSG.k10Tipo : null, k10Cuerpo = t => JSON.stringify(Object.assign({ company_id: SES.company_id, nombre, creado_por: SES.user_id }, t ? { tipo: t } : {}));   // (3-dic) Tipo: Equipo / Mudanza
@@ -130600,6 +130639,8 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   async function msgGrupoRenombrar(){
     const root = MSG.root, g = msgGrupoDe(MSG.con); if(!root || !g || msgEsCasual()) return;
     const nombre = String(prompt('Nombre nuevo del grupo', g.nombre) || '').trim(); if(!nombre || nombre === g.nombre) return;
+    const ya = msgEquParecido(nombre, g.id);   // (28-dic) también al renombrar: que no nazca otro «Team Haroldo»
+    if(ya && !confirm(msgEstEs('Ya existe «' + ya.nombre + '». ¿Ponerle un nombre tan parecido de todos modos?', 'There is already "' + ya.nombre + '". Give it such a similar name anyway?'))) return;
     try{
       const r = await authFetch('/rest/v1/mensajes_grupos?id=eq.' + encodeURIComponent(g.id), { method: 'PATCH', headers: cloudHeaders(), body: JSON.stringify({ nombre: nombre.slice(0, 60) }) }); if(!r.ok) throw new Error('HTTP ' + r.status);
       await msgCargarGrupos(); msgAbrir(MSG.con); msgMiembrosAbrir();
