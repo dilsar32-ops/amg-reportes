@@ -25493,7 +25493,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R814';
+  const APP_BUILD = '2026-12-28-R815';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -109632,6 +109632,10 @@ function lumiIncompleteSpeechReply(text){
   // del teléfono) y sus datos en adjuntos {tipo:'trabajo'}; cada respuesta responde a la tarjeta con {tipo:'trabajo_r', r:'voy'|'no'|'llega'|
   // 'avisado'|'cerrar'}. El mensaje automático de los 5 minutos y el encargado de cada grupo van aparte (la nube, su Sí).
   const RDTJ = { borrador: null };
+  // (R815) la fila «Trabajos» y su ventana: lo que la nube dio de esta plática (tarjetas de 2 días, sus respuestas y su toma)
+  const RDJL = { cards: new Map(), resps: [], toma: new Map(), at: 0, atCon: '', va: false, va2: false, abierta: false, abiertaCon: '', conf: null, reab: null, err: null };
+  const RDJL_SV = { campana: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0', campanaNo: 'M6 16.5V11a6 6 0 0 1 9.6-4.8M18 11v5.5l1.5 2H8M10 20.5a2 2 0 0 0 4 0M4 4l16 16',
+    reenviar: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5', chev: 'M9.5 5.5 16 12l-6.5 6.5', abrir: 'M4 12a8 8 0 1 0 2.34-5.66M4 4v5h5', chat: 'M4 5h16v11H9l-5 4z' };
   const rdtjEs = (es, en) => idiEn() ? en : es;
   const rdtjAdj = (m, t) => (Array.isArray(m && m.adjuntos) ? m.adjuntos : []).find(a => a && a.tipo === t) || null;
   const RDTJ_QUE = { agua: ['Agua', 'Water', '#1f6fe5', 'M12 3.5c-3.6 4.6-5.5 7.7-5.5 10.2a5.5 5.5 0 0 0 11 0c0-2.5-1.9-5.6-5.5-10.2z'],
@@ -109778,13 +109782,16 @@ function lumiIncompleteSpeechReply(text){
       if(e && e.noMiembro && /^g:/.test(String(b.con || ''))) msgGrupoNoSalio(b.con, texto, b.adj); }   // (R160) si el grupo ya no está: se cierra, con el texto en el aviso
   }
   // ---- las respuestas y la tarjeta en la plática ----
-  const rdtjResps = id => MSG.lista.concat(MSG.pend || []).filter(x => x && x.responde_a === id && rdtjAdj(x, 'trabajo_r') && !x.borrado_at).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const rdtjResps = id => { const a = MSG.lista.concat(MSG.pend || []).filter(x => x && x.responde_a === id && rdtjAdj(x, 'trabajo_r') && !x.borrado_at);
+    if(RDJL.resps.length){ let ya = null; for(const x of RDJL.resps){ if(!x || x.responde_a !== id || x.borrado_at) continue; if(!ya) ya = new Set(MSG.lista.map(y => y && y.id)); if(!ya.has(x.id)) a.push(x); } }   // (R815) las de las tarjetas que la plática no trae
+    return a.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))); };
   function rdtjEstado(card){
     const rs = rdtjResps(card.id), por = new Map(); let cerrado = null, cancelado = null;
     for(const x of rs){ const a = rdtjAdj(x, 'trabajo_r'), k = msgKeyDe(x);
       if(a.r === 'cancelado'){ cancelado = x; continue; }   // (R737) Cancelar trabajo: fue un error
       if(a.r === 'cerrar'){ cerrado = x; continue; }
       if(a.r === 'reabierto'){ cerrado = null; continue; }   // (R813) «Volver a abrir» deshace el «cerrar» de antes (la nube además lo borra); no es la respuesta de nadie
+      if(a.r === 'reenviado'){ cerrado = null; continue; }   // (R815) «Reenviar» (fr-78): abierto otra vez; no es la respuesta de nadie
       const p = por.get(k) || { k, nombre: x.de_nombre, va: false, no: false, motivo: '', llega: '', avisado: false, grupo: '' };
       if(a.r === 'voy'){ p.va = true; p.no = false; if(a.grupo) p.grupo = a.grupo; if(a.grupo_id) p.grupo_id = a.grupo_id; }
       if(a.r === 'no'){ p.no = true; p.va = false; p.motivo = a.motivo || ''; }
@@ -109821,18 +109828,19 @@ function lumiIncompleteSpeechReply(text){
   }
   async function rdtjReabrir(card){
     const b = MSG.root && MSG.root.querySelector('[data-msg-id="' + card.id + '"] .k4-anular-b .si'); if(b) b.disabled = true;
-    const x = await rdtgRpc('trabajo_reabrir', { p_card: card.id }), d = x.data || {};
-    if(x.falta) rdtgAviso(rdtjEs('Falta actualizar la nube para volver a abrir trabajos. No se cambió nada.', 'The cloud needs an update to reopen jobs. Nothing changed.'));
+    const x = await rdtgRpc('trabajo_reabrir', { p_card: card.id }), d = x.data || {}; let dijo = '';
+    if(x.falta) rdtgAviso(dijo = rdtjEs('Falta actualizar la nube para volver a abrir trabajos. No se cambió nada.', 'The cloud needs an update to reopen jobs. Nothing changed.'));
     else if(d.ok){
       const ya = new Set(Array.isArray(d.borrados) ? d.borrados : []), at = new Date().toISOString();
-      MSG.lista.forEach(m => { if(m && ya.has(m.id) && !m.borrado_at) m.borrado_at = at; });   // sin esperar la lista completa: el «cerrar» ya no cuenta
+      MSG.lista.concat(RDJL.resps).forEach(m => { if(m && ya.has(m.id) && !m.borrado_at) m.borrado_at = at; });   // sin esperar la lista completa: el «cerrar» ya no cuenta
       rdtgMeter(d.filas);
-    } else rdtgAviso(d.motivo === 'no_permiso' ? rdtjEs('Solo el manager puede volver a abrir un trabajo.', 'Only the manager can reopen a job.')
+    } else rdtgAviso(dijo = d.motivo === 'no_permiso' ? rdtjEs('Solo el manager puede volver a abrir un trabajo.', 'Only the manager can reopen a job.')
       : d.motivo === 'cancelado' ? rdtjEs('Este trabajo se canceló: no se puede volver a abrir.', 'This job was cancelled: it can\'t be reopened.')
       : d.motivo === 'no_cerrado' ? rdtjEs('Este trabajo ya está abierto.', 'This job is already open.')
       : d.motivo === 'no_existe' ? rdtjEs('Este trabajo ya no existe.', 'This job no longer exists.') : rdtgQueDijo(x));
     try{ msgPintarChat(); }catch(e){}
     if(!x.red && !x.falta) try{ rdtgRefrescar(); }catch(e){}
+    return dijo;   // (R815) lo que se le dijo ('' = se abrió)
   }
   async function rdtjResponder(card, r, extra){
     if(r === 'no' && await rdtgNo(card, extra)) return null;   // (27-nov, Faro r2) con turnos: No puedo = trabajo_despacho_no
@@ -109980,15 +109988,15 @@ function lumiIncompleteSpeechReply(text){
   // la tarjeta (NUEVO TRABAJO o TRABAJO TOMADO), con lo de cada quien
   (function(){ try{ if(document.getElementById('rdtjR737')) return; const st = document.createElement('style'); st.id = 'rdtjR737'; st.textContent = '.msg-root .rdtj-tj.anulado .rdtj-cab{background:#8a8f98;}.msg-root .rdtj-tj.anulado .rdtj-n,.msg-root .rdtj-tj.anulado .k4-dir span{text-decoration:line-through;text-decoration-color:rgba(36,39,44,.45);}.k4-ya.k4-anul,.rdtj-hecho.k4-anul{color:#b3261e;font-weight:600;}.k4-ya.k4-anul small{display:block;margin-top:2px;color:#5f646b;font-weight:500;font-size:13px;}.k4-jefe{display:flex;justify-content:flex-end;gap:4px;margin:-4px 6px 6px;}.k4-jefe .k4-cerrar{display:inline-flex;align-items:center;margin:0;min-height:44px;padding:0 10px;}.k4-jefe .k4-cerrar-g{color:#5f646b;font-weight:500;}.k4-anular{margin:0 12px 12px;padding:10px 12px;border-radius:12px;background:#fdecea;}.k4-anular p{margin:0 0 10px;font:500 14px/1.3 "Avenir Next",-apple-system,sans-serif;color:#24272c;}.k4-anular-b{display:flex;gap:8px;justify-content:flex-end;}.k4-anular-b button{min-height:44px;padding:0 18px;border-radius:22px;border:1px solid #d6d9de;background:#fff;color:#24272c;font:600 15px "Avenir Next",-apple-system,sans-serif;cursor:pointer;}.k4-anular-b button.si{border:0;background:#b3261e;color:#fff;}'; document.head.appendChild(st); }catch(e){} })();   // (R737) cancelar trabajo
   (function(){ try{ if(document.getElementById('rdtjR813')) return; const st = document.createElement('style'); st.id = 'rdtjR813'; st.textContent = '.k4-ya.k4-gris small,.rdtj-hecho small{display:block;margin-top:2px;color:#5f646b;font-weight:500;font-size:13px;}.k4-ya small.k4-cita{font-style:italic;color:#3d4148;}.k4-anular.k4-reabrir{background:#eef6f1;}.k4-reabrir .k4-anular-b button.si{background:#1f8a4c;}'; document.head.appendChild(st); }catch(e){} })();   // (R813) volver a abrir
-  function rdtjTarjeta(m){
+  function rdtjTarjeta(m, mov){
     // (2-dic-2026, R658, el dueño: «la tarjeta sale muy grande… solo Yo voy, y ya se cierra») LA TARJETA COMPACTA: el nombre, la dirección en
     // un renglón (tocarla abre el mapa: ya no hay «Cómo llegar»), etiquetas chicas (qué es, cuándo, Llamar), la nota en 2 renglones con «Ver más».
     // Un solo botón: «Yo voy» (sin «No puedo»). En cuanto alguien va, se cierra para los demás: «Vero va · llega 10:30». Quien va: «VAS TÚ»,
     // la hora (30 min, 1 hora, 2 horas u Otra) y avisar al cliente. El manager (o quien la anunció): «Cerrar trabajo», chico.
     const t = rdtjAdj(m, 'trabajo'), tom = rdtjAdj(m, 'trabajo_tomado'), dat = t || tom; if(!dat) return '';
-    const card = t ? m : (MSG.lista.find(x => x.id === tom.ref) || rdtgPseudoDe(tom.ref) || null);
+    const card = t ? m : (MSG.lista.find(x => x.id === tom.ref) || rdtgPseudoDe(tom.ref) || RDJL.cards.get(tom.ref) || null);
     const est = card ? rdtjEstado(card) : { por: new Map(), van: [], cerrado: null };
-    const yo = MSG.yo, mia = est.por.get(yo), hora = new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const yo = MSG.yo, mia = est.por.get(yo), hora = new Date((mov || m).created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const que = RDTJ_QUE[dat.que], fotos = (Array.isArray(m.adjuntos) ? m.adjuntos : []).filter(a => a && a.tipo === 'imagen' && msgFotoDe(a)).map(a => '<img class="rdtj-capt" loading="lazy" src="' + esc(msgFotoDe(a)) + '" data-msg-foto="' + esc(msgFotoDe(a)) + '" alt="">').join('');
     const tc = !!t && rdtjEsC(dat);   // (R550) la tarjeta C: nota, etiquetas, quién lo pidió, teléfono y acceso
     const jefe = !!card && (msgMio(card) || msgSoyOficina());
@@ -109998,7 +110006,7 @@ function lumiIncompleteSpeechReply(text){
     const titulo = anul ? rdtjEs('TRABAJO CANCELADO', 'JOB CANCELLED') : voy ? rdtjEs('VAS TÚ', 'YOU\'RE GOING') : (tom || otro) ? rdtjEs('TRABAJO TOMADO', 'JOB TAKEN') : est.cerrado ? rdtjEs('TRABAJO CERRADO', 'JOB CLOSED') : rdtjEs('NUEVO TRABAJO', 'NEW JOB');
     const corta = d => String(d || '').replace(/,?\s*[A-Z]{2}\s*\d{5}(-\d{4})?\s*$/, '').trim() || String(d || '');
     const chip = (ic, c, cl, txt, href) => (href ? '<a class="k4-chip ' + cl + '" href="' + esc(href) + '">' : '<span class="k4-chip ' + cl + '">') + rdtjSvg(ic, c) + txt + (href ? '</a>' : '</span>');
-    let h = '<div class="rdtj-tj k4' + (anul ? ' anulado' : voy || tom || otro || est.cerrado ? ' tomado' : '') + (cerrada ? ' cerrada' : '') + '" data-msg-id="' + esc(m.id) + '"><div class="rdtj-cab"><b>' + titulo + '</b><span>' + esc(hora) + '</span></div><div class="rdtj-c">'
+    let h = '<div class="rdtj-tj k4' + (anul ? ' anulado' : voy || tom || otro || est.cerrado ? ' tomado' : '') + (cerrada ? ' cerrada' : '') + '" data-msg-id="' + esc(m.id) + '"><div class="rdtj-cab"><b>' + titulo + (mov && !anul && !voy && !tom && !otro && !est.cerrado ? ' <small>· ' + rdtjEs('REENVIADO', 'RESENT') + '</small>' : '') + '</b><span>' + esc(hora) + '</span></div><div class="rdtj-c">'
       + '<div class="rdtj-n" data-no-idioma>' + esc(dat.cliente || dat.direccion || '') + (tom ? ' · ' + rdtjEs('va ', 'goes ') + esc(rdtjNombreCorto(tom.quien)) : '') + '</div>'
       + (dat.direccion ? '<a class="k4-dir" href="' + esc(rdtjMapa(dat.direccion)) + '">' + rdtjSvg(RDTJ_SV.pin, '#1f8a4c') + '<span data-no-idioma>' + esc(corta(dat.direccion)) + '</span></a>' : '');
     if(!cerrada){
@@ -110068,17 +110076,21 @@ function lumiIncompleteSpeechReply(text){
   function rdtjHtml(m){
     if(!m || (m.borrado_at && (rdtjAdj(m, 'trabajo_r') || {}).r !== 'cerrar')) return '';   // (R813) el «cerrar» que deshizo «Volver a abrir» queda como historia
     try{ const x = rdtgHtml(m); if(x !== null) return x; }catch(e){}   // (27-nov, Faro) la oferta, en fila, ya no vas, nadie lo tomó
+    if(rdtjAdj(m, 'trabajo')){ const mv = rdjlMov(m); if(mv) return rdjlStub(m, mv); }   // (R815) se reenvió: la tarjeta va abajo
     if(rdtjAdj(m, 'trabajo') || rdtjAdj(m, 'trabajo_tomado')) return rdtjTarjeta(m);
     if(rdtjAdj(m, 'trabajo_rec')) return rdtrHtml(m);   // (R155) el recordatorio de los 5 minutos
     const r = rdtjAdj(m, 'trabajo_r'); if(!r) return '';
-    const ic = r.r === 'no' ? ['no', '#e3242b'] : r.r === 'llega' ? ['reloj', '#7a4fd6'] : r.r === 'cancelado' ? ['no', '#b3261e'] : r.r === 'cerrar' ? ['gente', '#7a4fd6'] : ['ok', '#1f8a4c'];
+    if(r.r === 'reenviado' && m.responde_a){ const c = rdjlCard(m.responde_a), mv = c && rdjlMov(c); if(mv && mv.id === m.id) return rdtjTarjeta(c, m); }   // (R815) la tarjeta entera, aquí abajo
+    // (R815) las líneas que suenan (Nadie ha tomado… ¿Quién va?, devuelto, volver a abrir sin nadie): la campana, como la alarma; no la palomita
+    const ic = r.r === 'no' ? ['no', '#e3242b'] : r.r === 'llega' ? ['reloj', '#7a4fd6'] : r.r === 'cancelado' ? ['no', '#b3261e'] : r.r === 'cerrar' ? ['gente', '#7a4fd6']
+      : r.r === 'reenviado' ? [RDJL_SV.reenviar, '#1f6fe5'] : (r.r === 'resuena' || r.abre) ? [RDJL_SV.campana, '#e3242b'] : ['ok', '#1f8a4c'];
     const hora = new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return '<div class="rdtj-linea" data-msg-id="' + esc(m.id) + '">' + rdtjSvg(RDTJ_SV[ic[0]], ic[1]) + '<span data-no-idioma>' + esc(m.texto || '') + ' <small>' + esc(hora) + '</small></span></div>';
+    return '<div class="rdtj-linea" data-msg-id="' + esc(m.id) + '">' + rdtjSvg(RDTJ_SV[ic[0]] || ic[0], ic[1]) + '<span data-no-idioma>' + esc(m.texto || '') + ' <small>' + esc(hora) + '</small></span></div>';
   }
   // los toques
   document.addEventListener('click', e => {
     const t = e.target; if(!t || !t.closest || !MSG.root || !MSG.root.contains(t)) return;
-    const card = id => MSG.lista.find(x => x.id === id) || rdtgPseudoDe(id) || null;
+    const card = id => MSG.lista.find(x => x.id === id) || rdtgPseudoDe(id) || RDJL.cards.get(id) || null;   // (R815) + la que trajo la ventana «Trabajos»
     let b;
     if(t.closest('[data-rdtj-armar]') || t.closest('[data-msg-adj="trabajo"]')){ e.preventDefault(); e.stopImmediatePropagation(); const a = MSG.root.querySelector('.msg-adjuntar'); if(a) a.hidden = true; rdtjArmar(); return; }
     if(t.closest('[data-rdtj-cancelar]')){ rdtjCerrarHoja(); return; }
@@ -110118,6 +110130,283 @@ function lumiIncompleteSpeechReply(text){
   }, true);
   document.addEventListener('focusout', e => { const t = e.target; if(!t || !t.dataset || t.dataset.rdtjC !== 'direccion') return;
     setTimeout(() => { const v = MSG.root && MSG.root.querySelector('.rdtj-velo'), box = v && v.querySelector('[data-rdtj-sug]'); if(box && !box.contains(document.activeElement)){ box.innerHTML = ''; box.hidden = true; } }, 250); }, true);   // (R681)
+  // ===================== (R815, 28-dic-2026) «TRABAJOS» EN LA PLÁTICA Y «REENVIAR» (Propuesta A: la escogió el dueño) =====================
+  // El dueño: «una lista de los trabajos en el chat del grupo» y «reenviar el trabajo que nadie tomó para que les vuelva a sonar».
+  // Bajo la cabecera de la plática (solo si tiene tarjetas de trabajo): la fila «Trabajos · 2 sin tomar · 2 tomados · 1 cerrado». Tocarla
+  // abre SU ventana (Sin tomar / Tomados / Cerrados / Cancelados) con Regresar abajo. El manager: «Reenviar» (trabajo_reenviar, fr-78) y,
+  // en los cerrados, «Volver a abrir» (fr-77); la cuadrilla: «Yo voy»; todos: «Ver en el chat». Entran los de hoy y los de antes (2 días)
+  // que siguen sin tomar. Al reenviar, la tarjeta entera se pinta ABAJO (en la línea «Se reenvió…») y en su lugar de antes queda
+  // «X: se reenvió abajo» (tocarla baja a la tarjeta). Lo que la plática no trae (lista de 400 de todo) se le pide a la nube: las tarjetas
+  // de esta plática de 2 días, sus respuestas y su toma (si todavía suena). Sin fr-78 en la nube: un aviso y no cambia nada.
+  const rdjlHora = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const rdjlCuando = iso => { const d = new Date(iso), h = new Date(); h.setHours(0, 0, 0, 0); const t = rdjlHora(iso); if(d >= h) return t;
+    const a = new Date(h); a.setDate(a.getDate() - 1); if(d >= a) return rdtjEs('ayer ', 'yesterday ') + t;
+    return d.toLocaleDateString(idiEn() ? 'en-US' : 'es-US', { weekday: 'short' }) + ' ' + t; };
+  const rdjlHace = ms => { const m = Math.max(1, Math.round(ms / 60000)); if(m < 60) return m + ' min'; const h = Math.floor(m / 60);
+    if(h >= 24){ const d = Math.floor(h / 24); return d + (d === 1 ? rdtjEs(' día', ' day') : rdtjEs(' días', ' days')); } return h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
+  const rdjlCard = id => MSG.lista.find(x => x && x.id === id && rdtjAdj(x, 'trabajo')) || RDJL.cards.get(id) || null;
+  // la línea «Se reenvió…» más nueva de la tarjeta que SE VE en esta plática: ahí se pinta la tarjeta
+  function rdjlMov(card){
+    const con = msgOtro(card); let u = null;
+    for(const x of MSG.lista){ if(!x || x.responde_a !== card.id || x.borrado_at || x._pendiente) continue; const a = rdtjAdj(x, 'trabajo_r');
+      if(a && a.r === 'reenviado' && msgOtro(x) === con && msgVisible(x) && (!u || String(x.created_at) > String(u.created_at))) u = x; }
+    return u;
+  }
+  // en su lugar de antes: una línea; tocarla baja a la tarjeta
+  function rdjlStub(card, mov){
+    const d = rdtjAdj(card, 'trabajo') || {};
+    return '<div class="rdtj-linea rdjl-mov" data-msg-id="mov-' + esc(card.id) + '" data-msg-ir="' + esc(card.id) + '">' + rdtjSvg(RDJL_SV.reenviar, '#1f6fe5') + '<span><span data-no-idioma>' + esc(d.cliente || d.direccion || '') + '</span>'
+      + rdtjEs(': se reenvió abajo', ': resent below') + ' <small>' + esc(rdjlHora(mov.created_at)) + '</small></span></div>';
+  }
+  // ---- los trabajos de esta plática ----
+  function rdjlUno(c){
+    const d = rdtjAdj(c, 'trabajo') || {}, est = rdtjEstado(c), tm = RDJL.toma.get(c.id) || null;
+    const abre = Date.parse(c.created_at); let desde = abre, n = 0, act = abre;
+    for(const x of est.rs){ const a = rdtjAdj(x, 'trabajo_r') || {}, t = Date.parse(x.created_at);
+      if(a.r === 'reabierto' || a.r === 'reenviado' || a.r === 'devuelto'){ desde = t; n = 0; act = Math.max(act, t); }
+      else if(a.r === 'resuena') n = Math.max(n, +a.n || 0); }
+    if(tm && tm.abierta_desde){ const t = Date.parse(tm.abierta_desde); if(t > desde + 1000){ desde = t; n = +tm.resonado_n || 0; } else if(Math.abs(t - desde) <= 1000) n = Math.max(n, +tm.resonado_n || 0); }
+    const yo = MSG.yo, va = est.van.find(p => p.k === yo) || est.van[0] || null;
+    const k = est.cancelado ? 'can' : est.cerrado ? 'cer' : va ? 'tom' : 'sin';
+    return { id: c.id, c, d, est, k, va, mio: !!(va && va.k === yo), abre, desde, act, suena: n < 6 && Date.now() - desde < 31 * 60000, jefe: msgMio(c) || msgSoyOficina() };
+  }
+  function rdjlLista(con){
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h0 = hoy.getTime(), lim = Date.now() - 2 * 86400000, vistos = new Set(), out = [];
+    const mira = c => { if(!c || vistos.has(c.id) || c.borrado_at || !rdtjAdj(c, 'trabajo') || msgOtro(c) !== con) return; vistos.add(c.id);
+      if(!msgVisible(c)) return;   // lo que borró de la plática, tampoco aquí
+      const t = rdjlUno(c); if(t.act >= h0 || (t.k === 'sin' && t.act >= lim)) out.push(t); };
+    MSG.lista.forEach(mira); RDJL.cards.forEach(mira);
+    return out.sort((a, b) => String(b.c.created_at).localeCompare(String(a.c.created_at)));
+  }
+  // ---- la fila bajo la cabecera ----
+  function rdjlTiraEl(){
+    const root = MSG.root; if(!root) return null; let t = root.querySelector('.rdjl-tira'); if(t) return t;
+    const fj = root.querySelector('.msg-fijados'); if(!fj || !fj.parentNode) return null;
+    t = document.createElement('div'); t.className = 'rdjl-tira'; t.hidden = true; fj.parentNode.insertBefore(t, fj); return t;
+  }
+  function rdjlFila(){
+    const t = rdjlTiraEl(); if(!t) return; const con = MSG.con, si = !!con && msgEsGrupo(con);
+    if(RDJL.abierta && RDJL.abiertaCon !== con) rdjlCerrar();
+    if(!si){ if(!t.hidden){ t.hidden = true; t.innerHTML = ''; t._h = ''; } return; }
+    if(RDJL.atCon !== con || Date.now() - RDJL.at > 120000) rdjlTraer();
+    const ts = rdjlLista(con), n = k => ts.filter(x => x.k === k).length, sin = n('sin'), tom = n('tom'), cer = n('cer'), can = n('can');
+    const pt = c => '<i class="rdjl-pt" style="background:' + c + '"></i>';
+    const partes = [sin ? '<b>' + pt('#ff5a5f') + sin + rdtjEs(' sin tomar', ' not taken') + '</b>' : '', tom ? '<span>' + pt('#2bb05c') + tom + (tom === 1 ? rdtjEs(' tomado', ' taken') : rdtjEs(' tomados', ' taken')) + '</span>' : '',
+      cer ? '<span>' + pt('#8e8e93') + cer + (cer === 1 ? rdtjEs(' cerrado', ' closed') : rdtjEs(' cerrados', ' closed')) + '</span>' : '',
+      !sin && !tom && !cer && can ? '<span>' + pt('#c9ccd1') + can + (can === 1 ? rdtjEs(' cancelado', ' cancelled') : rdtjEs(' cancelados', ' cancelled')) + '</span>' : ''].filter(Boolean).join('');
+    const h = ts.length ? '<button type="button" class="msg-fij-fila rdjl-fila' + (sin ? ' rojo' : '') + '" data-rdjl-abrir="1"><span class="msg-fij-t">' + rdtjSvg(RDTJ_SV.mal, 'currentColor') + rdtjEs('Trabajos', 'Jobs') + '</span><span class="msg-fij-x">' + partes + '</span>'
+      + rdtjSvg(RDJL_SV.chev, 'currentColor', 'rdtj-i rdjl-ch') + '</button>' : '';
+    if(t._h !== h){ t._h = h; t.innerHTML = h; } t.hidden = !h;
+    if(RDJL.abierta) rdjlPintarVentana();
+  }
+  // ---- lo que la plática no trae: se le pide a la nube (cada 2 minutos con la plática abierta, y al abrir la ventana) ----
+  async function rdjlTraer(){
+    const con = MSG.con; RDJL.atCon = con; RDJL.at = Date.now();
+    if(!con || !msgEsGrupo(con) || RDJL.va2 || msgEsCasual() || !(typeof cloudOn === 'function' && cloudOn())) return;
+    const f = msgViejosFiltro(con); if(!f) return;
+    RDJL.va2 = true;
+    try{
+      const desde = new Date(Date.now() - 2 * 86400000).toISOString(), H = { headers: cloudHeaders() };
+      const r = await authFetch('/rest/v1/mensajes?select=*&' + f + '&responde_a=is.null&borrado_at=is.null&adjuntos=cs.' + encodeURIComponent('[{"tipo":"trabajo"}]') + '&created_at=gte.' + encodeURIComponent(desde) + '&order=created_at.desc&limit=60', H);
+      if(!r || !r.ok) return; let cs = await r.json().catch(() => null); if(!Array.isArray(cs) || MSG.con !== con) return;
+      cs = cs.filter(m => m && !m.borrado_at && !m.responde_a && rdtjAdj(m, 'trabajo') && msgMeToca(m));
+      // y las de antes que tienen una línea «Se reenvió…» en la plática (la tarjeta se pinta en esa línea)
+      const tengo = new Set(cs.map(c => c.id));
+      const falta = [...new Set(MSG.lista.filter(m => m && m.responde_a && !tengo.has(m.responde_a) && (rdtjAdj(m, 'trabajo_r') || {}).r === 'reenviado' && msgOtro(m) === con
+        && !MSG.lista.some(x => x && x.id === m.responde_a)).map(m => m.responde_a))].slice(0, 30);
+      if(falta.length){ const r2 = await authFetch('/rest/v1/mensajes?select=*&id=in.(' + falta.map(encodeURIComponent).join(',') + ')', H).catch(() => null);
+        if(r2 && r2.ok){ const j = await r2.json().catch(() => null); if(Array.isArray(j)) cs = cs.concat(j.filter(m => m && !m.borrado_at && rdtjAdj(m, 'trabajo') && msgMeToca(m) && !tengo.has(m.id))); } }
+      const ids = cs.map(c => c.id); let rs = [], tm = [];
+      if(ids.length){
+        const lista = ids.map(encodeURIComponent).join(',');
+        const [a, b] = await Promise.all([
+          authFetch('/rest/v1/mensajes?select=*&responde_a=in.(' + lista + ')&borrado_at=is.null&order=created_at.asc&limit=1000', H).catch(() => null),
+          authFetch('/rest/v1/mensajes_trabajo_toma?select=card_id,tomado_nombre,tomado_at,llega,cerrada,cancelada,abierta_desde,resonado_n,resonado_at&card_id=in.(' + lista + ')', H).catch(() => null) ]);
+        if(a && a.ok){ const j = await a.json().catch(() => null); if(Array.isArray(j)) rs = j; }
+        if(b && b.ok){ const j = await b.json().catch(() => null); if(Array.isArray(j)) tm = j; }
+      }
+      if(MSG.con !== con) return;
+      const ok = new Set(ids);
+      RDJL.cards = new Map(cs.map(c => [c.id, c]));
+      RDJL.resps = rs.filter(x => x && ok.has(x.responde_a) && !x.borrado_at && rdtjAdj(x, 'trabajo_r'));
+      RDJL.toma = new Map(tm.filter(x => x && x.card_id && ok.has(x.card_id)).map(x => [x.card_id, x]));
+      try{ msgPintarChat(); }catch(e){}
+    }catch(e){} finally{ RDJL.va2 = false; }
+  }
+  // ---- su ventana ----
+  function rdjlFilaHtml(t){
+    const d = t.d, cli = d.cliente || d.direccion || '', corta = String(d.direccion || '').replace(/,?\s*[A-Z]{2}\s*\d{5}(-\d{4})?\s*$/, '').trim();
+    const B = (attr, cls, ic, c, txt) => '<button type="button" class="' + cls + '" ' + attr + '="' + esc(t.id) + '">' + (ic ? rdtjSvg(ic, c) : '') + txt + '</button>';
+    const ver = B('data-rdjl-ver', '', RDJL_SV.chat, '#3a3d42', rdtjEs('Ver en el chat', 'See in chat'));
+    let h = '<div class="rdjl-t ' + t.k + '" data-rdjl-ir="' + esc(t.id) + '"><div class="rdjl-t-a"><span class="rdjl-t-n" data-no-idioma>' + esc(cli) + '</span><span class="rdjl-t-h">' + esc(rdjlCuando(t.c.created_at)) + '</span>'
+      + rdtjSvg(RDJL_SV.chev, '#b0b4ba', 'rdtj-i rdjl-ch') + '</div>'
+      + (corta && corta !== cli ? '<div class="rdjl-t-d">' + rdtjSvg(RDTJ_SV.pin, '#1f8a4c') + '<span data-no-idioma>' + esc(corta) + '</span></div>' : '');
+    const err = RDJL.err && RDJL.err.id === t.id ? '<p class="rdjl-err">' + esc(RDJL.err.t) + '</p>' : '';
+    if(t.k === 'sin'){
+      h += '<div class="k4-chips"><span class="k4-chip rojo">' + rdtjSvg(RDTJ_SV.reloj, '#b3261e') + rdtjEs('Sin tomar · ', 'Not taken · ') + esc(rdjlHace(Date.now() - t.abre)) + '</span>'
+        + (t.suena ? '<span class="k4-chip verde">' + rdtjSvg(RDJL_SV.campana, '#1f7a44') + rdtjEs('Sonando cada 5 min', 'Ringing every 5 min') + '</span>'
+                   : '<span class="k4-chip gris">' + rdtjSvg(RDJL_SV.campanaNo, '#5f646b') + rdtjEs('Ya no suena', 'Not ringing anymore') + '</span>') + '</div>' + err;
+      if(t.jefe && RDJL.conf === t.id) h += '<div class="rdjl-conf"><p>' + rdtjEs('¿Reenviar el trabajo de ', 'Resend the job at ') + '<b data-no-idioma>' + esc(cli) + '</b>?</p><p>'
+        + rdtjEs('Sale otra vez abajo en el chat y les avisa a todos ahora y cada 5 minutos, por media hora, hasta que alguien diga «Yo voy».', 'It goes out again at the bottom of the chat and alerts everyone now and every 5 minutes, for half an hour, until someone says "I\'m going".') + '</p>'
+        + '<div class="rdjl-acc"><button type="button" data-rdjl-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="azul" data-rdjl-si="' + esc(t.id) + '"' + (RDJL.va ? ' disabled' : '') + '>' + rdtjSvg(RDJL_SV.reenviar, '#fff') + rdtjEs('Sí, reenviar', 'Yes, resend') + '</button></div></div>';
+      else if(t.jefe) h += '<div class="rdjl-acc">' + B('data-rdjl-reenviar', 'azul', RDJL_SV.reenviar, '#fff', rdtjEs('Reenviar', 'Resend')) + ver + '</div>';
+      else h += '<div class="rdjl-acc">' + B('data-rdjl-voy', 'verde', RDTJ_SV.ok, '#fff', rdtjEs('Yo voy', 'I\'m going')) + ver + '</div>';
+    } else if(t.k === 'tom'){
+      const p = t.va, mas = t.est.van.length - 1;
+      h += '<div class="k4-ya">' + msgAvatar(p.k, p.nombre) + '<span><b data-no-idioma>' + esc(t.mio ? rdtjEs('Tú', 'You') : rdtjNombreCorto(p.nombre)) + '</b>' + (mas > 0 ? rdtjEs(' y ', ' and ') + mas + rdtjEs(' más', ' more') : '')
+        + ' ' + (t.mio ? rdtjEs('vas', 'are going') : rdtjEs('va', 'is going')) + ' · ' + (p.llega ? rdtjEs('llega ', 'arrives ') + esc(p.llega) : rdtjEs('falta la hora', 'no time yet'))
+        + (p.grupo ? '<small data-no-idioma>' + esc(p.grupo) + '</small>' : '') + '</span>' + rdtjSvg(RDTJ_SV.ok, '#1f8a4c') + '</div>' + err;
+    } else if(t.k === 'cer'){
+      h += '<div class="k4-ya k4-gris">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + rdtjCerroHtml(t.est.cerrado, false) + '</div>' + err;
+      if(t.jefe && RDJL.reab === t.id){
+        const quien = [...new Set(t.est.van.map(p => rdtjNombreCorto(p.nombre)).filter(Boolean))];
+        h += '<div class="rdjl-conf verde"><p>' + rdtjEs('¿Volver a abrir el trabajo de ', 'Reopen the job at ') + '<b data-no-idioma>' + esc(cli) + '</b>? '
+          + (quien.length ? rdtjEs('Sigue siendo de ', 'It stays with ') + '<b data-no-idioma>' + esc(quien.join(', ')) + '</b>.' : rdtjEs('Vuelve a salir para que alguien diga «Yo voy».', 'It goes out again so someone can say "I\'m going".')) + '</p>'
+          + '<div class="rdjl-acc"><button type="button" data-rdjl-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="verdeb" data-rdjl-reab-si="' + esc(t.id) + '"' + (RDJL.va ? ' disabled' : '') + '>' + rdtjSvg(RDJL_SV.abrir, '#1f7a44') + rdtjEs('Sí, abrir', 'Yes, reopen') + '</button></div></div>';
+      } else if(t.jefe) h += '<div class="rdjl-acc">' + B('data-rdjl-reabrir', 'verdeb', RDJL_SV.abrir, '#1f7a44', rdtjEs('Volver a abrir', 'Reopen')) + ver + '</div>';
+    } else {
+      h += '<div class="k4-ya k4-anul">' + rdtjSvg(RDTJ_SV.no, '#b3261e') + '<span>' + rdtjEs('Cancelado', 'Cancelled') + '<small>' + esc(rdjlHora(t.est.cancelado.created_at)) + ' · ' + rdtjEs('Nadie tiene que ir.', 'Nobody needs to go.') + '</small></span></div>' + err;
+    }
+    return h + '</div>';
+  }
+  function rdjlPintarVentana(){
+    const root = MSG.root; if(!root || !RDJL.abierta) return; const chat = root.querySelector('.msg-chat'); if(!chat) return;
+    let v = root.querySelector('.rdjl-velo'); if(!v){ v = document.createElement('div'); v.className = 'rdjl-velo'; chat.appendChild(v); }
+    const con = MSG.con, g = con === 'todos' ? { nombre: rdtjEs('Todo el equipo', 'Whole team') } : ((MSG.grupos || []).find(x => 'g:' + x.id === con) || { nombre: '' });
+    const ts = rdjlLista(con);
+    const sec = (k, txt, c) => { const xs = ts.filter(x => x.k === k); return xs.length ? '<div class="rdjl-sec"><i style="background:' + c + '"></i>' + txt + ' · ' + xs.length + '</div>' + xs.map(rdjlFilaHtml).join('') : ''; };
+    const cuerpo = sec('sin', rdtjEs('Sin tomar', 'Not taken'), '#e3242b') + sec('tom', rdtjEs('Tomados', 'Taken'), '#1f8a4c') + sec('cer', rdtjEs('Cerrados', 'Closed'), '#8e8e93') + sec('can', rdtjEs('Cancelados', 'Cancelled'), '#c9ccd1')
+      || '<p class="rdjl-vacio">' + rdtjEs('No hay trabajos de hoy en esta plática.', 'No jobs from today in this chat.') + '</p>';
+    const h = '<div class="rdtj-hoja rdjl-hoja" role="dialog" aria-modal="true"><div class="rdtj-hoja-t"><i>' + rdtjSvg(RDTJ_SV.mal, '#e3242b') + '</i><b>' + rdtjEs('Trabajos', 'Jobs') + '<small><span data-no-idioma>' + esc(g.nombre || '') + '</span>' + (g.nombre ? ' · ' : '')
+      + rdtjEs('hoy y los que siguen sin tomar', 'today and the ones still not taken') + '</small></b></div>'
+      + '<div class="rdjl-cuerpo">' + cuerpo + '</div><div class="rdjl-pie"><button type="button" class="rdtj-b2" data-rdjl-cerrar="1">' + rdtjEs('Regresar', 'Back') + '</button></div></div>';
+    if(v._h !== h){ const c0 = v.querySelector('.rdjl-cuerpo'), st = c0 ? c0.scrollTop : 0; v.innerHTML = h; v._h = h; const c1 = v.querySelector('.rdjl-cuerpo'); if(c1 && st) c1.scrollTop = st; }
+    v.hidden = false;
+  }
+  function rdjlAbrir(){
+    RDJL.abierta = true; RDJL.abiertaCon = MSG.con; RDJL.conf = null; RDJL.reab = null; RDJL.err = null;
+    rdjlPintarVentana(); const c = MSG.root && MSG.root.querySelector('.rdjl-velo .rdjl-cuerpo'); if(c) c.scrollTop = 0;
+    if(Date.now() - RDJL.at > 15000) rdjlTraer();
+  }
+  function rdjlCerrar(){ RDJL.abierta = false; RDJL.conf = null; RDJL.reab = null; RDJL.err = null; const v = MSG.root && MSG.root.querySelector('.rdjl-velo'); if(v){ v.hidden = true; v.innerHTML = ''; v._h = ''; } }
+  function rdjlMostrar(sel){ try{ const v = MSG.root.querySelector('.rdjl-velo'), e = v && v.querySelector(sel), c = v && v.querySelector('.rdjl-cuerpo'); if(e && c){ const r = e.getBoundingClientRect(), rc = c.getBoundingClientRect(); if(r.bottom > rc.bottom - 8) c.scrollTop += r.bottom - rc.bottom + 12; } }catch(e){} }
+  // la tarjeta en la plática: al centro y resaltada (si no la trae la plática, se piden los mensajes de antes; si ni así, «Ver todo»)
+  async function rdjlIr(id){
+    rdjlCerrar(); const root = MSG.root, con = MSG.con; if(!root || !con) return;
+    const busca = () => root.querySelector('.msg-burbujas [data-msg-id="' + CSS.escape(id) + '"]');
+    let b = busca();
+    for(let i = 0; !b && i < 12 && MSG.con === con && !msgEsCasual(); i++){
+      if(MSG.viejosFin && MSG.viejosFin.get(con)) break;
+      if(MSG.viejosVa){ await new Promise(r => setTimeout(r, 350)); b = busca(); continue; }
+      const n0 = MSG.lista.length; try{ await msgViejosTraer(); }catch(e){} b = busca();
+      if(!b && MSG.lista.length === n0 && !MSG.viejosVa) break; }
+    if(MSG.con !== con) return;
+    if(b){ b.scrollIntoView({ block: 'center' }); b.classList.add('resalta'); setTimeout(() => b.classList.remove('resalta'), 1200); return; }
+    const c = rdjlCard(id); if(c) rdtjVerTodo(c);
+  }
+  const rdjlMotivo = (x, d) => d.motivo === 'no_permiso' ? rdtjEs('Solo el manager puede reenviar un trabajo.', 'Only the manager can resend a job.')
+    : d.motivo === 'cancelado' ? rdtjEs('Este trabajo se canceló: no se puede reenviar.', 'This job was cancelled: it can\'t be resent.')
+    : d.motivo === 'tomado' ? rdtjEs('Ya lo tomó ', 'Already taken by ') + (d.quien || '') + rdtjEs('. No se reenvió.', '. It was not resent.')
+    : d.motivo === 'muy_pronto' ? rdtjEs('Ya está sonando: salió hace menos de un minuto.', 'It is already ringing: it went out less than a minute ago.')
+    : d.motivo === 'no_existe' ? rdtjEs('Este trabajo ya no existe.', 'This job no longer exists.') : rdtgQueDijo(x);
+  async function rdjlReenviar(card){
+    if(RDJL.va) return; RDJL.va = true; RDJL.err = null; rdjlPintarVentana();
+    let x = { red: true }; try{ x = await rdtgRpc('trabajo_reenviar', { p_card: card.id }); }catch(e){} finally{ RDJL.va = false; }
+    const d = x.data || {};
+    if(d.ok){
+      const ya = new Set(Array.isArray(d.borrados) ? d.borrados : []), at = new Date().toISOString();
+      MSG.lista.concat(RDJL.resps).forEach(m => { if(m && ya.has(m.id) && !m.borrado_at) m.borrado_at = at; });   // el «cerrar» que se deshizo ya no cuenta
+      if(d.toma && d.toma.card_id) RDJL.toma.set(d.toma.card_id, d.toma);
+      rdtgMeter(d.filas); rdjlCerrar(); MSG.pegadoAbajo = true;
+      try{ msgPintarChat(); }catch(e){}
+      try{ const box = MSG.root.querySelector('.msg-burbujas'), b = box && box.querySelector('[data-msg-id="' + CSS.escape(card.id) + '"]');
+        if(box) box.scrollTop = box.scrollHeight; if(b){ b.classList.add('resalta'); setTimeout(() => b.classList.remove('resalta'), 1200); } }catch(e){}
+      try{ rdtgRefrescar(); }catch(e){}
+      return true;
+    }
+    const txt = x.falta ? rdtjEs('Falta actualizar la nube para reenviar trabajos. No se cambió nada.', 'The cloud needs an update to resend jobs. Nothing changed.') : rdjlMotivo(x, d);
+    RDJL.conf = null; RDJL.err = { id: card.id, t: txt }; rdtgAviso(txt); rdjlPintarVentana();
+    if(!x.red && !x.falta) try{ rdtgRefrescar(); }catch(e){}
+    return false;
+  }
+  async function rdjlReabrir(card){
+    if(RDJL.va) return; RDJL.va = true; RDJL.err = null; rdjlPintarVentana();
+    let txt = ''; try{ txt = await rdtjReabrir(card); }catch(e){} finally{ RDJL.va = false; }
+    RDJL.reab = null; if(txt) RDJL.err = { id: card.id, t: txt };
+    rdjlPintarVentana();
+  }
+  document.addEventListener('click', e => {
+    const t = e.target; if(!t || !t.closest || !MSG.root || !MSG.root.contains(t)) return;
+    const z = t.closest('[data-rdjl-abrir],[data-rdjl-cerrar],[data-rdjl-reenviar],[data-rdjl-si],[data-rdjl-no],[data-rdjl-voy],[data-rdjl-reabrir],[data-rdjl-reab-si],[data-rdjl-ver],[data-rdjl-ir]');
+    if(!z){ if(RDJL.abierta && t.classList && t.classList.contains('rdjl-velo')){ e.stopPropagation(); rdjlCerrar(); } return; }
+    if(z.dataset.rdjlIr && t.closest('.rdjl-conf, .rdjl-err, .rdjl-acc')){ e.stopPropagation(); return; }   // dentro de la confirmación: no se va al chat
+    e.preventDefault(); e.stopPropagation();
+    const ds = z.dataset, card = id => rdjlCard(id);
+    if(ds.rdjlAbrir){ rdjlAbrir(); return; }
+    if(ds.rdjlCerrar){ rdjlCerrar(); return; }
+    if(ds.rdjlReenviar){ RDJL.conf = ds.rdjlReenviar; RDJL.reab = null; RDJL.err = null; rdjlPintarVentana(); rdjlMostrar('.rdjl-conf'); return; }
+    if(ds.rdjlReabrir){ RDJL.reab = ds.rdjlReabrir; RDJL.conf = null; RDJL.err = null; rdjlPintarVentana(); rdjlMostrar('.rdjl-conf'); return; }
+    if(ds.rdjlNo){ RDJL.conf = null; RDJL.reab = null; rdjlPintarVentana(); return; }
+    if(ds.rdjlSi){ const c = card(ds.rdjlSi); if(c) rdjlReenviar(c); return; }
+    if(ds.rdjlReabSi){ const c = card(ds.rdjlReabSi); if(c) rdjlReabrir(c); return; }
+    if(ds.rdjlVoy){ const c = card(ds.rdjlVoy); if(!c) return; rdjlIr(c.id).then(() => rdtjVoy(c)); return; }
+    if(ds.rdjlVer){ rdjlIr(ds.rdjlVer); return; }
+    if(ds.rdjlIr){ rdjlIr(ds.rdjlIr); return; }
+  }, true);
+  (function(){ try{ if(document.getElementById('rdjlR815')) return; const st = document.createElement('style'); st.id = 'rdjlR815'; st.textContent = [
+    '.msg-root .rdjl-tira{background:var(--wa-bar); border-top:.5px solid var(--wa-line); position:relative; z-index:2;}',
+    '.msg-root .rdjl-tira[hidden]{display:none;}',
+    '.msg-root .rdjl-fila{position:relative; justify-content:center; min-height:52px; padding:7px 40px 8px 14px; border-left-color:#2bb05c;}',
+    '.msg-root .rdjl-fila.rojo{border-left-color:#ff5a5f;}',
+    '.msg-root .rdjl-fila .msg-fij-t{display:flex; align-items:center; gap:5px; color:var(--wa-text); letter-spacing:.02em;}',
+    '.msg-root .rdjl-fila.rojo .msg-fij-t{color:var(--wa-red);}',
+    '.msg-root .rdjl-fila .msg-fij-t .rdtj-i{flex:0 0 15px; width:15px; height:15px;}',
+    '.msg-root .rdjl-fila .msg-fij-x{display:flex; gap:12px; margin-top:2px; font-size:14.5px; color:var(--wa-sub);}',
+    '.msg-root .rdjl-fila .msg-fij-x b{font-weight:700; color:var(--wa-red);}',
+    '.msg-root .rdjl-pt{display:inline-block; width:8px; height:8px; margin:0 5px 1px 0; border-radius:50%; vertical-align:middle;}',
+    '.msg-root .rdjl-fila > .rdjl-ch{position:absolute; right:12px; top:50%; margin-top:-10px; width:20px; height:20px; color:var(--wa-sub);}',
+    '.msg-root .rdtj-tj.resalta{animation:msgResalta 1.2s ease;}',
+    '.msg-root .rdjl-mov{cursor:pointer;}',
+    '.msg-root .rdtj-cab b small{font:inherit; font-size:11px; opacity:.85;}',
+    '.msg-root .rdjl-velo{position:absolute; inset:0; z-index:44; display:flex; align-items:stretch; background:rgba(0,0,0,.32);}',
+    '.msg-root .rdjl-velo[hidden]{display:none;}',
+    '.msg-root .rdjl-velo .rdjl-hoja{max-height:none; height:calc(100% - 10px); margin-top:10px; display:flex; flex-direction:column; overflow:hidden; padding-bottom:calc(12px + env(safe-area-inset-bottom, 0px));}',
+    '.msg-root .rdjl-cuerpo{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; margin:0 -16px; padding:0 16px 6px;}',
+    '.msg-root .rdjl-sec{display:flex; align-items:center; gap:6px; margin:14px 2px 6px; font:700 12px -apple-system, sans-serif; letter-spacing:.05em; color:#6b6f76; text-transform:uppercase;}',
+    '.msg-root .rdjl-sec:first-child{margin-top:4px;}',
+    '.msg-root .rdjl-sec i{display:inline-block; width:8px; height:8px; border-radius:50%;}',
+    '.msg-root .rdjl-vacio{margin:24px 4px; color:#6b6f76; font:500 15px/1.4 -apple-system, sans-serif; text-align:center;}',
+    '.msg-root .rdjl-t{margin:0 0 8px; padding:10px 12px; border:1px solid #eceef1; border-radius:12px; background:#fff; cursor:pointer;}',
+    '.msg-root .rdjl-t.sin{border-color:#f4c7c5; box-shadow:inset 3px 0 0 #e3242b;}',
+    '.msg-root .rdjl-t-a{display:flex; align-items:center; gap:8px;}',
+    '.msg-root .rdjl-t-n{flex:1 1 auto; min-width:0; font:700 16px/1.2 "Avenir Next", -apple-system, sans-serif; color:#121212; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}',
+    '.msg-root .rdjl-t.can .rdjl-t-n{text-decoration:line-through; text-decoration-color:rgba(36,39,44,.45); color:#5f646b;}',
+    '.msg-root .rdjl-t-h{flex:0 0 auto; font:500 12.5px "Avenir Next", -apple-system, sans-serif; color:#8a8f96;}',
+    '.msg-root .rdjl-t-a .rdjl-ch{flex:0 0 18px; width:18px; height:18px; margin-right:-4px;}',
+    '.msg-root .rdjl-t-d{display:flex; align-items:center; gap:4px; margin-top:3px; font:500 13.5px/1.25 "Avenir Next", -apple-system, sans-serif; color:#5f646b; white-space:nowrap; overflow:hidden;}',
+    '.msg-root .rdjl-t-d .rdtj-i{flex:0 0 14px; width:14px; height:14px;}',
+    '.msg-root .rdjl-t-d span{overflow:hidden; text-overflow:ellipsis;}',
+    '.msg-root .rdjl-t .k4-chip.rojo{background:#fdecea; color:#b3261e;}',
+    '.msg-root .rdjl-t .k4-chip.gris{background:#f2f3f5; color:#5f646b;}',
+    '.msg-root .rdjl-t .k4-chip.verde{background:#eafaf0; color:#1f7a44;}',
+    '.msg-root .rdjl-t .k4-ya{margin:8px 0 0; padding:8px 0 0;}',
+    '.msg-root .rdjl-t .k4-ya small{display:block; margin-top:2px; color:#5f646b; font-weight:500; font-size:13px;}',
+    '.msg-root .rdjl-acc{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0 0;}',
+    '.msg-root .rdjl-acc button{display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; margin:0; padding:0 8px; border:1.5px solid rgba(0,0,0,.16); border-radius:12px; background:#fff; color:#121212; font:700 14.5px "Avenir Next", -apple-system, sans-serif; cursor:pointer;}',
+    '.msg-root .rdjl-acc button .rdtj-i{width:18px; height:18px; flex-basis:18px;}',
+    '.msg-root .rdjl-acc button.azul{border:0; background:#1f6fe5; color:#fff;}',
+    '.msg-root .rdjl-acc button.verde{border:0; background:linear-gradient(180deg,#2bb05c,#1f8a4c); color:#fff;}',
+    '.msg-root .rdjl-acc button.verdeb{border-color:#b9e2c8; color:#1f7a44; background:#f3fbf6;}',
+    '.msg-root .rdjl-acc button:disabled{opacity:.55;}',
+    '.msg-root .rdjl-conf{margin:10px 0 0; padding:10px 12px; border-radius:12px; background:#eaf2fe; cursor:default;}',
+    '.msg-root .rdjl-conf.verde{background:#eef6f1;}',
+    '.msg-root .rdjl-conf p{margin:0; font:500 14px/1.35 "Avenir Next", -apple-system, sans-serif; color:#24272c;}',
+    '.msg-root .rdjl-conf p + p{margin-top:6px; color:#3d4148;}',
+    '.msg-root .rdjl-err{margin:8px 0 0; padding:8px 10px; border-radius:10px; background:#fdecea; color:#b3261e; font:600 13.5px/1.35 "Avenir Next", -apple-system, sans-serif;}',
+    '.msg-root .rdjl-pie{flex:0 0 auto; margin:0 -16px; padding:8px 16px 0; border-top:1px solid #eceef1;}',
+    '.msg-root .rdjl-pie .rdtj-b2{margin:0;}'
+  ].join(''); document.head.appendChild(st); }catch(e){} })();
+  window.__rdjl = { lista: rdjlLista, estado: () => RDJL, traer: rdjlTraer, abrir: rdjlAbrir };   // para las pruebas
   window.__rdtj = { html: rdtjHtml, sacar: rdtjSacar, estado: () => RDTJ, parecido: rdtjParecido, parHtml: rdtjParHtml, sugClientes: rdtjSugClientes };   // para las pruebas
   /*RD-MAPA:INICIO*/
   // ===================== (27-nov-2026, agente Faro) MAPA DE TRABAJOS — PROPUESTA B (la escogió el dueño el 27-nov) =====================
@@ -128301,6 +128590,7 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     // (31 oct, fr-09) la barra de fijados bajo la cabecera, siempre a la vista; tocar uno lleva al mensaje
     const tira = root.querySelector('.msg-fijados');
     if(tira){ tira.hidden = !fijados.length; tira.innerHTML = fijados.length ? fijados.map(m => '<button type="button" class="msg-fij-fila" data-msg-ir="' + esc(m.id) + '"><span class="msg-fij-t">📌 Fijado</span><span class="msg-fij-x">' + esc(msgResumen(m)) + '</span></button>').join('') : ''; }
+    try{ if(typeof rdjlFila === 'function') rdjlFila(); }catch(e){}   // (R815) la fila «Trabajos» bajo la cabecera
     let html = '', dia = '', de = null;
     const lbtaOc = typeof lbtaRefsOcultas === 'function' ? lbtaRefsOcultas() : null;   // (R540) lo de las respuestas de la tarjeta A va DENTRO de la tarjeta
     for(const m of ms){
