@@ -25493,7 +25493,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R813';
+  const APP_BUILD = '2026-12-28-R814';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -109784,6 +109784,7 @@ function lumiIncompleteSpeechReply(text){
     for(const x of rs){ const a = rdtjAdj(x, 'trabajo_r'), k = msgKeyDe(x);
       if(a.r === 'cancelado'){ cancelado = x; continue; }   // (R737) Cancelar trabajo: fue un error
       if(a.r === 'cerrar'){ cerrado = x; continue; }
+      if(a.r === 'reabierto'){ cerrado = null; continue; }   // (R813) «Volver a abrir» deshace el «cerrar» de antes (la nube además lo borra); no es la respuesta de nadie
       const p = por.get(k) || { k, nombre: x.de_nombre, va: false, no: false, motivo: '', llega: '', avisado: false, grupo: '' };
       if(a.r === 'voy'){ p.va = true; p.no = false; if(a.grupo) p.grupo = a.grupo; if(a.grupo_id) p.grupo_id = a.grupo_id; }
       if(a.r === 'no'){ p.no = true; p.va = false; p.motivo = a.motivo || ''; }
@@ -109803,6 +109804,35 @@ function lumiIncompleteSpeechReply(text){
     if(d.ok) rdtgMeter(d.filas); else rdtgAviso(d.motivo === 'no_permiso' ? rdtjEs('Solo el manager puede cancelar un trabajo.', 'Only the manager can cancel a job.') : rdtgQueDijo(x));
     try{ msgPintarChat(); }catch(e){}
     if(!x.red) try{ rdtgRefrescar(); }catch(e){}
+  }
+  // (R813, 28-dic) QUIÉN LA CERRÓ Y POR QUÉ, y VOLVER A ABRIR. La tarjeta de Andrew Leo decía «El manager cerró este trabajo» y el dueño
+  // nunca la cerró: la cerró Lumi (con la sesión del dueño) porque escribieron que esperaran. Ahora la tarjeta cerrada dice quién
+  // («Lo cerró Lumi · dijeron que esperara» o «Lo cerró Vero»), la hora y, si Lumi la manda, la frase que lo causó (cita / quien).
+  // «Volver a abrir» (solo el manager; la nube decide: trabajo_reabrir de fr-77): borra el «cerrar», la toma queda abierta otra vez y
+  // manda «Se volvió a abrir el trabajo de X.». Sin fr-77 en la nube: un aviso y no cambia nada (no hay camino viejo).
+  function rdtjCerroHtml(x, conCita){
+    const a = (x && rdtjAdj(x, 'trabajo_r')) || {}, hc = x ? new Date(x.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    const porque = a.motivo === 'pausa' ? rdtjEs('dijeron que esperara', 'they said to wait') : a.motivo === 'cancelado' ? rdtjEs('dijeron que se canceló', 'they said it was cancelled') : '';
+    const quien = a.por === 'lumi' ? 'Lumi' : (x && String(x.de_nombre || '').trim()) ? rdtjNombreCorto(x.de_nombre) : '';
+    const cita = String(a.cita || '').replace(/\s+/g, ' ').trim().slice(0, 140), dijo = String(a.quien || '').trim();
+    const linea = quien ? rdtjEs('Lo cerró ', 'Closed by ') + '<b data-no-idioma>' + esc(quien) + '</b>' + (porque ? ' · ' + porque : '') : rdtjEs('El manager cerró este trabajo', 'The manager closed this job');
+    return '<span>' + linea + (hc ? '<small>' + esc(hc) + '</small>' : '')
+      + (conCita && cita ? '<small class="k4-cita" data-no-idioma>' + (dijo ? esc(dijo) + ': ' : '') + '“' + esc(cita) + '”</small>' : '') + '</span>';
+  }
+  async function rdtjReabrir(card){
+    const b = MSG.root && MSG.root.querySelector('[data-msg-id="' + card.id + '"] .k4-anular-b .si'); if(b) b.disabled = true;
+    const x = await rdtgRpc('trabajo_reabrir', { p_card: card.id }), d = x.data || {};
+    if(x.falta) rdtgAviso(rdtjEs('Falta actualizar la nube para volver a abrir trabajos. No se cambió nada.', 'The cloud needs an update to reopen jobs. Nothing changed.'));
+    else if(d.ok){
+      const ya = new Set(Array.isArray(d.borrados) ? d.borrados : []), at = new Date().toISOString();
+      MSG.lista.forEach(m => { if(m && ya.has(m.id) && !m.borrado_at) m.borrado_at = at; });   // sin esperar la lista completa: el «cerrar» ya no cuenta
+      rdtgMeter(d.filas);
+    } else rdtgAviso(d.motivo === 'no_permiso' ? rdtjEs('Solo el manager puede volver a abrir un trabajo.', 'Only the manager can reopen a job.')
+      : d.motivo === 'cancelado' ? rdtjEs('Este trabajo se canceló: no se puede volver a abrir.', 'This job was cancelled: it can\'t be reopened.')
+      : d.motivo === 'no_cerrado' ? rdtjEs('Este trabajo ya está abierto.', 'This job is already open.')
+      : d.motivo === 'no_existe' ? rdtjEs('Este trabajo ya no existe.', 'This job no longer exists.') : rdtgQueDijo(x));
+    try{ msgPintarChat(); }catch(e){}
+    if(!x.red && !x.falta) try{ rdtgRefrescar(); }catch(e){}
   }
   async function rdtjResponder(card, r, extra){
     if(r === 'no' && await rdtgNo(card, extra)) return null;   // (27-nov, Faro r2) con turnos: No puedo = trabajo_despacho_no
@@ -109949,6 +109979,7 @@ function lumiIncompleteSpeechReply(text){
   }
   // la tarjeta (NUEVO TRABAJO o TRABAJO TOMADO), con lo de cada quien
   (function(){ try{ if(document.getElementById('rdtjR737')) return; const st = document.createElement('style'); st.id = 'rdtjR737'; st.textContent = '.msg-root .rdtj-tj.anulado .rdtj-cab{background:#8a8f98;}.msg-root .rdtj-tj.anulado .rdtj-n,.msg-root .rdtj-tj.anulado .k4-dir span{text-decoration:line-through;text-decoration-color:rgba(36,39,44,.45);}.k4-ya.k4-anul,.rdtj-hecho.k4-anul{color:#b3261e;font-weight:600;}.k4-ya.k4-anul small{display:block;margin-top:2px;color:#5f646b;font-weight:500;font-size:13px;}.k4-jefe{display:flex;justify-content:flex-end;gap:4px;margin:-4px 6px 6px;}.k4-jefe .k4-cerrar{display:inline-flex;align-items:center;margin:0;min-height:44px;padding:0 10px;}.k4-jefe .k4-cerrar-g{color:#5f646b;font-weight:500;}.k4-anular{margin:0 12px 12px;padding:10px 12px;border-radius:12px;background:#fdecea;}.k4-anular p{margin:0 0 10px;font:500 14px/1.3 "Avenir Next",-apple-system,sans-serif;color:#24272c;}.k4-anular-b{display:flex;gap:8px;justify-content:flex-end;}.k4-anular-b button{min-height:44px;padding:0 18px;border-radius:22px;border:1px solid #d6d9de;background:#fff;color:#24272c;font:600 15px "Avenir Next",-apple-system,sans-serif;cursor:pointer;}.k4-anular-b button.si{border:0;background:#b3261e;color:#fff;}'; document.head.appendChild(st); }catch(e){} })();   // (R737) cancelar trabajo
+  (function(){ try{ if(document.getElementById('rdtjR813')) return; const st = document.createElement('style'); st.id = 'rdtjR813'; st.textContent = '.k4-ya.k4-gris small,.rdtj-hecho small{display:block;margin-top:2px;color:#5f646b;font-weight:500;font-size:13px;}.k4-ya small.k4-cita{font-style:italic;color:#3d4148;}.k4-anular.k4-reabrir{background:#eef6f1;}.k4-reabrir .k4-anular-b button.si{background:#1f8a4c;}'; document.head.appendChild(st); }catch(e){} })();   // (R813) volver a abrir
   function rdtjTarjeta(m){
     // (2-dic-2026, R658, el dueño: «la tarjeta sale muy grande… solo Yo voy, y ya se cierra») LA TARJETA COMPACTA: el nombre, la dirección en
     // un renglón (tocarla abre el mapa: ya no hay «Cómo llegar»), etiquetas chicas (qué es, cuándo, Llamar), la nota en 2 renglones con «Ver más».
@@ -109992,7 +110023,7 @@ function lumiIncompleteSpeechReply(text){
     const llegaTxt = p => p.llega ? rdtjEs('llega ', 'arrives ') + esc(p.llega) : rdtjEs('falta la hora', 'no time yet');
     if(card && anul){ const hc = new Date(est.cancelado.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       h += '<div class="k4-ya k4-anul">' + rdtjSvg(RDTJ_SV.no, '#b3261e') + '<span>' + rdtjEs('El manager canceló este trabajo', 'The manager cancelled this job') + '<small>' + esc(hc) + ' · ' + rdtjEs('Nadie tiene que ir.', 'Nobody needs to go.') + '</small></span></div>'; }
-    else if(card && t && est.cerrado && !voy) h += '<div class="k4-ya k4-gris">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + '<span>' + rdtjEs('El manager cerró este trabajo', 'The manager closed this job') + '</span></div>';
+    else if(card && t && est.cerrado && !voy) h += '<div class="k4-ya k4-gris">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + rdtjCerroHtml(est.cerrado, true) + '</div>';   // (R813) quién y por qué
     else if(card && t && otro && !voy){
       const mas = est.van.length - 1;
       h += ya(otro, '<b data-no-idioma>' + esc(rdtjNombreCorto(otro.nombre)) + '</b>' + (mas > 0 ? rdtjEs(' y ', ' and ') + mas + rdtjEs(' más', ' more') : '') + ' ' + rdtjEs('va', 'is going') + ' · ' + llegaTxt(otro));
@@ -110010,24 +110041,32 @@ function lumiIncompleteSpeechReply(text){
           + (tel ? '<a class="k4-avisar" href="' + esc(rdtjSmsHref(tel, msj)) + '">' + rdtjSvg(RDTJ_SV.sms, '#fff') + rdtjEs('Avisar', 'Text') + '</a>' : '')
           + '<button type="button" data-rdtj-avisado="' + esc(card.id) + '">' + rdtjEs('Ya le avisé', 'Already told') + '</button></div></div>';
       } else h += ya({ k: yo, nombre: msgMiNombre ? msgMiNombre() : '' }, rdtjEs('Llegas ', 'You arrive ') + esc(mia.llega) + ' · ' + rdtjEs('cliente avisado', 'client told'));
-    } else if(card && voy && est.cerrado && !anul) h += '<div class="k4-ya k4-gris">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + '<span>' + rdtjEs('El manager cerró este trabajo', 'The manager closed this job') + '</span></div>';
+    } else if(card && voy && est.cerrado && !anul) h += '<div class="k4-ya k4-gris">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + rdtjCerroHtml(est.cerrado, true) + '</div>';   // (R813)
     const empT = !!(card && t && jefe && !anul && rdtjEmpezo(card.id));   // (R738) (R740) ya empezaron: gris + «Quitar de todos modos»
-    if(empT && RDTJ.anular !== card.id) h += '<div class="k4-ya k4-gris k4-empezo">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + '<span>' + rdtjEs('Ya empezaron en esta casa', 'Already started at this house') + '</span></div>'
-      + '<div class="k4-jefe"><button type="button" class="k4-cerrar k4-igual" data-rdtj-anular="' + esc(card.id) + '">' + rdtjEs('Quitar de todos modos', 'Remove anyway') + '</button></div>';
+    // (R813) cerrada (no cancelada) y es el manager: «Volver a abrir», al lado de «Cancelar trabajo», con su Sí / No como Cancelar
+    const reab = !!(card && t && jefe && !anul && est.cerrado);
+    const reabB = reab ? '<button type="button" class="k4-cerrar k4-cerrar-g" data-rdtj-reabrir="' + esc(card.id) + '">' + rdtjEs('Volver a abrir', 'Reopen') + '</button>' : '';
+    if(reab && RDTJ.reabrir === card.id && RDTJ.anular !== card.id){
+      const quien = [...new Set(est.van.map(p => rdtjNombreCorto(p.nombre)).filter(Boolean))];
+      h += '<div class="k4-anular k4-reabrir"><p>' + rdtjEs('¿Volver a abrir el trabajo de ', 'Reopen the job at ') + '<b data-no-idioma>' + esc(dat.cliente || dat.direccion || '') + '</b>? '
+        + (quien.length ? rdtjEs('Sigue siendo de ', 'It stays with ') + '<b data-no-idioma>' + esc(quien.join(', ')) + '</b>.' : rdtjEs('Vuelve a salir para que alguien diga «Yo voy».', 'It goes out again so someone can say "I\'m going".')) + '</p>'
+        + '<div class="k4-anular-b"><button type="button" data-rdtj-reabrir-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="si" data-rdtj-reabrir-si="' + esc(card.id) + '">' + rdtjEs('Sí, abrir', 'Yes, reopen') + '</button></div></div>';
+    } else if(empT && RDTJ.anular !== card.id) h += '<div class="k4-ya k4-gris k4-empezo">' + rdtjSvg(RDTJ_SV.ok, '#5f646b') + '<span>' + rdtjEs('Ya empezaron en esta casa', 'Already started at this house') + '</span></div>'
+      + '<div class="k4-jefe">' + reabB + '<button type="button" class="k4-cerrar k4-igual" data-rdtj-anular="' + esc(card.id) + '">' + rdtjEs('Quitar de todos modos', 'Remove anyway') + '</button></div>';
     else if(card && t && jefe && !anul){   // (R737) el manager: Cancelar trabajo (fue un error) y, si nadie va todavía, Cerrar (ya no se ofrece)
       if(RDTJ.anular === card.id){
         const quien = [...new Set(est.van.map(p => rdtjNombreCorto(p.nombre)).filter(Boolean))];
         h += '<div class="k4-anular"><p>' + (empT ? '<b class="ojo">' + rdtjEs('Ya empezaron ahí.', 'They already started there.') + '</b> ' : '') + rdtjEs('¿Cancelar el trabajo de ', 'Cancel the job at ') + '<b data-no-idioma>' + esc(dat.cliente || dat.direccion || '') + '</b>? ' + rdtjEs('Se quita del mapa', 'It comes off the map')
           + (quien.length ? rdtjEs(' y le avisa a ', ' and tells ') + '<b data-no-idioma>' + esc(quien.join(', ')) + '</b>' + rdtjEs(' que no vaya.', ' not to go.') : '.') + '</p>'
           + '<div class="k4-anular-b"><button type="button" data-rdtj-anular-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="si" data-rdtj-anular-si="' + esc(card.id) + '">' + rdtjEs('Sí, cancelar', 'Yes, cancel') + '</button></div></div>';
-      } else h += '<div class="k4-jefe"><button type="button" class="k4-cerrar k4-anul-b" data-rdtj-anular="' + esc(card.id) + '">' + rdtjEs('Cancelar trabajo', 'Cancel job') + '</button>'
+      } else h += '<div class="k4-jefe">' + reabB + '<button type="button" class="k4-cerrar k4-anul-b" data-rdtj-anular="' + esc(card.id) + '">' + rdtjEs('Cancelar trabajo', 'Cancel job') + '</button>'
         + (!est.cerrado && !est.van.length && !otro && !tom ? '<button type="button" class="k4-cerrar k4-cerrar-g" data-rdtj-cerrar="' + esc(card.id) + '">' + rdtjEs('Cerrar', 'Close') + '</button>' : '') + '</div>';
     }
     return h + '</div>';
   }
   // en la plática: la tarjeta en su lugar, y cada respuesta como una línea al centro
   function rdtjHtml(m){
-    if(!m || m.borrado_at) return '';
+    if(!m || (m.borrado_at && (rdtjAdj(m, 'trabajo_r') || {}).r !== 'cerrar')) return '';   // (R813) el «cerrar» que deshizo «Volver a abrir» queda como historia
     try{ const x = rdtgHtml(m); if(x !== null) return x; }catch(e){}   // (27-nov, Faro) la oferta, en fila, ya no vas, nadie lo tomó
     if(rdtjAdj(m, 'trabajo') || rdtjAdj(m, 'trabajo_tomado')) return rdtjTarjeta(m);
     if(rdtjAdj(m, 'trabajo_rec')) return rdtrHtml(m);   // (R155) el recordatorio de los 5 minutos
@@ -110064,9 +110103,12 @@ function lumiIncompleteSpeechReply(text){
     if((b = t.closest('[data-rdtj-otra]'))){ const c = card(b.dataset.rdtjOtra); if(!c) return; const i = document.createElement('input'); i.type = 'time'; i.style.cssText = 'position:fixed;left:-100px;top:0;opacity:0'; document.body.appendChild(i);
       i.addEventListener('change', () => { if(i.value){ const [hh, mm] = i.value.split(':').map(Number), x = new Date(); x.setHours(hh, mm, 0, 0); rdtjResponder(c, 'llega', { hora: rdtjHora12(x) }); } i.remove(); }, { once: true }); try{ i.showPicker ? i.showPicker() : i.focus(); }catch(er){ i.focus(); } return; }
     if((b = t.closest('[data-rdtj-avisado]'))){ const c = card(b.dataset.rdtjAvisado); if(c) rdtjResponder(c, 'avisado'); return; }
-    if((b = t.closest('[data-rdtj-anular]'))){ RDTJ.anular = b.dataset.rdtjAnular; msgPintarChat(); return; }   // (R737)
+    if((b = t.closest('[data-rdtj-anular]'))){ RDTJ.anular = b.dataset.rdtjAnular; RDTJ.reabrir = null; msgPintarChat(); return; }   // (R737)
     if(t.closest('[data-rdtj-anular-no]')){ RDTJ.anular = null; msgPintarChat(); return; }
     if((b = t.closest('[data-rdtj-anular-si]'))){ const c = card(b.dataset.rdtjAnularSi); RDTJ.anular = null; if(c) rdtjCancelar(c); else msgPintarChat(); return; }
+    if((b = t.closest('[data-rdtj-reabrir]'))){ RDTJ.reabrir = b.dataset.rdtjReabrir; RDTJ.anular = null; msgPintarChat(); return; }   // (R813)
+    if(t.closest('[data-rdtj-reabrir-no]')){ RDTJ.reabrir = null; msgPintarChat(); return; }
+    if((b = t.closest('[data-rdtj-reabrir-si]'))){ const c = card(b.dataset.rdtjReabrirSi); RDTJ.reabrir = null; if(c) rdtjReabrir(c); else msgPintarChat(); return; }
     if((b = t.closest('[data-rdtj-cerrar]'))){ const c = card(b.dataset.rdtjCerrar); if(c && confirm(rdtjEs('¿Cerrar este trabajo? Ya nadie más podrá decir "Yo voy".', 'Close this job?'))) rdtjResponder(c, 'cerrar'); return; }
   }, true);
   document.addEventListener('input', e => {
@@ -120115,7 +120157,7 @@ function lumiIncompleteSpeechReply(text){
     // a quien va: los botones de siempre, aquí mismo
     const mio = a.quien_k === MSG.yo, cerrado = est && est.cerrado;
     if(est && est.cancelado) h += '<div class="rdtj-hecho k4-anul">' + rdtjSvg(RDTJ_SV.no, '#b3261e') + rdtjEs('Se canceló este trabajo. No tienes que ir.', 'This job was cancelled. You don\'t need to go.') + '</div>';
-    else if(cerrado) h += '<div class="rdtj-hecho">' + rdtjSvg(RDTJ_SV.ok, '#1f8a4c') + rdtjEs('El manager cerró este trabajo', 'The manager closed this job') + '</div>';
+    else if(cerrado) h += '<div class="rdtj-hecho">' + rdtjSvg(RDTJ_SV.ok, '#1f8a4c') + rdtjCerroHtml(est.cerrado, false) + '</div>';   // (R813) quién la cerró
     else if(mio && card && p && p.va){
       if(!p.llega) h += '<div class="rdtj-mio"><div class="rdtj-horas">' + [[15, 'En 15 min', 'In 15 min'], [30, 'En 30 min', 'In 30 min'], [60, 'En 1 hora', 'In 1 hour']].map(x => '<button type="button" data-rdtj-llega="' + x[0] + '" data-rdtj-card="' + esc(card.id) + '">' + rdtjEs(x[1], x[2]) + '</button>').join('') + '<button type="button" data-rdtj-otra="' + esc(card.id) + '">' + rdtjEs('Otra hora', 'Other time') + '</button></div></div>';
       else if(!p.avisado){
