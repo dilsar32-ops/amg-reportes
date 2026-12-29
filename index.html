@@ -21780,7 +21780,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     if(enviar && window.laborRotuloEnviar) window.laborRotuloEnviar(enviar);   // (R581) manager: Guardar cambios
     const ccNav = bar.querySelector('[data-cc-nav]');
     if(ccNav){
-      const hay = (typeof ccDisponible !== 'function') || ccDisponible();
+      const hay = true;   // (R822) CompanyCam en todos lados (la web manda por la nube)
       ccNav.hidden = !last || !hay;
     }
     const visG = bar.querySelector('[data-vis-guardar]');
@@ -25512,7 +25512,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R821';
+  const APP_BUILD = '2026-12-28-R822';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -54404,7 +54404,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         hideOverlay();
       }
       b.disabled = false;
-      if(!pdf || !(pdf.fotos || []).length){
+      if(fpDisco() && (!pdf || !(pdf.fotos || []).length)){   // (R822) en la web las hojas se arman al mandar (ccFuenteMedidas)
         alert('No se pudo armar el PDF, así que no hay hojas que mandar.\n\nRevise el espacio del teléfono y toque Guardar otra vez.');
         return;
       }
@@ -54432,6 +54432,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // de mandarlo se guarda en el telefono: medidas-pdf/<id del trabajo>/<nombre>.pdf
     // (carpeta de datos de la app, la misma de los planos). No va a la nube:
     // pesa, y el trabajo (lo que se edita) ya se sube aparte.
+    window.medHacerPdfWeb = () => medHacerPdf();   // (R822) la web arma las hojas en el momento para CompanyCam
     function medHacerPdf(){
       return new Promise((resolve, reject) => {
         setTimeout(() => {
@@ -54487,7 +54488,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     function medPantallaGuardado(t, pdf){
       if(typeof rdEsRd === 'function' && rdEsRd() && medEnTrabajo()){   // (R132) RD: el aviso de la app y se queda en Medidas
         const en = idiEn(), fotos0 = pdf ? 0 : ((typeof xPhotos !== 'undefined' && xPhotos) ? xPhotos.length : 0);
-        const conCc0 = !!(pdf && (pdf.fotos || []).length && typeof ccDisponible === 'function' && ccDisponible());
+        const conCc0 = !!(pdf && (pdf.fotos || []).length && typeof ccDisponible === 'function' && ccDisponible()) || !fpDisco();   // (R822) web: hojas al mandar
         const bot = [{ q: 'ok', t: en ? 'Done' : 'Listo', c: conCc0 ? 'vh-seguir' : 'vh-si' }];
         if(conCc0) bot.unshift({ q: 'cc', t: en ? 'Send to CompanyCam' : 'Mandar a CompanyCam', c: 'vh-si' });
         const txt = [en ? 'It stays in Saved measurements.' : 'Queda en Medidas guardadas.'].concat(fotos0 ? [en ? 'Photos only go in the PDF.' : 'Las fotos salen solo en el PDF.'] : []).join(' ');
@@ -54510,7 +54511,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const fotos = pdf ? 0 : ((typeof xPhotos !== 'undefined' && xPhotos) ? xPhotos.length : 0);
       // ENVIAR A COMPANYCAM (15 sep 2026): con el PDF guardado, se puede mandar
       // de una vez al proyecto del cliente (las hojas y las fotos de la pantalla).
-      const conCc = !!(pdf && (pdf.fotos || []).length && typeof ccDisponible === 'function' && ccDisponible());
+      const conCc = !!(pdf && (pdf.fotos || []).length && typeof ccDisponible === 'function' && ccDisponible()) || !fpDisco();   // (R822) web: hojas al mandar
       const nube = (pdf ? ', con su PDF,' : '') + (nubeYo() ? ' y se sube a la nube' : '');
       // (20-oct, botones que sobran) CON UN TRABAJO ABIERTO NO SE EMPIEZA OTRO. Antes la hoja se limpiaba sola a una hoja en
       // blanco ("Empezando un trabajo nuevo…") con el trabajo todavía abierto en Plano y Medidas. Ahora: "◀ Volver al trabajo"
@@ -85349,6 +85350,21 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Guardadas) y las fotos que se tomaron, si todavia estan en la pantalla.
   function ccFuenteMedidas(t, sueltas){
     return { cliente: { nombre: String(t.cliente || '').trim(), direccion: String(t.dir || '').trim() }, fotos: async () => {
+      // (R822) EN LA WEB no hay hojas en el disco: se arman ahora de la hoja que está en pantalla (es la del trabajo
+      // que se acaba de guardar: este envío solo sale del botón de mandar o de la pantalla verde de Guardado).
+      if(!fpDisco()){
+        if(typeof window.medHacerPdfWeb !== 'function') throw new Error('no se pudieron armar las hojas');
+        const hecho = await window.medHacerPdfWeb();
+        const hojasW = (hecho && hecho.imagenes) || [];
+        if(!hojasW.length) throw new Error('no se pudieron armar las hojas');
+        const cuandoW = new Date(t.at || Date.now()).toISOString(), seccionW = CC_SECCION.measurements;
+        const nivelesW = (typeof medNivelesDeTrabajo === 'function' ? medNivelesDeTrabajo(t) : []) || [];
+        const tituloW = seccionW + (nivelesW.length ? ' - ' + nivelesW.join(', ') : '');
+        const itemsW = hojasW.map((d, k) => ({ dataUrl: d, descripcion: ccNombrar(tituloW, k, hojasW.length), tags: [CC_TAG, seccionW].concat(nivelesW.slice(0, 3)), capturada: cuandoW }));
+        const fotosW = (sueltas || []).slice();
+        for(let k = 0; k < fotosW.length; k++) itemsW.push({ dataUrl: await ccAJpeg(fotosW[k].dataUrl), descripcion: seccionW + ' - photo ' + (k + 1), tags: [CC_TAG, seccionW, 'Photo'], capturada: cuandoW });
+        return { items: itemsW, firma: ccHash(t.id + '|web|' + hojasW.map(h => ccHash(h)).join(',') + '|' + fotosW.map(p => ccHash(p.dataUrl)).join(',')) };
+      }
       const pdfAlDia = medPdfAlDia(t) && (t.pdf.fotos || []).length;
       if(!pdfAlDia) throw new Error('el PDF de ese trabajo no está al día: toque Editar y Guardar para rehacerlo');
       const cuando = new Date(t.at || Date.now()).toISOString(), seccion = CC_SECCION.measurements;
@@ -85837,7 +85853,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // Siguen en la pagina porque son los que de verdad mandan — el de la barra
   // les pasa el clic. Sin esta guarda ccMostrarBotones los volvia a ensenar en
   // el telefono, que es justo donde CompanyCam SI esta disponible.
-  function ccMostrarBotones(){ document.querySelectorAll('[data-cc], [data-med-cc], .cc-solo-app').forEach(b => { b.hidden = b.hasAttribute('data-sombra') ? true : !ccDisponible(); }); if(typeof paintDock === 'function') Object.keys(FLOWS).forEach(t => paintDock(t)); }
+  function ccMostrarBotones(){ document.querySelectorAll('[data-cc], [data-med-cc], .cc-solo-app').forEach(b => { b.hidden = b.hasAttribute('data-sombra');   /* (R822) CompanyCam en todos lados: ya no se esconde en la web */ }); if(typeof paintDock === 'function') Object.keys(FLOWS).forEach(t => paintDock(t)); }
 
   // ============ CONTENIDOS: LAS COSAS DEL CLIENTE, UNA POR UNA (10 oct 2026) ============
   //
@@ -86584,7 +86600,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   async function ctEscogerProyecto(){
     const t = ctActual(); if(!t || t.estado !== 'abierto') return;
-    if(typeof ccDisponible !== 'function' || !ccDisponible()){ alert('Escoger el proyecto de CompanyCam funciona en la app del teléfono.'); return; }
+    // (R822) también en la web: buscar y escoger solo llama a la nube.
     if(!signedIn()){ alert('Inicie sesión en la app.'); return; }
     const cliente = { nombre: String(($('#ct-client') || {}).value || '').trim(), direccion: String(($('#ct-address') || {}).value || '').trim(), telefono: telLimpio(($('#ct-phone') || {}).value) };
     if(!cliente.nombre && !cliente.direccion){ alert('Escriba primero el nombre del cliente o la dirección.'); return; }
