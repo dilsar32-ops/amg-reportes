@@ -25512,7 +25512,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R825';
+  const APP_BUILD = '2026-12-28-R826';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -114692,7 +114692,27 @@ function lumiIncompleteSpeechReply(text){
     const en = new Set(); RE.forEach(r => (r.ws || []).forEach(w => en.add(w.k)));
     // (SIM-7) el dueño de hoy de una casa sin ruta: el trabajo nuevo, quien lo tomó; lo demás, la ruta mandada hoy donde cabe con menos millas
     // (persona -> su id, grupo -> 'g:<id>'); sin rutas mandadas hoy, el último que fue (rdmtDuenoDe)
-    const rdmtDuenoHoy = (w, hoy, RE) => { if(!w || w.tipo === 'nuevo') return rdmtDuenoDe(w, hoy);
+    // (R825, el dueño: «está el team Anderson, el de Haroldo, el de Samuel y el de Vero; ya se sabe a qué trabajos fue quién: esa es la ruta de hoy»)
+    // UNA RUTA POR EQUIPO: el trabajo tomado va al equipo («Team …») con que se tomó (o al que dirige quien lo tomó, la regla de «Yo voy» R812);
+    // la casa de días antes, al equipo de quien fue. El manager (está en todos) no se lleva las casas de los equipos.
+    const EQ = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).filter(g => g && g.id && /^\s*team\b/i.test(String(g.nombre || '')));
+    let jefeId = ''; try{ jefeId = rdmtSoyJefe() && typeof SES !== 'undefined' && SES ? String(SES.user_id || '') : ''; }catch(e){}
+    const encDe = g => { try{ return typeof rdgeDe === 'function' ? String(rdgeDe(g) || '') : ''; }catch(e){ return ''; } };
+    const eqDe = uid => EQ.filter(g => (g.miembros || []).some(m => m && String(m.user_id || '') === uid));
+    const tomaHoy = new Map(); (ts || []).forEach(w => { const v = w && w.tipo === 'nuevo' && w.va; if(v && v.user_id && v.grupo_id && EQ.some(g => String(g.id) === String(v.grupo_id))) tomaHoy.set(String(v.user_id), String(v.grupo_id)); });
+    const equipoDe = uid => { uid = String(uid || ''); if(!uid || uid === jefeId) return ''; const mios = eqDe(uid); if(!mios.length) return '';
+      const enc = mios.filter(g => encDe(g) === uid); if(enc.length === 1) return String(enc[0].id);
+      const t = tomaHoy.get(uid); if(t && mios.some(g => String(g.id) === t)) return t;
+      return mios.length === 1 ? String(mios[0].id) : ''; };
+    const directaHoy = uid => !!uid && (RE || []).some(r => r && r.enviada && !/^auto:/.test(String(r.enviada)) && !(typeof RDMT_LO !== 'undefined' && RDMT_LO.sigue && RDMT_LO.sigue.has(String(r.id))) && [r.key].concat(r.otros || []).includes('c:' + uid));   // el manager le mandó HOY una ruta a esa persona: esa manda
+    const aEquipo = (w, id) => { try{ if(w && w.tipo === 'nuevo' && w.va){ const v = w.va, gid = String(v.grupo_id || ''), uid = String(v.user_id || ''); if(directaHoy(uid)) return id;
+        const e = uid && uid !== jefeId ? equipoDe(uid) : ''; if(e && EQ.some(g => String(g.id) === e && encDe(g) === uid)) return 'g:' + e;   // dirige un equipo: el suyo (R812)
+        if(gid && !/^l:/.test(gid) && EQ.some(g => String(g.id) === gid)) return 'g:' + gid;   // el equipo que se escogió
+        return e ? 'g:' + e : id; }
+      if(id && !/^g:/.test(String(id)) && !directaHoy(String(id))){ const e = equipoDe(id); if(e) return 'g:' + e; } }catch(e){}
+      return id; };
+    const rdmtDuenoHoy = (w, hoy, RE) => aEquipo(w, rdmtDuenoHoy0(w, hoy, RE));
+    const rdmtDuenoHoy0 = (w, hoy, RE) => { if(!w || w.tipo === 'nuevo') return rdmtDuenoDe(w, hoy);
       if(w.vaNuevo){ const dn = rdmtDuenoDe({ tipo: 'nuevo', va: w.vaNuevo }, hoy); if(dn) return dn; }   // (R744) el nuevo de esta casa: quien lo tomó
       if(w.grupoId && rdmtRecibe(w.grupoId) && ((d && (d.gruposTodos || d.grupos)) || []).some(g => g && g.id === w.grupoId)) return 'g:' + w.grupoId;   // (R744) la casa de un grupo de equipo: de ese grupo (su ruta, o una suya)
       let mejor = null;
@@ -114717,7 +114737,7 @@ function lumiIncompleteSpeechReply(text){
     const pers = new Map(((d && d.personas) || []).map(p => [String(p.id), p])), AP = {};
     const miembrosDe = gid => { try{ const g = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).find(y => y && String(y.id) === gid);
       return g ? (g.miembros || []).map(m => m && String(m.user_id || '')).filter(Boolean) : []; }catch(e){ return []; } };   // (R698)
-    por.forEach((ws, id0) => (/^g:/.test(id0) ? miembrosDe(id0.slice(2)) : [id0]).forEach(id => { try{ if(AP[id]){ AP[id].ps = AP[id].ps.concat(ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: 0 }))); return; }
+    por.forEach((ws, id0) => (/^g:/.test(id0) ? miembrosDe(id0.slice(2)).filter(u => !jefeId || u !== jefeId || ws.some(w => w && w.va && String(w.va.user_id || '') === jefeId)) /* (R825) */ : [id0]).forEach(id => { try{ if(AP[id]){ AP[id].ps = AP[id].ps.concat(ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: 0 }))); return; }
       const p0 = pers.get(id); AP[id] = { n: String((p0 && p0.n) || ''), ps: ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: w.tipo === 'activo' ? (+w.dia || 0) : 0 })) }; }catch(e){} }));
     if(rdmtSoyJefe()) RDMT.autoPlan = AP;   // (R674) a la nube con el plan del día: cada líder lee lo suyo (fr-66)
     por.forEach((ws, id) => {
@@ -114725,12 +114745,12 @@ function lumiIncompleteSpeechReply(text){
           const g = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).find(y => y && String(y.id) === o.id); return !!g && (g.miembros || []).some(m => m && String(m.user_id || '') === id); })
           || (!!x.gid && x.gid === 'l:' + id); }catch(e){ return false; } };
       const r = RE.find(x => x && (x.key === key || (x.otros || []).includes(key) || (esG && x.gid === id.slice(2)))) || (() => { const gT = new Set(ws.map(w => w && w.tipo === 'nuevo' && w.va && w.va.grupo_id && !/^l:/.test(String(w.va.grupo_id)) ? String(w.va.grupo_id) : '').filter(Boolean)), deSuToma = x => !gT.size || [x.key].concat(x.otros || []).some(k => { const o = rdmtDestObj(k); return !!o && o.t === 'g' && gT.has(String(o.id)); });   /* (R824, el dueño: «tomé trabajos con team samuel y el mapa los pone en la ruta de Anderson») el trabajo tomado va solo a la ruta del grupo con que se tomó; la ruta vieja de otro grupo donde también está (Team Anderson del 17-dic) ya no se lo lleva */ const c = RE.filter(x => x && x.enviada && !/^auto:/.test(String(x.enviada)) && deMiGrupo(x) && deSuToma(x)); return c.length === 1 ? c[0] : null; })()   /* (R818) solo si es de UN grupo con ruta: quien está en varios (el manager) lleva su ruta propia; antes caía en la primera (la de team anibal) */
-        || (esG ? RE.find(x => { if(!x || !x.enviada || /^auto:/.test(String(x.enviada))) return false; const o = rdmtDestObj(x.key); return !!o && o.t === 'c' && miembrosDe(id.slice(2)).includes(o.id); }) : null);   // (R744) el grupo sin ruta suya: la de uno de sus miembros
+        || (esG ? RE.find(x => { if(!x || !x.enviada || /^auto:/.test(String(x.enviada))) return false; const o = rdmtDestObj(x.key); return !!o && o.t === 'c' && o.id !== jefeId && !(typeof RDMT_LO !== 'undefined' && RDMT_LO.sigue && RDMT_LO.sigue.has(String(x.id))) /* (R825) no la ruta vieja de un miembro */ && miembrosDe(id.slice(2)).includes(o.id); }) : null);   // (R744) el grupo sin ruta suya: la de uno de sus miembros
       if(r){ ws.forEach(w => { const x = rdmtMejorLugar(r.rem || [], r.desde || RDMT.bodega, w); const i = x ? x.i : (r.rem || []).length;
         const pos = i < (r.rem || []).length ? r.ws.indexOf(r.rem[i]) : r.ws.length; if(!rdmtHecha(w, null)) r.rem.splice(i, 0, w); /* (R726) lo ya hecho no es «lo que falta» */ r.ws.splice(pos < 0 ? r.ws.length : pos, 0, w); });
         r.auto = (r.auto || 0) + ws.length; r.mi = rdmtLargo(RDMT.bodega, r.ws); return; }
       const p = pers.get(id), g0 = (ws[0].gente || []).find(x => x && String(x.id) === id);
-      const nombre = (esG && ws[0].va && ws[0].va.grupo_nombre) || (esG && (rdmtGrupoDe(d, id.slice(2)) || {}).nombre) /* (R744) */ || (p && p.n) || (g0 && g0.n) || (ws[0].va && ws[0].va.quien_nombre) || '';   // (R698) la del grupo: su nombre
+      const nombre = (esG && (EQ.find(g => String(g.id) === id.slice(2)) || {}).nombre) /* (R825) el nombre del equipo primero */ || (esG && ws[0].va && ws[0].va.grupo_nombre) || (esG && (rdmtGrupoDe(d, id.slice(2)) || {}).nombre) /* (R744) */ || (p && p.n) || (g0 && g0.n) || (ws[0].va && ws[0].va.quien_nombre) || '';   // (R698) la del grupo: su nombre
       const ord = rdmtOrdenCorto(RDMT.bodega, ws), t = Date.now();   // (R674) el orden más corto
       RE.push({ key, id: 'auto:' + id, at: t, at0: t, de: '', deId: '', nombre, paradas: [], cambio: null, firma: '', otros: [], nombres: [], gid: rdmtGidDe(d, key),
         ws: ord, rem: ord.filter(w => !rdmtHecha(w, null)), desde: rdmtDesdeDe(d, rdmtGidDe(d, key), RDMT.bodega), enviada: 'auto:' + id, auto: ord.length, sola: true, mi: rdmtLargo(RDMT.bodega, ord) });
@@ -119784,7 +119804,7 @@ function lumiIncompleteSpeechReply(text){
     const ver = !!(r && r.enviada && (r.ws || []).length && !RDMT.ven && rdmtModo() !== 'armar' && !RDMT.ir);
     if(!ver){ if(el) el.hidden = true; root.classList.remove('con-selb'); return; }
     if(!el){ el = document.createElement('div'); el.className = 'rdmt-selb'; el.setAttribute('role', 'toolbar'); root.appendChild(el); }
-    const nom = r.nombreFijo || (/^g:/.test(String(r.key || '')) ? r.nombre : rdmtCorto(r.nombre)) || r.nombre || '', key = esc(r.key), dis = RDMT.enviando ? ' disabled' : '';
+    const nom = r.nombreFijo || r.nombre /* (R825) el nombre completo, también de una persona */ || r.nombre || '', key = esc(r.key), dis = RDMT.enviando ? ' disabled' : '';
     const b = (at, ic, c, tx, cl) => '<button type="button" class="rdmt-selb-b' + (cl ? ' ' + cl : '') + '" ' + at + '="' + key + '"' + dis + '><span class="rdmt-selb-ic">' + rdmtSvg(ic, c) + '</span><span>' + esc(tx) + '</span></button>';
     const h = '<div class="rdmt-selb-t"><i style="background:' + esc(r.color || '#888') + '"></i><b data-no-idioma>' + esc(nom) + '</b><small>' + esc(rdmtParadasTxt(r.ws.length) + (r.mi ? ' · ' + rdmtMi(r.mi) : '')) + '</small>'
       + '<button type="button" class="rdmt-selb-x" data-rdmt-sbx aria-label="' + esc(rdmtT('Ver todas las rutas')) + '">' + rdmtSvg(RDMT_SV.x, '#3a3d42') + '</button></div><div class="rdmt-selb-bs">'
@@ -120205,7 +120225,7 @@ function lumiIncompleteSpeechReply(text){
         RDMT.rutaSel = RDMT.rutaSel === i ? -1 : i; RDMT.firma = ''; try{ rdmtPintar(); }catch(er){} }); }
     el.hidden = false; root.classList.add('con-quien');
     const h = RT.map((r, i) => { const n = (r.ws || []).length; if(!r || !n) return '';
-      const hechas = r.enviada ? Math.max(0, n - (r.rem || []).length) : 0, nom = r.enviada ? (r.nombreFijo || (/^g:/.test(String(r.key || '')) ? r.nombre : rdmtCorto(r.nombre)) || r.nombre || '') : rdmtT('Sin mandar');   // (R669) el grupo, completo
+      const hechas = r.enviada ? Math.max(0, n - (r.rem || []).length) : 0, nom = r.enviada ? (r.nombreFijo || r.nombre /* (R825) el nombre completo, también de una persona */ || r.nombre || '') : rdmtT('Sin mandar');   // (R669) el grupo, completo
       const ah = r.enviada && hechas < n ? rdmtAhorro(r) : 0, sub = r.enviada ? (hechas >= n ? '✓ ' : '') + rdmtF('{a} de {b}', { a: hechas, b: n }) : rdmtF('{n} casas', { n });
       return '<button type="button" class="rdmt-quien-b' + (r.enviada ? '' : ' sin') + (r.enviada && hechas >= n ? ' lista' : '') + (RDMT.rutaSel === i ? ' sel' : '') + (RDMT.rutaSel >= 0 && RDMT.rutaSel !== i ? ' otra' : '') + '" data-rdmt-quien="' + i + '"' + (r.enviada ? '' : ' data-rdmt-qmandar="' + esc(r.key) + '"') + '>'
         + '<i style="background:' + esc(r.color || '#888') + '"></i><span><b data-no-idioma>' + esc(nom) + '</b><small>' + esc(sub + (typeof rdmtQuienSigue === 'function' ? rdmtQuienSigue(r) : '')) + '</small>' + (ah ? '<em class="rdmt-quien-ah">' + esc(rdmtF('mejor orden −{n} mi', { n: ah })) + '</em>' : '') + '</span></button>'; }).join('');
