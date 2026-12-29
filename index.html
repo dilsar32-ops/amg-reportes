@@ -25512,7 +25512,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-28-R824';
+  const APP_BUILD = '2026-12-28-R825';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -43737,7 +43737,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const llave = fpLlaveDeAntes(data) + JSON.stringify(todos.concat(((data && data.rooms) || []).filter(r => r && r.deleted && (r.walls || []).length >= 3)).map(r => [(data.rooms || []).indexOf(r), r.deleted ? 1 : 0, r.level || 1, r.roomName || '', r._anillo ? (r._anillo.n || 'A') : '',
       (r.walls || []).map(w => w && w.start && w.end ? [pt(w.start), pt(w.end), w._removed ? 1 : 0, w._invisible ? 1 : 0, w._recorte ? [pt(w._recorte.start), pt(w._recorte.end)] : 0] : 0),
       ['doors', 'openings', 'windows'].map(k => (r[k] || []).map(o => o && o.position ? [pt(o.position), r2(o.widthFt), o._removed ? 1 : 0, o._kindOverride || ''] : 0)),
-      (r.objects || []).map(o => o && o.center ? [o.category || '', pt(o.center), o._hidden ? 1 : 0] : 0)]).concat([((data && data._spaceLabels) || []).map(q => q ? [q.level || 1, r2(q.x), r2(q.y)] : 0)]));
+      (r.objects || []).map(o => o && o.center ? [o.category || '', pt(o.center), o._hidden ? 1 : 0] : 0)]).concat([((data && data._spaceLabels) || []).map(q => q ? [q.level || 1, r2(q.x), r2(q.y), String(q.name || ''), q._byHand ? 1 : 0] : 0)]));
     // (Rincón 3) se guardan las 4 últimas (deshacer / rehacer no vuelve a buscar). Arrastrar una pared NO busca en cada cuadro: el
     // editor mueve el dibujo con un transform y solo dibuja de nuevo (y busca una vez) al soltar.
     const memo = fpClosetsSinDueno._memo || (fpClosetsSinDueno._memo = []);
@@ -43746,7 +43746,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     else { try{ lista = fpBuscarClosetsSinDueno(data, todos); }catch(e){ lista = []; } memo.unshift({ llave, lista }); if(memo.length > 4) memo.length = 4; }
     lista.forEach(c => {
       const room = (data.rooms || [])[c.ri]; if(!room) return;
-      const sa = { name: c.name, cx: c.cx, cy: c.cy, w: c.w, d: c.d, _suggested: true, conPuerta: true, _frente: true, _aparte: true, _fuera: true };
+      const sa = { name: c.name, cx: c.cx, cy: c.cy, w: c.w, d: c.d, _suggested: !c.rotulo, conPuerta: !c.rotulo, _frente: true, _aparte: true, _fuera: true };
+      if(c.rotulo) sa._rotulo = c.rotulo;   // (28-dic) el clóset que el técnico NOMBRÓ: lo dibuja su rótulo, con estas medidas (fpRinconDeRotulo)
       if(typeof fpRinconEjes !== 'undefined') fpRinconEjes.set(sa, { u: c.u, v: c.v });
       if(!out.has(room)) out.set(room, []);
       out.get(room).push(sa);
@@ -43815,7 +43816,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(o && o.position && !o._removed && o._kindOverride !== 'window') puertas.push({ p: o.position, r });
       })));
       const anclas = enBusca.map(r => { try{ return floorplanLabelAnchor(r); }catch(e){ return null; } }).filter(Boolean)
-        .concat(((data && data._spaceLabels) || []).filter(q => q && (q.level || 1) === lvl).map(q => ({ x: +q.x, y: +q.y })));
+        .concat(((data && data._spaceLabels) || []).filter(q => q && (q.level || 1) === lvl).map(q => ({ x: +q.x, y: +q.y, sp: q })));
       const muebles = [];
       enBusca.forEach(r => (r.objects || []).forEach(o => { if(fpNoVaEnCloset(o)) muebles.push(o.center); }));
       // (Rincón 3) las ventanas del piso (las de cualquier cuarto, y la abertura que se marcó como ventana)
@@ -43861,12 +43862,36 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         let piso = false;
         for(let i = 0; i < 7 && !piso; i++) for(let j = 0; j < 7 && !piso; j++){ const q = { x: X0 + 0.35 + (W - 0.7) * i / 6, y: Y0 + 0.35 + (Dp - 0.7) * j / 6 }; if(enPiso(q)) piso = true; }
         if(piso) continue;                                                          // es piso de alguien
-        if(anclas.some(q => dentro(q, 0.2))) continue;                              // ya tiene nombre (un cuarto o un rótulo)
+        // (28-dic-2026, clóset de la esquina) EL CLÓSET QUE EL TÉCNICO NOMBRÓ. Dibujó las paredes de un clóset afuera del cuarto y le
+        // puso «Closet» con Nombres: el nombre quedaba como un letrero sin medida (un rótulo no es un cuarto) y esta regla se lo saltaba
+        // por traer nombre y por no tener puerta, así que su piso no salía en la tabla ni en el total. Regla de la casa: un espacio con
+        // nombre de clóset lleva SUS sq ft. Si lo único que hay adentro es UN rótulo puesto a mano con nombre de clóset, ese nombre es el
+        // dueño del espacio: es el clóset (con ese nombre) del cuarto al que da su boca (su puerta; sin puerta, el lado que comparte con
+        // el piso de UN solo cuarto) y cuenta aparte (_fuera: el cuarto no cambia y el total sube lo del clóset). Las medidas de siempre
+        // del rincón de un rótulo (fpRinconDelRotulo): de 1.5 a 12 ft de boca, 1.2 a 15 de fondo, 4 sq ft o más, menos de 45 % del cuarto.
+        const nombres = anclas.filter(q => dentro(q, 0.2));
+        const nombrado = nombres.length === 1 && nombres[0].sp && nombres[0].sp._byHand && /cl[oó]set/i.test(String(nombres[0].sp.name || '')) ? nombres[0].sp : null;
+        if(nombres.length && !nombrado) continue;                                   // ya tiene nombre (un cuarto o un rótulo)
         if(muebles.some(q => dentro(q, 0.1))) continue;                             // escalera, baño, cocina, lavandería...: no es clóset
         const suyas = puertas.map(x => { const ds = lados.map(([A, B]) => dS(x.p, A, B)), m = Math.min(...ds); return m <= 0.6 ? Object.assign({ lado: ds.indexOf(m) }, x) : null; }).filter(Boolean);
-        if(!suyas.length) continue;                                                 // sin puerta: no se entra
-        if(new Set(suyas.map(x => x.lado)).size !== 1) continue;                    // puertas en dos lados: es un paso
-        const [A, B] = lados[suyas[0].lado], boca = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, c = { x: (X0 + X1) / 2, y: (Y0 + Y1) / 2 };
+        if(!suyas.length && !nombrado) continue;                                    // sin puerta: no se entra
+        if(suyas.length && new Set(suyas.map(x => x.lado)).size !== 1) continue;   // puertas en dos lados: es un paso
+        let ladoBoca = suyas.length ? suyas[0].lado : -1;
+        if(ladoBoca < 0){   // (28-dic) el nombrado sin puerta: su boca es el lado más largo que da al piso de UN solo cuarto (todos sus lados así, del mismo)
+          const cc = { x: (X0 + X1) / 2, y: (Y0 + Y1) / 2 }, deLado = lados.map(([A, B]) => {
+            const L = Math.hypot(B.x - A.x, B.y - A.y), ux = (B.x - A.x) / L, uy = (B.y - A.y) / L; let nx2 = -uy, ny2 = ux;
+            if((cc.x - A.x) * nx2 + (cc.y - A.y) * ny2 > 0){ nx2 = -nx2; ny2 = -ny2; }
+            const cuenta = new Map(); let n = 0;
+            for(let i = 1; i <= 5; i++){ const t = L * i / 6, q = { x: A.x + ux * t + nx2 * 0.8, y: A.y + uy * t + ny2 * 0.8 }; n++;
+              pisos.forEach(o => { if(o.r && o.p && fpPointInPolygon(q, o.p)) cuenta.set(o.r, (cuenta.get(o.r) || 0) + 1); }); }
+            const [r, k] = [...cuenta.entries()].sort((x, y) => y[1] - x[1])[0] || [null, 0];
+            return { r: k >= 4 && cuenta.size === 1 ? r : null, mixto: cuenta.size > 1 || (k > 0 && k < 4), L };
+          });
+          const rs = new Set(deLado.filter(x => x.r).map(x => x.r));
+          if(rs.size !== 1 || deLado.some(x => x.mixto)) continue;
+          ladoBoca = deLado.reduce((m, x, i) => x.r && (m < 0 || x.L > deLado[m].L) ? i : m, -1);
+        }
+        const [A, B] = lados[ladoBoca], boca = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, c = { x: (X0 + X1) / 2, y: (Y0 + Y1) / 2 };
         const largo = Math.hypot(B.x - A.x, B.y - A.y), fondo = W * Dp / largo;
         const u = { x: (B.x - A.x) / largo, y: (B.y - A.y) / largo };
         let v = { x: -u.y, y: u.x }; if((c.x - boca.x) * v.x + (c.y - boca.y) * v.y < 0) v = { x: -v.x, y: -v.y };
@@ -43875,6 +43900,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         const R = duenos[0], pR = polyDe(R);
         if(!pR || R.deleted || /cl[oó]set/i.test(R.roomName || '')) continue;   // (Rincón 5) el de un cuarto quitado se va con él
         if(suyas.some(x => fpDistToPolygon(x.p, pR) > 0.6)) continue;               // la boca da también a otro cuarto
+        if(nombrado){   // (28-dic) el nombrado: las medidas del rincón de un rótulo
+          if(largo < 1.5 || largo > 12 || fondo < 1.2 || fondo > 15 || W * Dp < 4 || W * Dp >= 0.45 * fpPolygonAreaSqFt(pR)) continue;
+          res.push({ ri: (data.rooms || []).indexOf(R), name: String(nombrado.name).trim(), cx: r2(c.x), cy: r2(c.y), w: r2(largo), d: r2(fondo), u, v,
+            rotulo: { x: +nombrado.x, y: +nombrado.y, ux: Math.round(u.x * 1000) / 1000, uy: Math.round(u.y * 1000) / 1000 } });
+          continue;
+        }
         // (Rincón 3) 2 ft de fondo o más: el clóset sin dueño SUMA sq ft al total; uno más angosto es un ducto o un error del escáner
         if(fondo < 2 || !fpMideComoCloset(fondo, largo, W * Dp, fpPolygonAreaSqFt(pR) + W * Dp, true)) continue;   // su frente es pared (cubierto arriba)
         res.push({ ri: (data.rooms || []).indexOf(R), name: 'Closet', cx: r2(c.x), cy: r2(c.y), w: r2(largo), d: r2(fondo), u, v });
@@ -63043,6 +63074,234 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (13-nov-2026, Cara) Si el cuarto está en un plano que el motor conoce, el contorno sale de fpContornosDelNivel: el de siempre
   // (fpContornoDeCuarto con su piso ajeno) y encima las dos reglas del dueño del 13-nov (ver fpPisoSuelto). Se saca una vez para
   // todo el nivel y se guarda mientras nada del plano cambie (fpClaveContornos). Sin plano (un cuarto suelto, una copia) sale como siempre.
+  // (28-dic-2026, clóset de la esquina; revisión 2) EL CUARTO MEDIDO SIN SUS RAYAS DE MÁS. Un cuarto que con todas las reglas de
+  // siempre queda "needs review" a veces solo trae dos fallas de trazo que no cambian dónde está su piso, pero sí rompen el
+  // encadenado (que une paredes solo por sus puntas):
+  //  - la misma pared trazada dos veces (un pedazo encima de otro, en la misma línea): cuenta una vez, de punta a punta de las dos;
+  //  - la punta de una pared que se pasa de la esquina y no llega a nada (arrastrar la punta de la pared de arriba hasta la esquina
+  //    de afuera de un sótano: pasó por encima de la esquina del escalón y quedó suelta): se corta en la última junta que pasó.
+  // Con esas dos cosas quitadas, en una COPIA del nivel, el cuarto se vuelve a medir con las mismas reglas de siempre (las de R820,
+  // sin ninguna nueva) y solo si ahí imprime número se usa ese contorno; si no, sigue "needs review". Nada se adivina: es el mismo
+  // número que daría el plano con esas rayas borradas a mano. No mira marcas de "a mano" (_added, _movedByHand, _geomEdited).
+  // Y solo si esas paredes no se pueden leer de otra manera: encierran UN solo espacio (sin contar el piso de un cuarto que ya
+  // imprime) y es el mismo piso que midieron las reglas de siempre. Un clóset sin puerta, una división, una caja en una esquina o
+  // el espacio de al lado con sus paredes en la lista son dos lecturas (¿es suyo o no?): eso no se adivina, sigue "needs review".
+  // Y no se usa si: otro cuarto del nivel que ya imprimía cambiaría en la copia; una puerta o abertura del cuarto queda afuera de su
+  // piso; el escáner midió el cuarto (_apiProbe.floorAreasSqFt) y el piso sale fuera de 80-125 % de eso; el piso tapa más de 0.5 sq ft
+  // de otro cuarto (de los que imprimen o de otro arreglado así) o encierra una pared o una puerta de otro cuarto.
+  // Lo que la copia cerró con línea de la app (puentes) se reporta igual que siempre (gi): las medidas dicen cuánto es supuesto.
+  // El contorno así sacado no se congela como corte (fpAnilloDeContorno), salvo la pared que cierra un espacio NUEVO afuera de él.
+  var FP_ANILLO_PAREDES = new WeakMap();   // plano -> { clave, niveles: Map(nivel -> Map(cuarto -> { p, gi })) }
+  function fpAnilloDeSusParedes(room, d){
+    if(!room || !d || !Array.isArray(d.rooms) || typeof fpClaveContornos !== 'function' || typeof fpContornosDelNivel !== 'function') return null;
+    const clave = fpClaveContornos(d);
+    let c = FP_ANILLO_PAREDES.get(d);
+    if(!c || c.clave !== clave){ c = { clave, niveles: new Map() }; FP_ANILLO_PAREDES.set(d, c); }
+    const L = room.level || 1;
+    // (mientras se saca el nivel queda un mapa vacío: lo que pida un contorno a medio camino sale como siempre)
+    if(!c.niveles.has(L)){ c.niveles.set(L, new Map()); let m = new Map(); try{ m = fpAnillosLimpiosDelNivel(d, L); }catch(e){ m = new Map(); } c.niveles.set(L, m); }
+    return c.niveles.get(L).get(room) || null;
+  }
+  // "needs review" con las reglas de siempre: la misma cuenta de fpPisoPorRevisar (sin piso, o roto con duda o encime de 4 sq ft)
+  function fpRevisarConContorno(r, fin){
+    return !(fin && fin.length >= 3) || !!(r && r.gi && r.gi.roto && (fpContornoDudaSqFt(fin) >= 4 || fpContornoEncimadoSqFt(fin) >= 4));
+  }
+  // Las paredes del cuarto sin la pared repetida ni la punta que se pasa (copias; las del plano no se tocan). null = nada que quitar.
+  function fpParedesSinRayas(room){
+    const J = 0.05, D = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const usa = w => w && w.start && w.end && !w._ajena && !w._removed && !w._invisible && !w._cierre && !(w._studWall && !w._studPairId) && D(w.start, w.end) > J;
+    let ws = (room.walls || []).slice(), cambio = false;
+    const tramo = w => (typeof fpRecorteVigente === 'function' && fpRecorteVigente(w)) || w;
+    const libre = w => usa(w) && tramo(w) === w;   // la juntada con su tramo propio (_recorte) no se toca
+    const copia = (w, a, b) => Object.assign({}, w, { start: { x: a.x, y: a.y }, end: { x: b.x, y: b.y }, lengthFt: Math.round(D(a, b) * 100) / 100 });
+    // 1. la misma pared dos veces: dos tramos en la misma línea (1° y 0.05 ft) que se enciman más de 0.05 ft son una pared
+    for(let vuelta = 0; vuelta < 50; vuelta++){
+      let hecho = false;
+      for(let i = 0; i < ws.length && !hecho; i++) for(let j = 0; j < ws.length && !hecho; j++){
+        const p = ws[i], q = ws[j]; if(i === j || !libre(p) || !libre(q)) continue;
+        const Lp = D(p.start, p.end), Lq = D(q.start, q.end); if(Lq > Lp || (Lq === Lp && j < i)) continue;
+        const ux = (p.end.x - p.start.x) / Lp, uy = (p.end.y - p.start.y) / Lp;
+        const vx = (q.end.x - q.start.x) / Lq, vy = (q.end.y - q.start.y) / Lq;
+        if(Math.abs(ux * vy - uy * vx) > Math.sin(Math.PI / 180)) continue;
+        const lin = s => Math.abs((s.x - p.start.x) * uy - (s.y - p.start.y) * ux), t = s => (s.x - p.start.x) * ux + (s.y - p.start.y) * uy;
+        if(lin(q.start) > J || lin(q.end) > J) continue;
+        const a = Math.min(t(q.start), t(q.end)), b = Math.max(t(q.start), t(q.end));
+        if(Math.min(b, Lp) - Math.max(a, 0) <= J) continue;   // solo se tocan: dos paredes seguidas, no la misma dos veces
+        const t0 = Math.min(0, a), t1 = Math.max(Lp, b);
+        ws[i] = copia(p, { x: p.start.x + ux * t0, y: p.start.y + uy * t0 }, { x: p.start.x + ux * t1, y: p.start.y + uy * t1 });
+        ws.splice(j, 1); hecho = true; cambio = true;
+      }
+      if(!hecho) break;
+    }
+    // 2. la punta que se pasa: una punta suelta (ni toca otra punta ni descansa sobre otra pared) de una pared que, antes de
+    //    llegar a ella, pasó por una junta (la punta de otra pared sobre su línea, o otra pared que la cruza) se corta en esa junta.
+    //    (28-dic-2026, revisión 3) el cruce también es junta: en una esquina en X (las dos paredes se pasan de la esquina) el corte
+    //    iba hasta la pared del clóset de la esquina y el clóset perdía dos lados. Y solo se quita un pedazo que cuelga: si otra pared
+    //    pasa a menos de 0.3 ft de lo que se quitaría (lejos de la junta), no se corta (la duda se queda en "needs review").
+    for(let vuelta = 0; vuelta < 10; vuelta++){
+      let hecho = false;
+      const vivas = ws.filter(usa).map(w => ({ w, g: tramo(w) }));
+      const puntas = []; vivas.forEach(x => puntas.push({ w: x.w, p: x.g.start }, { w: x.w, p: x.g.end }));
+      const dSeg = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+      const suelta = (w, p) => !puntas.some(o => o.w !== w && D(o.p, p) <= J) && !vivas.some(x => x.w !== w && dSeg(p, x.g.start, x.g.end) <= J);
+      // donde otra pared la cruza (por en medio de las dos): t sobre w
+      const cruces = (w, L, ux, uy) => vivas.filter(x => x.w !== w).map(x => { const g = x.g, gx = g.end.x - g.start.x, gy = g.end.y - g.start.y, Lg = Math.hypot(gx, gy);
+        const den = ux * gy - uy * gx; if(!(Lg > J) || Math.abs(den) < 1e-9) return null;
+        const t = ((g.start.x - w.start.x) * gy - (g.start.y - w.start.y) * gx) / den, u = ((g.start.x - w.start.x) * uy - (g.start.y - w.start.y) * ux) / den;
+        return u > J / Lg && u < 1 - J / Lg ? t : null; }).filter(t => t != null);
+      // lo que se quitaría (de la junta en t0 a la punta en t1) cuelga: ninguna otra pared a menos de 0.3 ft, lejos de la junta
+      const cuelga = (w, ux, uy, t0, t1) => { const sg = Math.sign(t1 - t0), n = Math.max(1, Math.ceil((Math.abs(t1 - t0) - 0.35) / 0.1));
+        if(Math.abs(t1 - t0) <= 0.35) return true;
+        for(let k = 0; k <= n; k++){ const t = t0 + sg * Math.min(Math.abs(t1 - t0), 0.35 + k * 0.1), q = { x: w.start.x + ux * t, y: w.start.y + uy * t };
+          if(vivas.some(x => x.w !== w && dSeg(q, x.g.start, x.g.end) < 0.3)) return false; }
+        return true; };
+      for(let i = 0; i < ws.length && !hecho; i++){
+        const w = ws[i]; if(!libre(w)) continue;
+        const L = D(w.start, w.end), ux = (w.end.x - w.start.x) / L, uy = (w.end.y - w.start.y) / L;
+        const juntas = puntas.filter(o => o.w !== w && Math.abs((o.p.x - w.start.x) * uy - (o.p.y - w.start.y) * ux) <= J)
+          .map(o => (o.p.x - w.start.x) * ux + (o.p.y - w.start.y) * uy).concat(cruces(w, L, ux, uy)).filter(t => t > J && t < L - J);
+        if(!juntas.length) continue;
+        let a = 0, b = L;
+        if(suelta(w, w.start)){ a = Math.min(...juntas); if(!cuelga(w, ux, uy, a, 0)) a = 0; }
+        if(suelta(w, w.end)){ b = Math.max(...juntas); if(!cuelga(w, ux, uy, b, L)) b = L; }
+        if(a === 0 && b === L) continue;
+        if(b - a <= J) continue;
+        ws[i] = copia(w, { x: w.start.x + ux * a, y: w.start.y + uy * a }, { x: w.start.x + ux * b, y: w.start.y + uy * b });
+        hecho = true; cambio = true;
+      }
+      if(!hecho) break;
+    }
+    return cambio ? ws : null;
+  }
+  // Los espacios que encierran unas paredes (las caras del dibujo, sin lo que cuelga). null si se cruzan por en medio, si quedan en
+  // pedazos o si el dibujo no sale limpio.
+  function fpCarasDeParedes(ws){
+    const J = 0.05, D = (p, q) => Math.hypot(p.x - q.x, p.y - q.y), o3 = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let ps = [];
+    ws.forEach(w => {
+      if(!w || !w.start || !w.end || w._ajena || w._removed || w._invisible || w._cierre || (w._studWall && !w._studPairId)) return;
+      const t = (typeof fpRecorteVigente === 'function' && fpRecorteVigente(w)) || w;
+      if(D(t.start, t.end) > J) ps.push({ a: { x: t.start.x, y: t.start.y }, b: { x: t.end.x, y: t.end.y } });
+    });
+    if(ps.length < 3) return null;
+    const pasa = (e, f) => { const L = D(f.a, f.b); if(L < 1e-9) return false; const s1 = o3(f.a, f.b, e.a) / L, s2 = o3(f.a, f.b, e.b) / L; return s1 * s2 < 0 && Math.min(Math.abs(s1), Math.abs(s2)) > J; };
+    for(let i = 0; i < ps.length; i++) for(let j = i + 1; j < ps.length; j++) if(pasa(ps[i], ps[j]) && pasa(ps[j], ps[i])) return null;
+    const puntas = []; ps.forEach(p => puntas.push(p.a, p.b));
+    ps = ps.flatMap(p => {
+      const dx = p.b.x - p.a.x, dy = p.b.y - p.a.y, L = Math.hypot(dx, dy), ts = [];
+      puntas.forEach(q => { if(q === p.a || q === p.b) return; const t = ((q.x - p.a.x) * dx + (q.y - p.a.y) * dy) / (L * L);
+        if(t * L > J && (1 - t) * L > J && Math.abs((q.x - p.a.x) * dy - (q.y - p.a.y) * dx) / L <= J) ts.push(t); });
+      if(!ts.length) return [p];
+      ts.sort((x, y) => x - y); const out = []; let t0 = 0;
+      ts.concat([1]).forEach(t => { if((t - t0) * L <= J) return; out.push({ a: { x: p.a.x + dx * t0, y: p.a.y + dy * t0 }, b: { x: p.a.x + dx * t, y: p.a.y + dy * t } }); t0 = t; });
+      return out;
+    });
+    const nudos = [], nudo = q => { let n = nudos.find(m => D(m, q) <= J); if(!n){ n = { x: q.x, y: q.y }; nudos.push(n); } return n; };
+    let ar = [];
+    ps.forEach(p => { const u = nudo(p.a), v = nudo(p.b); if(u !== v && !ar.some(e => (e.u === u && e.v === v) || (e.u === v && e.v === u))) ar.push({ u, v }); });
+    for(let k = 0; k < 1000; k++){
+      const g = new Map(); ar.forEach(e => { g.set(e.u, (g.get(e.u) || 0) + 1); g.set(e.v, (g.get(e.v) || 0) + 1); });
+      const n0 = ar.length; ar = ar.filter(e => g.get(e.u) >= 2 && g.get(e.v) >= 2); if(ar.length === n0) break;
+    }
+    if(ar.length < 3) return null;
+    const sale = new Map(); ar.forEach(e => [[e.u, e.v], [e.v, e.u]].forEach(([a, b]) => { if(!sale.has(a)) sale.set(a, []); sale.get(a).push({ e, a, b }); }));
+    { const visto = new Set([ar[0].u]), pila = [ar[0].u];
+      while(pila.length){ const n = pila.pop(); sale.get(n).forEach(h => { if(!visto.has(h.b)){ visto.add(h.b); pila.push(h.b); } }); }
+      if(visto.size !== sale.size) return null; }
+    sale.forEach((hs, n) => hs.sort((h1, h2) => Math.atan2(h1.b.y - n.y, h1.b.x - n.x) - Math.atan2(h2.b.y - n.y, h2.b.x - n.x)));
+    const gemela = h => sale.get(h.b).find(x => x.e === h.e && x.b === h.a);
+    const visto = new Set(), caras = [];
+    for(const hs of sale.values()) for(const h0 of hs){
+      if(visto.has(h0)) continue;
+      const cara = { poly: [], s: 0 }; let h = h0, guard = 0;
+      while(!visto.has(h) && guard++ <= 2 * ar.length){ visto.add(h); cara.poly.push({ x: h.a.x, y: h.a.y }); cara.s += (h.a.x * h.b.y - h.b.x * h.a.y) / 2;
+        const hs2 = sale.get(h.b), i = hs2.indexOf(gemela(h)); h = hs2[(i - 1 + hs2.length) % hs2.length]; }
+      if(h !== h0) return null;
+      caras.push(cara);
+    }
+    const afuera = caras.filter(c => c.s < -1e-6), dentro = caras.filter(c => c.s > 1e-6);
+    if(afuera.length !== 1 || dentro.length + 1 !== caras.length) return null;
+    return dentro;
+  }
+  function fpAnillosLimpiosDelNivel(d, L){
+    const out = new Map();
+    const cuartos = d.rooms.filter(r => r && typeof r === 'object' && !r.deleted && (r.level || 1) === L && (r.walls || []).length);
+    const medir = (plano, room) => {
+      const r = fpContornosDelNivel(plano, room); if(!r || !Array.isArray(r.poly)) return null;
+      const gi = JSON.parse(JSON.stringify(r.gi || {})); gi.plano = plano;
+      const fin = typeof fpSinPisoDoble === 'function' ? fpSinPisoDoble(room, r.poly.map(p => ({ x: p.x, y: p.y })), gi) : r.poly;
+      delete gi.plano;
+      return { fin, gi, rev: fpRevisarConContorno(r, fin) };
+    };
+    const real = new Map(); cuartos.forEach(room => real.set(room, medir(d, room)));
+    // (revisión 3) un corte guardado que ya no vale (sus paredes cambiaron) no cuenta: el cuarto se mide como cualquiera
+    const rotos = cuartos.filter(room => { const x = real.get(room); return x && x.rev && !(room._anillo && fpAnilloContorno(room)); });
+    if(!rotos.length) return out;
+    const limpias = new Map(); rotos.forEach(room => { const ws = fpParedesSinRayas(room); if(ws) limpias.set(room, ws); });
+    if(!limpias.size) return out;
+    // la copia del nivel: los mismos cuartos, y los arreglados con sus paredes sin rayas
+    const gemelo = new Map(), d2 = Object.assign({}, d, { rooms: d.rooms.map(r => { if(!limpias.has(r)) return r; const c = Object.assign({}, r, { walls: limpias.get(r) }); gemelo.set(r, c); return c; }) });
+    const enCopia = new Map();
+    const vistos = typeof fpPlanosVistos !== 'undefined' && Array.isArray(fpPlanosVistos) ? fpPlanosVistos : null;
+    if(vistos) vistos.unshift(d2);
+    try{ cuartos.forEach(room => enCopia.set(room, medir(d2, gemelo.get(room) || room))); }
+    finally { if(vistos){ const k = vistos.indexOf(d2); if(k >= 0) vistos.splice(k, 1); } }
+    // un cuarto que ya imprimía no puede cambiar en la copia
+    const igual = (A, B) => A && B && A.length === B.length && A.every((q, k) => Math.abs(q.x - B[k].x) < 1e-6 && Math.abs(q.y - B[k].y) < 1e-6);
+    for(const room of cuartos){ const x = real.get(room); if(!x || x.rev) continue; const y = enCopia.get(room); if(!y || y.rev || !igual(x.fin, y.fin)) return out; }
+    const imprimen = cuartos.filter(room => { const x = real.get(room); return x && !x.rev; });
+    const D = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const dSeg = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+    const alBorde = (q, P) => Math.min(...P.map((p, i) => dSeg(q, p, P[(i + 1) % P.length])));
+    const adentro = (q, P, m) => fpPointInPolygon(q, P) && alBorde(q, P) > m;
+    const huecos = r => [].concat(r.doors || [], r.openings || []).filter(o => o && !o._removed && o.position && isFinite(o.position.x) && isFinite(o.position.y));
+    const apple = r => { const a = r && r._apiProbe && r._apiProbe.floorAreasSqFt; return Array.isArray(a) ? a.reduce((t, x) => t + (+x > 0 ? +x : 0), 0) : 0; };
+    const buenos = new Map();
+    for(const room of limpias.keys()){
+      const y = enCopia.get(room); if(!y || y.rev) continue;
+      const P = y.fin, A = fpContornoArea(P);
+      if(!(A >= 4) || fpContornoRoto(P)) continue;
+      // una sola lectura: sus paredes sin rayas encierran un solo espacio que no es de otro cuarto, y es este mismo piso
+      const caras = fpCarasDeParedes(limpias.get(room));
+      if(!caras) continue;
+      const suyas = caras.filter(c => !imprimen.some(o => fpEncimeSqFt(c.poly, real.get(o).fin) >= 0.9 * c.s));
+      if(suyas.length !== 1) continue;
+      const tol = Math.max(0.5, 0.002 * A);
+      if(Math.abs(suyas[0].s - A) > tol || fpEncimeSqFt(suyas[0].poly, P) < A - tol) continue;
+      // sus puertas y aberturas, en su piso o en su orilla
+      if(huecos(room).some(o => !fpPointInPolygon(o.position, P) && alBorde(o.position, P) > 0.5)) continue;
+      // lo que midió el escáner para él
+      const ap = apple(room); if(ap > 1 && (A < 0.8 * ap || A > 1.25 * ap)) continue;
+      // ni piso de los que imprimen
+      if(imprimen.some(o => fpEncimeSqFt(P, real.get(o).fin) > 0.5)) continue;
+      // ni una pared ni una puerta de otro cuarto adentro (la que los dos tienen en su lista no cuenta)
+      const mias = (room.walls || []).filter(w => w && w.start && w.end);
+      const esMia = q => mias.some(w => dSeg(q, w.start, w.end) <= 0.1);
+      let ajeno = false;
+      for(const o of cuartos){ if(o === room || ajeno) continue;
+        for(const w of (o.walls || [])){
+          if(!w || !w.start || !w.end || w._removed || w._invisible) continue;
+          const Lw = D(w.start, w.end); if(Lw < 0.2) continue;
+          const n = Math.max(2, Math.ceil(Lw / 0.25)); let k = 0;
+          for(let i = 0; i < n; i++){ const t = (i + 0.5) / n, q = { x: w.start.x + (w.end.x - w.start.x) * t, y: w.start.y + (w.end.y - w.start.y) * t }; if(adentro(q, P, 0.15) && !esMia(q)) k++; }
+          if(k * Lw / n >= 0.5){ ajeno = true; break; }
+        }
+        if(!ajeno && huecos(o).some(h => adentro(h.position, P, 0.3))) ajeno = true;
+      }
+      if(ajeno) continue;
+      buenos.set(room, { p: P.map(q => ({ x: q.x, y: q.y })), gi: y.gi });
+    }
+    // dos arreglados así no se pueden encimar: los dos se quedan como estaban
+    const ks = [...buenos.keys()], fuera = new Set();
+    for(let i = 0; i < ks.length; i++) for(let j = i + 1; j < ks.length; j++) if(fpEncimeSqFt(buenos.get(ks[i]).p, buenos.get(ks[j]).p) > 0.5){ fuera.add(ks[i]); fuera.add(ks[j]); }
+    buenos.forEach((v, k) => { if(!fuera.has(k)) out.set(k, v); });
+    return out;
+  }
+  // El contorno que va en los avisos (Lumi, fpErroresParaTecnico): el que sale en el plano
+  function fpContornoParaAvisos(d, room){
+    const s = typeof fpAnilloDeSusParedes === 'function' ? fpAnilloDeSusParedes(room, d) : null;
+    return s ? { poly: s.p.map(q => ({ x: q.x, y: q.y })), gi: JSON.parse(JSON.stringify(s.gi || {})) } : fpContornosDelNivel(d, room);
+  }
   function fpOrderedRoomPolygon(room, gapInfo){
     // (30-nov) el cuarto a mano de Medir en plano (mepCuartosAMano): su contorno ya viene hecho; sus huecos de puerta son los cierres
     if(room && room._mepAMano){ const m = room._mepAMano;
@@ -63055,7 +63314,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     else poly = fpContornoDeCuarto(room, gapInfo, fpPisoAjeno(room, gapInfo && gapInfo.plano), true);
     // (13-nov, junto) encima del contorno del nivel (Cara: piso suelto y needs review rehecho) va la regla del piso contado dos veces
     // (Encime): decide sobre los contornos de siempre y aquí solo recorta; el piso suelto de Cara es piso que nadie tenía, no encima.
-    return typeof fpSinPisoDoble === 'function' ? fpSinPisoDoble(room, poly, gapInfo) : poly;
+    const fin = typeof fpSinPisoDoble === 'function' ? fpSinPisoDoble(room, poly, gapInfo) : poly;
+    // (28-dic-2026, clóset de la esquina; revisión 2) el cuarto que con todas las reglas de siempre queda "needs review": medido otra
+    // vez, con las mismas reglas, sin la pared trazada dos veces ni la punta que se pasa de la esquina (fpAnilloDeSusParedes).
+    if(r && typeof fpAnilloDeSusParedes === 'function' && typeof fpRevisarConContorno === 'function' && fpRevisarConContorno(r, fin)){
+      const s = fpAnilloDeSusParedes(room, d);
+      if(s){
+        if(gapInfo){ const plano = gapInfo.plano; Object.keys(gapInfo).forEach(k => { delete gapInfo[k]; }); Object.assign(gapInfo, JSON.parse(JSON.stringify(s.gi || {})));
+          if(plano) gapInfo.plano = plano; gapInfo.anilloDeParedes = true; }
+        return s.p.map(q => ({ x: q.x, y: q.y }));
+      }
+    }
+    return fin;
   }
   // (13-nov-2026, Encime) PISO CONTADO DOS VECES. La regla del piso ajeno (31-oct, 12-nov) solo desvía las líneas de CIERRE
   // (puentes) de un cuarto; las paredes no. Quedaban dos cuartos con el mismo piso adentro de sus contornos, y ese piso salía
@@ -63341,7 +63611,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const F = x => { x.nivel = L; out.push(x); };
       const rev = new Set(idx.filter(ri => { try{ return fpPisoPorRevisar(d.rooms[ri]); }catch(e){ return false; } }));
       const cont = new Map();
-      idx.forEach(ri => { if(rev.has(ri)) return; let c = null; try{ c = fpContornosDelNivel(d, d.rooms[ri]); }catch(e){} if(c && Array.isArray(c.poly) && c.poly.length >= 3) cont.set(ri, c.poly); });
+      idx.forEach(ri => { if(rev.has(ri)) return; let c = null; try{ c = fpContornoParaAvisos(d, d.rooms[ri]); }catch(e){} if(c && Array.isArray(c.poly) && c.poly.length >= 3) cont.set(ri, c.poly); });
       // 1. el piso que no cierra
       rev.forEach(ri => F({ tipo: 'revisar', ri: [ri], texto: '«' + nom(ri) + '»: sus paredes no cierran (se cruzan o falta un pedazo), así que su piso no cuenta en el total. Ábrelo en Plano y une o agrega la pared que falta.' }));
       // 2. dos cuartos que se enciman: lo de los dos, en una rejilla de 3" (solo lo que tiene cuerpo: no la orilla de una pared)
@@ -63374,7 +63644,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         return f * Ln / n; };
       const chueca = w => !w.inv && w.l >= 1.2 && desvio({ x: w.b.x - w.a.x, y: w.b.y - w.a.y }) >= 5;
       const vistas = [];
-      idx.forEach(ri => { if(rev.has(ri)) return; let c = null; try{ c = fpContornosDelNivel(d, d.rooms[ri]); }catch(e){} ((c && c.gi && c.gi.zetas) || []).forEach(z => { if(!(z.tri > 3)) return;
+      idx.forEach(ri => { if(rev.has(ri)) return; let c = null; try{ c = fpContornoParaAvisos(d, d.rooms[ri]); }catch(e){} ((c && c.gi && c.gi.zetas) || []).forEach(z => { if(!(z.tri > 3)) return;
         const ya = vistas.find(v => (dist(v.a, z.a) < 0.3 && dist(v.b, z.b) < 0.3) || (dist(v.a, z.b) < 0.3 && dist(v.b, z.a) < 0.3));
         if(ya){ if(!ya.ri.includes(ri)) ya.ri.push(ri); return; } vistas.push({ a: z.a, b: z.b, Ln: z.L, tri: z.tri, ri: [ri], mitad: true }); }); });
       cont.forEach((P, ri) => P.forEach((p, k) => {
@@ -63403,7 +63673,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     });
     return out;
   }
-  try{ window.__fpContornoParaLumi = function(d, room){ const c = fpContornosDelNivel(d, room); return c && c.poly; }; window.fpErroresParaTecnico = fpErroresParaTecnico; window.fpNombreDelNivelParaLumi = function(d, L){ try{ return fpPlantaSupuesta(d, L) || ''; }catch(e){ return ''; } }; }catch(e){}
+  try{ window.__fpContornoParaLumi = function(d, room){ const c = fpContornoParaAvisos(d, room); return c && c.poly; }; window.fpErroresParaTecnico = fpErroresParaTecnico; window.fpNombreDelNivelParaLumi = function(d, L){ try{ return fpPlantaSupuesta(d, L) || ''; }catch(e){ return ''; } }; }catch(e){}
   function fpContornosDelNivel(d, room){
     const ri = d.rooms.indexOf(room); if(ri < 0) return null;
     const clave = fpClaveContornos(d);
@@ -65869,7 +66139,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!room || !Array.isArray(room.walls)) return { error: 'no hay cuarto' };
     if(!camino || camino.length < 2) return { error: 'la línea necesita dos puntas' };
     const gi = {}; const poly = fpOrderedRoomPolygon(room, gi);
-    if(!poly || poly.length < 3 || gi.roto) return { error: 'el cuarto no tiene un contorno cerrado que partir' };
+    if(!poly || poly.length < 3 || gi.roto || gi.anilloDeParedes) return { error: 'el cuarto no tiene un contorno cerrado que partir' };
     // (12-nov-2026, Molde) opts.hueco (la pared sólida, fpPartirConParedSolida): un hueco abierto a más de 1 ft de la línea no
     // estorba (real_plan: el Living Room abierto 4.06 ft al pasillo, lejos de la pared nueva); se queda en su lado tal cual y los
     // candados igual revisan que los dos cierren y que el piso no cambie. (19-nov-2026, Plano) la pared invisible también lo usa.
@@ -66086,7 +66356,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function fpInvVecinoCambia(x, y){ return x.ok !== y.ok || Math.abs(x.g - y.g) > FP_INV_TOL_VECINO || Math.abs(x.tot.perimeterFt - y.tot.perimeterFt) > FP_INV_TOL_VECINO ||
     Math.abs(x.tot.grossWallSqFt - y.tot.grossWallSqFt) > FP_INV_TOL_VECINO || JSON.stringify(x.filas) !== JSON.stringify(y.filas); }
   // El contorno `poly` (con sus huecos `gi`) como corte guardado para ese cuarto, sin ponérselo: fpAnilloPoner sobre una copia.
-  function fpAnilloDeContorno(room, poly, gi){ if(!room || !poly || poly.length < 3 || (gi && gi.roto)) return null;
+  // (28-dic-2026) el contorno medido sin rayas (gi.anilloDeParedes, fpAnilloDeSusParedes) nunca se congela: si después se compone la
+  // pared, el número que se ve tiene que poder cambiar
+  function fpAnilloDeContorno(room, poly, gi){ if(!room || !poly || poly.length < 3 || (gi && gi.roto) || (gi && gi.anilloDeParedes)) return null;
     try{ const tmp = { walls: room.walls }, fu = fpAnilloFuentes(poly, gi || {}); return fpAnilloPoner(tmp, poly, fpAnilloTramos(poly, fu.en), fu.fuera); }catch(e){ return null; } }
   function fpAnilloFijar(d, fijar){ (fijar || []).forEach(f => { const r = d && d.rooms[f.i]; if(r && f.anillo) r._anillo = JSON.parse(JSON.stringify(f.anillo)); }); }
   function fpInvCandados(room, cand, data, opts){
