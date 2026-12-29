@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-29-R840';
+  const APP_BUILD = '2026-12-29-R841';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -42250,7 +42250,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   function fpGeoYaLista(d){ return !!(d && !d._handEdited && d._geoLista && d._geoLista === fpFirmaGeo(d)); }
   // (23-dic-2026, Sesgo) un plano que se escanea o se arregla desde hoy reparte su piso suelto con la regla de hoy (ver fpPisoSueltoCon)
-  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 5)) d._pisoSueltoV = 5; }   // 2: Sesgo (23-dic); 3: Cuña (24-dic); 4: Cierre (25-dic); 5: Hasta la pared (26-dic)
+  function fpMarcarPisoSuelto(d){ if(d && d.rooms && !(d._pisoSueltoV >= 6)) d._pisoSueltoV = 6; }   // 2: Sesgo (23-dic); 3: Cuña (24-dic); 4: Cierre (25-dic); 5: Hasta la pared (26-dic); 6: Cuña abierta (29-dic)
   function fpSellarGeo(d){ if(d && !d._handEdited) d._geoLista = fpFirmaGeo(d); }
   // El arreglo de siempre al abrir un plano guardado (antes copiado en cuatro lugares). `avisar`: escribe los errores en la consola.
   function fpPrepararGeometria(d, avisar){
@@ -55371,6 +55371,99 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     fpHint(r135('Este cuarto ya tiene nombre: ' + l[0].nombre + '. Quite uno.', 'This room already has a name: ' + l[0].nombre + '. Remove one.'));
     return true;
   }
+  // (29-dic-2026, Bajo gradas) EL RINCÓN DE TRES PAREDES QUE NO ES DE NINGÚN CUARTO, CON NOMBRE, ES SU PROPIO ESPACIO. Sótano de James
+  // Garton: el hueco de las gradas (pared del Living, pared del Gym y la de arriba, abierto hacia abajo) no era de nadie; con Nombres
+  // salía la palabra sola, sin medidas ni pies², y la pared invisible lo rechazaba («tiene que ir por dentro de un cuarto»). El dueño:
+  // «debajo de las gradas hay un cuarto ... hay que nombrar ese lugar». Regla: el toque cae fuera de todo cuarto; desde ahí, a escuadra
+  // con las paredes del plano, hay pared por TRES lados (a 15 ft o menos) y el cuarto lado está abierto; las dos paredes de los lados
+  // corren de la del fondo hasta la boca, y la boca es donde se acaba la más corta de las dos (una línea derecha, a escuadra). El
+  // espacio mide de 1.5 a 8 ft de ancho y de 1.5 a 15 de fondo, y no pisa el piso de ningún cuarto. Cerrado por los cuatro lados no
+  // es esto (ahí sigue la regla del clóset sin dueño, R825). Devuelve el rectángulo y la boca, o null.
+  function fpRinconSinDueno(d, pt, nivel){
+    if(!d || !Array.isArray(d.rooms) || !pt || d.merged === false) return null;
+    const rooms = d.rooms.filter(r => r && !r.deleted && (r.walls || []).length && (r.level || 1) === nivel);
+    if(!rooms.length) return null;
+    let dentroDe = null; try{ dentroDe = fpCuartoEnPunto(pt, d.rooms, r => rooms.includes(r)); }catch(e){ dentroDe = null; }
+    if(dentroDe != null) return null;
+    const segs = [];
+    rooms.forEach(r => r.walls.forEach(w => {
+      if(!w || !w.start || !w.end || w._removed || w._invisible || w._cierre) return;
+      const g = (typeof fpRecorteVigente === 'function' && fpRecorteVigente(w)) || w, L = Math.hypot(g.end.x - g.start.x, g.end.y - g.start.y);
+      if(L >= 0.5) segs.push({ a: g.start, b: g.end, L });
+    }));
+    if(segs.length < 3) return null;
+    let gx = 0, gy = 0; segs.forEach(P => { const g = 4 * Math.atan2(P.b.y - P.a.y, P.b.x - P.a.x); gx += P.L * Math.cos(g); gy += P.L * Math.sin(g); });
+    const th = Math.atan2(gy, gx) / 4, ux = Math.cos(th), uy = Math.sin(th), tan3 = Math.tan(3 * Math.PI / 180);
+    const S = p => p.x * ux + p.y * uy, T = p => -p.x * uy + p.y * ux, W = (s, t) => ({ x: s * ux - t * uy, y: s * uy + t * ux });
+    // cada pared a escuadra: o = 0 corre a lo largo de s (su recta es t = c), o = 1 a lo largo de t (su recta es s = c)
+    const P = segs.map(q => { const s0 = S(q.a), s1 = S(q.b), t0 = T(q.a), t1 = T(q.b), ds = Math.abs(s1 - s0), dt = Math.abs(t1 - t0);
+      if(dt <= ds * tan3) return { o: 0, c: (t0 + t1) / 2, lo: Math.min(s0, s1), hi: Math.max(s0, s1) };
+      if(ds <= dt * tan3) return { o: 1, c: (s0 + s1) / 2, lo: Math.min(t0, t1), hi: Math.max(t0, t1) };
+      return null; }).filter(Boolean);
+    const ps = S(pt), pq = T(pt), LEJOS = 15;
+    // la pared más cercana en cada dirección: +s/-s (paredes o = 1), +t/-t (paredes o = 0)
+    const rayo = (o, signo) => { const aqui = o === 1 ? ps : pq, otro = o === 1 ? pq : ps; let mejor = null;
+      P.forEach(q => { if(q.o !== o || otro < q.lo - 0.05 || otro > q.hi + 0.05) return; const dd = (q.c - aqui) * signo;
+        if(dd > 0.05 && dd <= LEJOS && (!mejor || dd < mejor.dd)) mejor = { q, dd }; });
+      return mejor; };
+    const r = { sp: rayo(1, 1), sm: rayo(1, -1), tp: rayo(0, 1), tm: rayo(0, -1) };
+    // los lados: del fondo a la boca, la boca donde se acaba el más corto (sobre su recta, sin hueco con las paredes que lo siguen)
+    const fin = q => { let lo = q.q.lo, hi = q.q.hi;
+      for(let mas = true; mas;){ mas = false; P.forEach(o => { if(o.o !== q.q.o || Math.abs(o.c - q.q.c) > 0.1) return;
+        if(o.hi >= lo - 0.15 && o.lo <= hi + 0.15 && (o.lo < lo - 1e-6 || o.hi > hi + 1e-6)){ lo = Math.min(lo, o.lo); hi = Math.max(hi, o.hi); mas = true; } }); }
+      return { lo, hi }; };
+    // el lado abierto: los dos lados se acaban 1.5 ft o más antes de lo que haya enfrente (la pared de afuera, o nada); uno solo
+    const cands = [];
+    ['sp', 'sm', 'tp', 'tm'].forEach(abierto => {
+      const eje = abierto[0] === 's' ? 1 : 0, signo = abierto[1] === 'p' ? 1 : -1;   // eje 1: la boca va a lo largo de s
+      const fondo = r[abierto[0] + (signo > 0 ? 'm' : 'p')], lados = eje === 1 ? [r.tp, r.tm] : [r.sp, r.sm];
+      if(!fondo || !lados[0] || !lados[1]) return;
+      const e1 = fin(lados[0]), e2 = fin(lados[1]), f0 = fondo.q.c;
+      const boca = signo > 0 ? Math.min(e1.hi, e2.hi) : Math.max(e1.lo, e2.lo), aquiEje = eje === 1 ? ps : pq;
+      const enfrente = r[abierto] ? r[abierto].q.c : aquiEje + signo * 1e6;
+      if((boca - aquiEje) * signo <= 0.05 || (enfrente - boca) * signo < 1.5) return;   // el toque adentro, y de verdad abierto
+      const fondoOk = e => (signo > 0 ? e.lo <= f0 + 0.3 : e.hi >= f0 - 0.3);           // cada lado arranca en el fondo
+      if(!fondoOk(e1) || !fondoOk(e2)) return;
+      cands.push({ eje, signo, fondo, lados, f0, boca });
+    });
+    if(cands.length !== 1) return null;
+    const { eje, fondo, lados, f0, boca } = cands[0];
+    const c1 = Math.min(lados[0].q.c, lados[1].q.c), c2 = Math.max(lados[0].q.c, lados[1].q.c);
+    const ancho = c2 - c1, fondoFt = Math.abs(boca - f0);
+    if(ancho < 1.5 || ancho > 8 || fondoFt < 1.5 || fondoFt > 15) return null;
+    if(Math.min(fondo.q.hi, c2) - Math.max(fondo.q.lo, c1) < 0.8 * ancho) return null;   // el fondo cierra todo lo ancho
+    const caja = eje === 1 ? [W(f0, c1), W(boca, c1), W(boca, c2), W(f0, c2)] : [W(c1, f0), W(c1, boca), W(c2, boca), W(c2, f0)];
+    // no pisa el piso de ningún cuarto (puntos de adentro, a 0.3 ft de la orilla)
+    const pisos = rooms.map(q => { try{ return fpOrderedRoomPolygon(q); }catch(e){ return null; } }).filter(p => p && p.length >= 3);
+    for(let i = 1; i < 6; i++) for(let j = 1; j < 6; j++){
+      const a = Math.min(f0, boca) + 0.3 + (fondoFt - 0.6) * i / 6, b = c1 + 0.3 + (ancho - 0.6) * j / 6;
+      const q = eje === 1 ? W(a, b) : W(b, a);
+      if(pisos.some(p => fpPointInPolygon(q, p))) return null;
+    }
+    const bocaAB = eje === 1 ? [W(boca, c1), W(boca, c2)] : [W(c1, boca), W(c2, boca)];
+    return { caja, boca: bocaAB, ancho, fondo: fondoFt };
+  }
+  // El espacio de fpRinconSinDueno como cuarto (como los deducidos de fpAutoCompletarEspacios): sus tres paredes encima de las de los
+  // vecinos y la boca como pared invisible (sin alto: no es pared), y las puertas de los vecinos que caen en su orilla, copiadas.
+  function fpCuartoDelRincon(d, rin, nombre, nivel){
+    const r2 = v => Math.round(v * 100) / 100, P = q => ({ x: r2(q.x), y: r2(q.y) }), c = rin.caja.map(P);
+    const rooms = d.rooms.filter(r => r && !r.deleted && (r.level || 1) === nivel);
+    const alturas = []; rooms.forEach(r => (r.walls || []).forEach(w => { if(w && w.heightFt > 0) alturas.push(Math.round(w.heightFt * 10) / 10); }));
+    const cuenta = {}; alturas.forEach(v => { cuenta[v] = (cuenta[v] || 0) + 1; });
+    const altura = alturas.length ? Number(Object.keys(cuenta).sort((m, n) => cuenta[n] - cuenta[m])[0]) : null;
+    const b0 = P(rin.boca[0]), b1 = P(rin.boca[1]), esBoca = (a, b) => (Math.hypot(a.x - b0.x, a.y - b0.y) < 0.02 && Math.hypot(b.x - b1.x, b.y - b1.y) < 0.02)
+      || (Math.hypot(a.x - b1.x, a.y - b1.y) < 0.02 && Math.hypot(b.x - b0.x, b.y - b0.y) < 0.02);
+    const walls = c.map((a, k) => { const b = c[(k + 1) % 4], L = Math.round(Math.hypot(b.x - a.x, b.y - a.y) * 100) / 100;
+      return esBoca(a, b) ? { id: fpNewId(), start: a, end: b, lengthFt: L, _added: true, _invisible: true }
+        : Object.assign({ id: fpNewId(), start: a, end: b, lengthFt: L, _added: true }, altura ? { heightFt: altura } : {}); });
+    const doors = [];
+    rooms.forEach(r => (r.doors || []).forEach(o => {
+      if(!o || !o.position || o._removed) return;
+      const w = walls.filter(x => !x._invisible).map(x => ({ x, dd: fpDistSeg(o.position, x.start, x.end) })).sort((p, q) => p.dd - q.dd)[0];
+      if(w && w.dd <= 0.6) doors.push({ id: fpNewId(), wallId: w.x.id, position: { x: o.position.x, y: o.position.y }, widthFt: o.widthFt || 2.5, heightFt: o.heightFt || 6.8, _added: true });
+    }));
+    return { roomName: nombre, level: nivel, _added: true, _rincon: true, walls, doors, windows: [], openings: [], objects: [], _subAreas: [] };
+  }
   function fpPlaceName(svgEl, clientX, clientY, dado){
     const pt = dado ? dado.pt : fpClientToFeet(svgEl, clientX, clientY);
     if(!pt) return false;
@@ -55393,6 +55486,22 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         saveFloorplanDraft(); renderFloorplan(floorplanData);
         try{ renderFloorplanRoomList(floorplanData); }catch(e){}
         fpSetTool('select'); fpHint('Name added.');
+        return true;
+      }
+    }
+    { // (29-dic-2026, Bajo gradas) fuera de todo cuarto, en un rincón de tres paredes: el nombre hace su espacio, con sus medidas y sus pies²
+      const nv = floorplanSelectedLevel || 1;
+      let rin = null; try{ rin = fpRinconSinDueno(floorplanData, pt, nv); }catch(e){ rin = null; }
+      if(rin){
+        fpPushUndo();
+        fpCommitEdit(() => {
+          floorplanData.rooms.push(fpCuartoDelRincon(floorplanData, rin, txt, nv));
+          if(!(floorplanData._pisoSueltoV >= 6)) floorplanData._pisoSueltoV = 6;   // el plano arreglado hoy reparte su piso con la regla de hoy
+        }, []);
+        renderFloorplan(floorplanData);
+        try{ renderFloorplanRoomList(floorplanData); }catch(e){}
+        fpSetTool('select');
+        fpHint(txt + ': ' + fpFeetInches(rin.ancho) + ' x ' + fpFeetInches(rin.fondo) + ', ' + (rin.ancho * rin.fondo).toFixed(1) + ' sq ft.');
         return true;
       }
     }
@@ -60279,6 +60388,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // un mueble puesto a mano justo debajo del dedo gana a la puerta cercana
     const objPila = enPila('.fp-obj'), objMano = objPila && objDe(objPila);
     if(objMano && objMano.o._added) return objMano;
+    // (29-dic-2026, Gradas) el dedo DENTRO de un objeto escaneado (las gradas de 3' x 9') lo escoge a él, no a la puerta que queda a
+    // 4 ft (la tolerancia de 22 pt, con el plano alejado, alcanza varios pies). La puerta gana solo si el dedo está sobre ella (6 px).
+    // Gradas de James Garton: tocarlas abría la puerta de 2'-6" de al lado o nada, y nunca sus medidas.
+    if(ab && (abD - medioGrueso) * pxPie > 6){
+      let dentroObj = null, areaObj = Infinity;
+      svgEl.querySelectorAll('.fp-obj').forEach(el => {
+        const m = objDe(el); if(!m || !m.o.center || !(m.o.widthFt > 0) || !(m.o.depthFt > 0)) return;
+        const g = -(+m.o.rotationDeg || 0) * Math.PI / 180, dx = pt.x - m.o.center.x, dy = pt.y - m.o.center.y;
+        const u = dx * Math.cos(g) - dy * Math.sin(g), v = dx * Math.sin(g) + dy * Math.cos(g), ar = m.o.widthFt * m.o.depthFt;
+        if(Math.abs(u) <= m.o.widthFt / 2 && Math.abs(v) <= m.o.depthFt / 2 && ar < areaObj){ areaObj = ar; dentroObj = m; }
+      });
+      if(dentroObj) return dentroObj;
+    }
     if(ab && !(encima && (abD - medioGrueso) * pxPie > 6)) return ab;
     const rot = encima || rotulo(6);
     if(rot) return { tipo: 'label', el: rot, ri: rot.dataset.roomIdx != null ? Number(rot.dataset.roomIdx) : dentro };
@@ -62203,6 +62325,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // termina por dentro del piso cerrado de otro cuarto (más de 1 ft adentro) no es borde de este: se deja fuera del contorno y se
   // reporta (gapInfo.apartadas). Si un puente no tiene rodeo razonable, se queda la recta y el contorno se avisa como roto
   // (gapInfo.cruzaPiso): nunca un número exacto sobre piso de otro.
+  const FP_CUNA_ABIERTA_MAX = 15;   // (29-dic-2026, Cuña abierta) ver fpPisoSueltoCon, regla 1
   const FP_SUELTO_SESGO = 3;   // (23-dic-2026, Sesgo) ver fpPisoSueltoCon
   const FP_PISO_MIN_SQFT = 4, FP_PISO_ORILLA = 0.5, FP_PISO_PUENTE_MAX = 3.5, FP_PISO_ADENTRO = 0.5, FP_PISO_HONDO = 1.0, FP_PLANOS_VISTOS = 8;
   // Los planos que el motor ha visto (el de la pantalla, el del editor, la copia que se dibuja). El plano de un cuarto es el que lo
@@ -64538,7 +64661,33 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(pieza[g] < 0 && suelta(g)){ pieza[g] = id; cola.push(g); } }); }
       // (Sesgo) lo que la regla de siempre ya daba (cerrado entre paredes, línea a más de 10°) se da igual; lo nuevo, solo si es un rincón suyo
       if(v2 && set.size){ const pc = []; for(let i = 0; i < nC; i++) if(pieza[i] === id) pc.push(i); const deCalle = pc.some(i => celdaAfuera[celda[i]]);
-        [...set].forEach(q => { if(!deCalle && siempre.has(q)) return; if(!cerradoPara(pc, q) || bordeDeOtros(pc, q) > 0.5 || pc.some(i => [...st].some(([r, sr]) => r !== q && sr[i] !== 0))) set.delete(q); }); }
+        const dos = [...set];
+        [...set].forEach(q => { if(!deCalle && siempre.has(q)) return; if(!cerradoPara(pc, q) || bordeDeOtros(pc, q) > 0.5 || pc.some(i => [...st].some(([r, sr]) => r !== q && sr[i] !== 0))) set.delete(q); });
+        // (29-dic-2026, Cuña abierta) LA CUÑA ENTRE LAS DIAGONALES DE DOS CUARTOS ABIERTOS ENTRE SÍ. Sótano de James Garton: el Living y
+        // el Gym se abren uno al otro frente a las gradas y cada uno cerraba con su propia diagonal; entre las dos quedaba un triángulo
+        // de 8.8 sq ft que nadie contaba (el dueño: «hay una pequeña área que no agarra»). Pendiente desde el 23-dic: dos cuartos abiertos
+        // entre sí comparten UNA línea de cierre. Si el pedazo solo da a las diagonales de esos dos cuartos (lo demás de su orilla es
+        // pared o línea), no llega a la calle (sin pasar por su piso), no cae adentro de un tercero y es chico (15 sq ft o menos: una astilla entre dos líneas,
+        // nunca un hueco de escalera ni un paso entero), es del cuarto que se queda con la línea del otro como su orilla: el que menos
+        // orilla sin pared ajena recibe (la línea más corta). Solo en planos de hoy (d._pisoSueltoV >= 6).
+        // («no llega a la calle»: sin cruzar pared, cierre ni el piso de los dos; la puerta de afuera de uno de ellos no cuenta)
+        const cerradoDos = () => { const s1 = st.get(dos[0]), s2 = st.get(dos[1]), vis = new Uint8Array(nC), cola = pc.slice(); cola.forEach(i => { vis[i] = 1; });
+          while(cola.length){ const i = cola.pop(); if(!pos(i)) return false;
+            for(const h of caras[i].hs){ const x = A[H[h].e]; if(barrera(x)) continue; const g = f[H[h].tw];
+              if(vis[g] || (pos(g) && ((s1 && s1[g] === 1) || (s2 && s2[g] === 1)))) continue; vis[g] = 1; cola.push(g); } }
+          return true; };
+        if(d._pisoSueltoV >= 6 && !set.size && dos.length === 2 && cerradoDos()){
+          const aPc = pc.reduce((t, i) => t + caras[i].area, 0), en = new Uint8Array(nC); pc.forEach(i => { en[i] = 1; });
+          let ajeno = 0;
+          pc.forEach(i => caras[i].hs.forEach(h => { const x = A[H[h].e]; if(barrera(x) || en[f[H[h].tw]]) return;
+            const ks = [...x.par.keys()]; if(!ks.length || ks.some(r => !dos.includes(r))) ajeno += x.L; }));
+          const tercero = pc.some(i => [...st].some(([r, sr]) => !dos.includes(r) && sr[i] !== 0));
+          if(aPc <= FP_CUNA_ABIERTA_MAX && ajeno <= 0.5 && !tercero){
+            const [q1, q2] = dos, b1 = bordeDeOtros(pc, q1), b2 = bordeDeOtros(pc, q2);
+            set.add(b1 < b2 - 1e-6 ? q1 : b2 < b1 - 1e-6 ? q2 : Math.min(q1, q2));
+          }
+        }
+      }
       cortaron.push(set);
     }
     const cand = new Map();   // cara suelta -> [cuartos en orden]
