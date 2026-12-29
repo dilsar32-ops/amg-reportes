@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-29-R841';
+  const APP_BUILD = '2026-12-29-R842';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -85735,7 +85735,10 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }};
   }
   function ccFuentePlano(){
-    return { fotos: async () => {
+    // (R842, 29-dic-2026) UN PLANO, UNA FOTO: la clave del plano viaja con cada hoja; al entrar la nueva, la nube quita de ese
+    // proyecto las hojas que este mismo plano mandó antes (Amilcar: «si subes el nuevo debes borrar el viejo»).
+    const clave = /^[A-Za-z0-9._-]{1,100}$/.test(String(floorplanId || '')) ? 'plano|' + floorplanId : '';
+    return { clave, fotos: async () => {
       if(!floorplanData) throw new Error('no hay un plano escaneado');
       const cuando = new Date().toISOString();
       const plano = await ccHojasDelPlano('floorplan');
@@ -85955,6 +85958,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(!(await ccVerAntes(paquete.items, proyecto))) return null;
       const enviados = ccLeer(CC_ENVIADOS_KEY, {});
       const clave = tab + '|' + proyecto.id;
+      const ccCe = fuente.clave ? { clave: String(fuente.clave), envio: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) } : null;   // (R842)
       let forzar = false;
       if(paquete.firma && enviados[clave] && enviados[clave].firma === paquete.firma){
         if(!(rdSiNoEnRd() ? await rdPreguntar({ titulo: r135('Esto ya se mandó', 'This was already sent'), quien: proyecto.nombre, texto: r135('Lo mismo ya está en ese perfil de CompanyCam. ¿Mandarlo otra vez?', 'The same thing is already in that CompanyCam profile. Send it again?'),
@@ -85976,7 +85980,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       }
       if(ccWeb){
         let subidas = 0;
-        try{ subidas = await ccSubirDesdeWeb(proyecto, cliente, paquete.items, forzar); }
+        try{ subidas = await ccSubirDesdeWeb(proyecto, cliente, paquete.items, forzar, ccCe); }
         catch(e){ hideOverlay(); alert('No se pudo subir a CompanyCam: ' + (e.message || e)); return null; }
         hideOverlay();
         enviados[clave] = { firma: paquete.firma, at: Date.now() };
@@ -85986,7 +85990,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         return proyecto;
       }
       showOverlay('Guardando para subir…');
-      try{ await ccEncolar(proyecto, tab, cliente, paquete.items, { forzar, ref: fuente.ref || null }); }
+      try{ await ccEncolar(proyecto, tab, cliente, paquete.items, { forzar, ref: fuente.ref || null, ce: ccCe }); }
       catch(e){ hideOverlay(); alert('No se pudo guardar en el teléfono para subir: ' + e.message); return null; }
       hideOverlay();
       enviados[clave] = { firma: paquete.firma, at: Date.now() };
@@ -86002,7 +86006,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (R821) Sin la app del teléfono: el navegador no puede subir directo a CompanyCam (su almacén S3 no acepta
   // páginas web), así que cada hoja va a la nube (accion foto_directa) y la nube hace los tres pasos, como con
   // Contents. Una por una, con su número en pantalla; si una falla se dice cuántas ya subieron.
-  async function ccSubirDesdeWeb(proyecto, cliente, items, forzar){
+  async function ccSubirDesdeWeb(proyecto, cliente, items, forzar, ce){
     const n = items.length, LIMITE = 4500000;
     let hechas = 0;
     for(let k = 0; k < n; k++){
@@ -86018,7 +86022,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       for(let intento = 0; intento < 3; intento++){
         try{
           await ccLlamar({ accion: 'foto_directa', project_id: String(proyecto.id), data: d.split(',')[1], filename: nombre,
-            descripcion: String(it.descripcion || '').slice(0, 300), captured_at: it.capturada || new Date().toISOString(), tags: (it.tags || []).slice(0, 5), forzar: !!forzar });
+            descripcion: String(it.descripcion || '').slice(0, 300), captured_at: it.capturada || new Date().toISOString(), tags: (it.tags || []).slice(0, 5), forzar: !!forzar, ...(ce || {}) });
           falla = null; break;
         }catch(e){ falla = e; if(e.permanente || e.sesion || intento === 2) break; await ccEsperar(1500 * (intento + 1)); }
       }
@@ -86070,7 +86074,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         lista.push({ archivo, propio: true, descripcion: String(it.descripcion || '').slice(0, 300), tags: (it.tags || []).slice(0, 5), capturada: it.capturada || new Date().toISOString(), estado: 'pendiente', intentos: 0 });
       }
       const cola = ccLeer(CC_COLA_KEY, []);
-      cola.push({ id, carpeta, projectId: String(proyecto.id), proyecto: String(proyecto.nombre || ''), tab, cliente: cliente.nombre || cliente.direccion || '', creado: Date.now(), forzar: !!(opts && opts.forzar), ref: (opts && opts.ref) || null, items: lista });
+      cola.push({ id, carpeta, projectId: String(proyecto.id), proyecto: String(proyecto.nombre || ''), tab, cliente: cliente.nombre || cliente.direccion || '', creado: Date.now(), forzar: !!(opts && opts.forzar), ref: (opts && opts.ref) || null, ce: (opts && opts.ce) || null, items: lista });
       if(!ccGuardar(CC_COLA_KEY, cola)) throw new Error('no hay espacio');
     }catch(e){
       try{ await F.rmdir({ path: carpeta, directory: 'DATA', recursive: true }); }catch(e2){}   // nada a medias en el telefono
@@ -86112,11 +86116,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const nombre = (t.cliente + ' - ' + it.descripcion).replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) + '.jpg';
     // El servidor recuerda cada foto (md5) por proyecto: si una vuelta anterior
     // la subio pero el telefono no recibio la respuesta, contesta "ya".
-    const ini = await ccLlamar({ accion: 'foto_inicio', project_id: t.projectId, content_type: 'image/jpeg', checksum: md5, filename: nombre, forzar: !!t.forzar });
+    const ini = await ccLlamar({ accion: 'foto_inicio', project_id: t.projectId, content_type: 'image/jpeg', checksum: md5, filename: nombre, forzar: !!t.forzar, ...(t.ce || {}) });
     if(!ini.ya){
       const put = await S.subir({ path: it.archivo, url: ini.upload_url, headers: ini.headers || {} });
       if(!(put.status >= 200 && put.status < 300)){ const e = new Error('S3 ' + put.status); e.permanente = put.status >= 400 && put.status < 500 && ![400, 403, 408, 429].includes(put.status); throw e; }
-      await ccLlamar({ accion: 'foto_fin', project_id: t.projectId, upload_id: ini.upload_id, checksum: md5, forzar: !!t.forzar, descripcion: it.descripcion, captured_at: it.capturada, tags: it.tags });
+      await ccLlamar({ accion: 'foto_fin', project_id: t.projectId, upload_id: ini.upload_id, checksum: md5, forzar: !!t.forzar, descripcion: it.descripcion, captured_at: it.capturada, tags: it.tags, ...(t.ce || {}) });
     }
     hechas.push({ p: t.projectId, m: md5 });
     ccGuardar(CC_HECHAS_KEY, hechas.slice(-800));
