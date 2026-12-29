@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-29-R838';
+  const APP_BUILD = '2026-12-29-R839';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -110502,6 +110502,67 @@ function lumiIncompleteSpeechReply(text){
       + '<button type="button" class="k4-ccver k4-vermapa" data-rdtj-vermapa="' + esc(id) + '"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.4"/></svg><span>'
       + rdtjEs('Ver en el mapa', 'See on the map') + '</span><b aria-hidden="true">›</b></button>';
   }
+  // ==== (R839, 29-dic-2026) TOQUE SOSTENIDO = COPIAR ==== El dueño: «le pucho clic sostenido para copiarla y no me deja copiar la dirección o
+  // el nombre. Cada dirección que yo quiera, pucho directamente y me la deje copiar.» Dejar el dedo medio segundo sobre un nombre o una dirección
+  // lo copia y sale «Copiado» abajo. Vale en la ventana de la casa del Mapa, la tarjeta del trabajo, la hoja de la parada y cualquier renglón
+  // que sea una dirección. Dentro de un mensaje normal NO: ahí el toque sostenido sigue abriendo el menú del mensaje. El toque corto no cambia.
+  const COPIA = { t: 0, x: 0, y: 0, el: null, at: 0, come: 0 };
+  const COPIA_SEL = '[data-copiar], .rdmt-ven-tt > b, .rdmt-ven-tt > small, a.rdmt-fi-dir, .rcx-cab b, .rcx-cab small, a.k4-dir, .rdtj-n';
+  const COPIA_DIR = /^\d{1,6}[A-Za-z]?\s+\S.{4,100}$/, COPIA_DIR2 = /,|\b(st|street|dr|drive|rd|road|ave|avenue|ln|lane|ct|court|way|blvd|pl|place|cir|circle|ter|terrace|pkwy|hwy|sq|trl|trail)\b\.?/i;
+  const copiaLimpio = x => String(x || '').replace(/\s+/g, ' ').trim();
+  function copiaTexto(t){
+    try{
+      if(!t || !t.closest || t.closest('input, textarea, select, [contenteditable="true"], canvas, .rdmt-pin, .rdmt-fila, .maplibregl-map')) return '';
+      let el = t.closest(COPIA_SEL);
+      if(!el && !t.closest('.msg-b')){   // cualquier renglón que SEA una dirección (número + calle), fuera de los mensajes
+        let c = t; for(let i = 0; i < 3 && c && c !== document.body; i++, c = c.parentElement){ const x = copiaLimpio(c.textContent); if(x.length <= 110 && COPIA_DIR.test(x) && COPIA_DIR2.test(x)){ el = c; break; } }
+      }
+      if(!el) return '';
+      if(el.dataset && el.dataset.copiar) return copiaLimpio(el.dataset.copiar);
+      let x = copiaLimpio(el.textContent);
+      if(el.matches('.rdtj-n')) x = x.split(' · ')[0];
+      if(el.matches('a[href*="daddr="]')){ try{ const d = copiaLimpio(decodeURIComponent((el.getAttribute('href').match(/daddr=([^&]+)/) || [])[1] || '')); if(d && /[A-Za-z]/.test(d) && d.length >= x.length) x = d; }catch(e){} }   // la dirección completa, no la recortada
+      return x.length >= 2 && x.length <= 200 ? x : '';
+    }catch(e){ return ''; }
+  }
+  function copiaAviso(txt, ok){
+    try{
+      let d = document.getElementById('copiaAviso'); if(d) d.remove();
+      d = document.createElement('div'); d.id = 'copiaAviso'; d.setAttribute('role', 'status');
+      d.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 96px);z-index:2147483000;max-width:86vw;padding:11px 16px;border-radius:14px;background:rgba(20,24,32,.94);color:#fff;font:600 14.5px/1.3 "Avenir Next",-apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 6px 22px rgba(0,0,0,.3);overflow-wrap:anywhere';
+      if(ok){ d.textContent = '✓ ' + rdtjEs('Copiado: ', 'Copied: ') + txt; d.style.pointerEvents = 'none'; }
+      else {   // el teléfono no dejó copiar sin un toque: un botón, un toque y listo
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = rdtjEs('Copiar: ', 'Copy: ') + txt;
+        b.style.cssText = 'all:unset;display:block;color:#fff;font:inherit;cursor:pointer'; d.appendChild(b);
+        b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); copiaEscribir(txt, true).then(si => { if(si) copiaAviso(txt, true); else d.remove(); }); });
+      }
+      document.body.appendChild(d); setTimeout(() => { try{ if(d.parentNode) d.remove(); }catch(e){} }, ok ? 2200 : 6000);
+    }catch(e){}
+  }
+  async function copiaEscribir(txt, conToque){
+    try{ const P = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Portapapeles; if(P && P.copiar){ const r = await P.copiar({ texto: txt }); if(r && r.ok) return true; } }catch(e){}
+    try{ if(navigator.clipboard && navigator.clipboard.writeText){ await navigator.clipboard.writeText(txt); return true; } }catch(e){}
+    try{ const ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;font-size:16px'; document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, txt.length);
+      const si = document.execCommand('copy'); ta.remove(); if(si) return true; }catch(e){}
+    return false;
+  }
+  function copiaYa(txt){ COPIA.at = Date.now(); COPIA.come = Date.now() + 900; copiaEscribir(txt).then(si => copiaAviso(txt, si)); }
+  const copiaSuelta = () => { clearTimeout(COPIA.t); COPIA.t = 0; COPIA.el = null; };
+  document.addEventListener('touchstart', e => {
+    copiaSuelta(); if(!e.touches || e.touches.length !== 1) return;
+    const t = e.target, txt = copiaTexto(t); if(!txt) return;
+    COPIA.x = e.touches[0].clientX; COPIA.y = e.touches[0].clientY; COPIA.el = t;
+    COPIA.t = setTimeout(() => { COPIA.t = 0; const x = copiaTexto(COPIA.el); COPIA.el = null; if(x) copiaYa(x); }, 520);
+  }, { capture: true, passive: true });
+  document.addEventListener('touchmove', e => { if(!COPIA.t) return; const p = e.touches && e.touches[0]; if(!p || Math.abs(p.clientX - COPIA.x) > 10 || Math.abs(p.clientY - COPIA.y) > 10) copiaSuelta(); }, { capture: true, passive: true });
+  document.addEventListener('touchend', e => { copiaSuelta(); if(Date.now() < COPIA.come && e.cancelable) e.preventDefault(); }, { capture: true, passive: false });   // ya copió: soltar no abre Mapas
+  document.addEventListener('touchcancel', copiaSuelta, true);
+  document.addEventListener('click', e => { if(Date.now() < COPIA.come && !(e.target && e.target.closest && e.target.closest('#copiaAviso'))){ COPIA.come = 0; e.preventDefault(); e.stopPropagation(); } }, true);
+  document.addEventListener('contextmenu', e => {   // la compu (clic derecho) y el teléfono cuando avisa él mismo
+    const txt = copiaTexto(e.target); if(!txt) return; e.preventDefault(); e.stopPropagation();
+    if(Date.now() - COPIA.at > 1200){ copiaSuelta(); copiaYa(txt); COPIA.come = 0; }
+  }, true);
+  (function(){ try{ const st = document.createElement('style'); st.id = 'copiaCss'; st.textContent = COPIA_SEL.split(', ').join(',') + '{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}'; document.head.appendChild(st); }catch(e){} })();
   function rdtjVerMapa(id){
     const m = MSG.lista.find(x => x.id === id) || (typeof rdtgPseudoDe === 'function' ? rdtgPseudoDe(id) : null) || (typeof rdjlCard === 'function' ? rdjlCard(id) : null); if(!m) return;
     const t = rdtjAdj(m, 'trabajo'), tom = rdtjAdj(m, 'trabajo_tomado'), dat = t || tom; if(!dat) return;
@@ -127679,7 +127740,7 @@ function lumiIncompleteSpeechReply(text){
   }
   const rcxBtn = (attr, txt, cls) => '<button type="button" class="' + (cls || '') + '" ' + attr + '>' + txt + '</button>';
   function rcxCab(p, ic, titulo, cl){
-    return '<div class="rcx-cab"><span class="rcx-n ' + (cl || '') + '">' + ic + '</span><span><b>' + (titulo ? esc(titulo) : '<span data-no-idioma>' + esc(rcxNom(p)) + '</span>') + '</b><small data-no-idioma>'
+    return '<div class="rcx-cab"><span class="rcx-n ' + (cl || '') + '">' + ic + '</span><span><b>' + (titulo ? esc(titulo) : '<span data-no-idioma>' + esc(rcxNom(p)) + '</span>') + '</b><small data-no-idioma data-copiar="' + esc(String((p && p.direccion) || '')) + '">'
       + esc([typeof rdmtCalle === 'function' ? rdmtCalle(p.direccion) : '', typeof rdmtCiudad === 'function' ? rdmtCiudad(p.direccion) : ''].filter(Boolean).join(', ')) + '</small>' + rcxEqHtml(p) + '</span></div>';
   }
   // ==== (R838, 29-dic-2026) LOS ATAJOS EN CADA PARADA DE «RUTA DE HOY» (diseño A, aprobado por el dueño en imagen) ====
