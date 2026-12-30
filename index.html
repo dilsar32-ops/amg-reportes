@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R854';
+  const APP_BUILD = '2026-12-30-R855';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -110963,14 +110963,31 @@ function lumiIncompleteSpeechReply(text){
     const k = est.cancelado ? 'can' : est.cerrado ? 'cer' : va ? 'tom' : 'sin';
     return { id: c.id, c, d, est, k, va, mio: !!(va && va.k === yo), abre, desde, act, suena: n < 6 && Date.now() - desde < 31 * 60000, jefe: msgMio(c) || msgSoyOficina() };
   }
+  function rdjlFirma(con){
+    let s = '';   // (R855) qué tarjetas «ve» este chat ahora mismo; si cambia, la bajada se vuelve a pedir
+    for(const m of MSG.lista){ if(!m || m.borrado_at || msgOtro(m) !== con) continue;
+      const a = rdtjAdj(m, 'trabajo_tomado'); if(a && a.ref) s += a.ref + ','; else if(!m.responde_a && rdtjAdj(m, 'trabajo')) s += m.id + ','; }
+    return s;
+  }
   function rdjlLista(con){
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h0 = hoy.getTime(), lim = Date.now() - 2 * 86400000, vistos = new Set(), out = [];
+    const mete = t => { if(t.act >= h0 || ((t.k === 'sin' || t.k === 'tom') && t.act >= lim)) out.push(t); };
     const mira = c => { if(!c || vistos.has(c.id) || c.borrado_at || !rdtjAdj(c, 'trabajo')) return;
       if(msgOtro(c) !== con && !(RDJL.atCon === con && RDJL.cards.has(c.id))) return;   // (R832) la tomada/reenviada a este equipo: vive en otra plática pero el chat la pinta (RDJL.cards), también cuenta
       vistos.add(c.id);
       if(!msgVisible(c)) return;   // lo que borró de la plática, tampoco aquí
-      const t = rdjlUno(c); if(t.act >= h0 || ((t.k === 'sin' || t.k === 'tom') && t.act >= lim)) out.push(t); };
+      mete(rdjlUno(c)); };
     MSG.lista.forEach(mira); RDJL.cards.forEach(mira);
+    // (R855) la copia «TRABAJO TOMADO» del chat cuenta por sí sola: trae los datos completos del trabajo.
+    // Antes la reglita esperaba a bajar la tarjeta madre de otra plática, y si la bajada corría temprano (lista aún
+    // vacía) o la madre era de una plática ajena (cuadrilla sin permiso), el contador quedaba en 0 para siempre.
+    MSG.lista.forEach(c => { if(!c || c.borrado_at || msgOtro(c) !== con || !msgVisible(c)) return;
+      const a = rdtjAdj(c, 'trabajo_tomado'); if(!a || !a.ref || vistos.has(a.ref)) return;
+      vistos.add(a.ref);
+      const falso = { id: a.ref, created_at: c.created_at, de_user_id: c.de_user_id, de_nombre: a.quien || c.de_nombre, adjuntos: [Object.assign({}, a, { tipo: 'trabajo' })] };
+      const t = rdjlUno(falso);
+      if(t.k === 'sin'){ t.k = 'tom'; t.va = t.va || { k: null, nombre: a.quien || '' }; }   // la copia ES una toma, aunque las respuestas de la madre no estén a mano
+      mete(t); });
     return out.sort((a, b) => String(b.c.created_at).localeCompare(String(a.c.created_at)));
   }
   // ---- la fila bajo la cabecera ----
@@ -110984,6 +111001,7 @@ function lumiIncompleteSpeechReply(text){
     if(RDJL.abierta && RDJL.abiertaCon !== con) rdjlCerrar();
     if(!si){ if(!t.hidden){ t.hidden = true; t.innerHTML = ''; t._h = ''; } return; }
     if(RDJL.atCon !== con || Date.now() - RDJL.at > 120000) rdjlTraer();
+    else if(rdjlFirma(con) !== RDJL.firma) rdjlTraer();   // (R855) llegaron tarjetas o copias nuevas al chat: bajar otra vez (estado completo de las madres)
     const ts = rdjlLista(con), n = k => ts.filter(x => x.k === k).length, sin = n('sin'), tom = n('tom'), cer = n('cer'), can = n('can');
     const pt = c => '<i class="rdjl-pt" style="background:' + c + '"></i>';
     const partes = [sin ? '<b>' + pt('#ff5a5f') + sin + rdtjEs(' sin tomar', ' not taken') + '</b>' : '', tom ? '<span>' + pt('#2bb05c') + tom + (tom === 1 ? rdtjEs(' tomado', ' taken') : rdtjEs(' tomados', ' taken')) + '</span>' : '',
@@ -111014,6 +111032,7 @@ function lumiIncompleteSpeechReply(text){
   // ---- lo que la plática no trae: se le pide a la nube (cada 2 minutos con la plática abierta, y al abrir la ventana) ----
   async function rdjlTraer(){
     const con = MSG.con; RDJL.atCon = con; RDJL.at = Date.now();
+    try{ RDJL.firma = rdjlFirma(con); }catch(e){ RDJL.firma = ''; }   // (R855)
     if(!con || !msgEsGrupo(con) || RDJL.va2 || msgEsCasual() || !(typeof cloudOn === 'function' && cloudOn())) return;
     const f = msgViejosFiltro(con); if(!f) return;
     RDJL.va2 = true;
