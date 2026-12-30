@@ -25528,7 +25528,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R859';
+  const APP_BUILD = '2026-12-30-R860';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -72794,6 +72794,27 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return true;
   }
   window.__cuentaBajadaATemporal = cuentaBajadaATemporal;
+  // (R860) Al abrir sin cuenta: si en este teléfono quedó guardada la cuenta que bajaron a temporal y el dueño ya la volvió a subir
+  // (está activa), vuelve esa misma cuenta sola. Sin señal no se toca nada (se vuelve a mirar la próxima vez); si la cuenta ya no existe
+  // o su llave ya no sirve, se olvida.
+  async function cuentaBajadaVuelve(){
+    let g = null; try{ g = JSON.parse(localStorage.getItem('ses_cuenta_bajada') || 'null'); }catch(e){}
+    if(!g || !g.refresh_token || !g.user_id) return false;
+    const antes = SES;
+    try{
+      SES = g; saveSes();
+      const r = await authFetch('/rest/v1/profiles?select=status&id=eq.' + encodeURIComponent(g.user_id) + '&limit=1', { headers: cloudHeaders() });
+      if(r && (r.status === 401 || r.status === 403)){ try{ localStorage.removeItem('ses_cuenta_bajada'); }catch(e){} throw new Error('llave vieja'); }
+      if(!r || !r.ok) throw new Error('sin señal');
+      const rows = await r.json();
+      if(!rows.length){ try{ localStorage.removeItem('ses_cuenta_bajada'); }catch(e){} throw new Error('ya no existe'); }
+      if(rows[0].status !== 'active') throw new Error('sigue en pausa');
+      try{ localStorage.removeItem('ses_cuenta_bajada'); }catch(e){}
+      try{ rdTemporalOlvidar(); }catch(e){}
+      return true;
+    }catch(e){ try{ localStorage.removeItem('ses'); }catch(z){} SES = antes; return false; }
+  }
+  window.__cuentaBajadaVuelve = cuentaBajadaVuelve;
   function showPausedGate(status){
     $('#authPausedTitle').textContent = status === 'removed' ? 'Ya no es parte del equipo' : 'Cuenta pausada';
     $('#authPausedMsg').textContent = status === 'removed'
@@ -84650,6 +84671,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(await checkRecoveryLink()) return;
     let once = null, expired = null;
     try{ once = sessionStorage.getItem('sideOnce'); sessionStorage.removeItem('sideOnce'); expired = sessionStorage.getItem('expiredMsg'); sessionStorage.removeItem('expiredMsg'); }catch(e){}
+    if(!signedIn()){ try{ await cuentaBajadaVuelve(); }catch(e){} }   // (R860) la cuenta bajada a temporal que el dueño volvió a subir
     if(signedIn()){
       try{ rdTemporalOlvidar(); }catch(e){}   // (R20b) lo mismo si la cuenta abre y se queda en la puerta (cerrar sesión o borrar la cuenta desde ahí)
       const afterProfile = (prof)=>{
