@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R853';
+  const APP_BUILD = '2026-12-30-R854';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -82322,7 +82322,35 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }
   }
 
+  // (R854, 30-dic-2026, temporal a trabajador) El manager marcó a este temporal para subirlo a cuenta de trabajador
+  // (casual_workers.subir_a_cuenta, SQL fr-73). Al entrar con su PIN la app le abre su cuenta sola: sesión nueva +
+  // casual_subir_a_cuenta (misma empresa, su nombre, sus grupos de Mensajes) y sigue como cualquier trabajador: su código
+  // personal y la app completa (mapa, visitas, horas, gastos). Si no está marcado, o no hay señal, entra como temporal igual que antes.
+  // Solo por la puerta de Restoration Doctor (la de mudanza no tiene cuentas de crew).
+  async function casualSubirACuenta(ses, side){
+    if(!ses || !ses.pin || !ses.joinCode || side === 'mudanza') return false;
+    const cred = { p_join_code: ses.joinCode, p_name: ses.name, p_pin: ses.pin };
+    let toca = false;
+    try{ toca = (await authPost('/rest/v1/rpc/casual_subir_pendiente', cred)) === true; }catch(e){ return false; }   // sin la función (404) o sin señal: temporal
+    if(!toca) return false;
+    const antes = SES;
+    try{
+      await anonSession();
+      let r;
+      try{ r = await authPost('/rest/v1/rpc/casual_subir_a_cuenta', cred, SES.access_token); }
+      catch(e){ try{ localStorage.removeItem('ses'); }catch(z){} SES = antes; return false; }   // la sesión anónima no se queda guardada sin empresa
+      SES.company_id = r.company_id; SES.role = 'crew'; delete SES.rol_real; delete SES.manager_de; SES.full_name = r.name || ses.name; saveSes();
+      try{ clearCasualSes(); }catch(e){}   // con cuenta, el temporal guardado en este teléfono ya no entra solo
+      SIDE = 'restauracion'; applySide();
+      if(!(await offerPersonalCode())) enterApp();
+      return true;
+    }catch(e){ return false; }
+  }
+  window.__casualSubirACuenta = casualSubirACuenta;
   function enterCasualHome(ses, history, side){
+    casualSubirACuenta(ses, side).then(ok => { if(!ok) enterCasualHomeTemporal(ses, history, side); });
+  }
+  function enterCasualHomeTemporal(ses, history, side){
     SIDE = side || 'restauracion'; applySide();
     gate.classList.add('done');
     try{ rdEmpresaGuardar(SIDE); }catch(e){}   // (R20) la próxima apertura entra sola aquí
