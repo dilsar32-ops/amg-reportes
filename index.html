@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R844';
+  const APP_BUILD = '2026-12-30-R845';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -120342,24 +120342,97 @@ function lumiIncompleteSpeechReply(text){
     document.head.appendChild(st); }catch(e){} })();
   function rdmtInfoBtnHtml(w){ return w && w.tipo !== 'nuevo' ? '<button type="button" class="rdmt-infoq" data-rdmt-infot="' + esc(w.k) + '" aria-label="' + esc(rdmtT('Información del trabajo')) + '">?</button>' : ''; }
   // ❓ la hoja «Información del trabajo»
+  // ==== (R845, 30-dic-2026) «INFORMACIÓN DEL TRABAJO» EN MOSAICO (estilo B, aprobado por el dueño) ====
+  // QUÉ YA HAY: Plano, Medidas, Mapa de humedad (lecturas del plano), Matterport (lo busca la nube en CompanyCam: foto con la
+  // etiqueta o la descripción «Matterport», o un documento con ese nombre), Conteo de equipo y Fotos (total en CompanyCam · de hoy).
+  // Cada ficha abre eso mismo. Abajo EL CLIENTE (teléfono, quiénes fueron, pick up, notas) y la tabla de equipo. Ya no trae
+  // «Ver en CompanyCam»: ese atajo vive en la hoja de la casa (R844).
+  Object.assign(IDI_DICC, { "QUÉ YA HAY": "WHAT'S DONE", "EL CLIENTE": "THE CLIENT", "Plano": "Floor plan", "Medidas": "Measurements", "Mapa de humedad": "Moisture map",
+    "Matterport": "Matterport", "Conteo de equipo": "Equipment count", "Fotos": "Photos", "falta": "missing", "buscando en CompanyCam…": "checking CompanyCam…",
+    "sin proyecto en CompanyCam": "no CompanyCam project", "sin señal": "no signal", "en CompanyCam": "in CompanyCam", "1 punto · {c}": "1 spot · {c}", "{n} puntos · {c}": "{n} spots · {c}",
+    "1 foto": "1 photo", "{n} fotos": "{n} photos", "{n} hoy": "{n} today", "Llamar al cliente": "Call the client", "Fue 1 persona · {v}": "1 person went · {v}",
+    "Fueron {n} personas · {v}": "{n} people went · {v}", "1 visita": "1 visit", "{n} visitas": "{n} visits", "última": "last", "Último conteo: {c}": "Last count: {c}" });
+  // lo que la app ya guarda de esa casa: plano (cuándo), medidas (fecha) y mapa de humedad (puntos del plano)
+  function rdmtInfoEstados(w){
+    const t = { nombre: String(w.cliente || ''), direccion: String(w.direccion || '') }, r = { plano: null, medidas: null, humedad: null };
+    try{
+      let ps = []; try{ ps = trPlanosDeLaCasa(t); }catch(e){} try{ if(typeof trPlanosEquipo === 'function') ps = ps.concat(trPlanosEquipo(t)); }catch(e){}
+      if(ps.length){ r.plano = { at: Math.max.apply(null, ps.map(e => +e.at || 0)) };
+        let n = 0, hAt = 0; ps.forEach(e => { const m = e && e.data && Array.isArray(e.data._moistureMarks) ? e.data._moistureMarks : []; if(m.length){ n += m.length; hAt = Math.max(hAt, +e.at || 0); } });
+        if(n) r.humedad = { n, at: hAt }; }
+    }catch(e){}
+    try{ const ms = medLeerGuardadas().filter(x => x && trEsLaCasa(t, { client: x.cliente, address: x.dir })); if(ms.length) r.medidas = { fecha: ms.map(x => String(x.fecha || '')).sort().pop() || '' }; }catch(e){}
+    return r;
+  }
+  // lo que sabe CompanyCam de esa casa (la nube lo busca; 1 toque = 1 búsqueda, y se queda mientras el mapa esté abierto)
+  function rdmtCcEstado(w){
+    const E = RDMT.ccEst || (RDMT.ccEst = {}), clave = String(w.dir_key || w.k), x = E[clave];
+    if(x && (x.va || x.r || Date.now() - x.t < 60000)) return x;
+    E[clave] = { t: Date.now(), va: true, r: null };
+    Promise.resolve().then(() => ccLlamar({ accion: 'estado_proyecto', nombre: String(w.cliente || ''), direccion: String(w.direccion || '') }))
+      .then(r => { const P = r && r.proyecto ? r.proyecto : null; E[clave] = { t: Date.now(), r: P || { nada: true } }; if(P && P.id) (RDMT.ccProy || (RDMT.ccProy = {}))[clave] = String(P.id); })
+      .catch(() => { E[clave] = { t: Date.now(), r: null, err: true }; })
+      .then(() => { RDMT.firma = ''; try{ rdmtPintar(); }catch(e){} });
+    return E[clave];
+  }
+  function rdmtTelBonito(href){ const d = String(href || '').replace(/\D/g, ''), n = d.length === 11 && d[0] === '1' ? d.slice(1) : d; return n.length === 10 ? '(' + n.slice(0, 3) + ') ' + n.slice(3, 6) + '-' + n.slice(6) : (n || ''); }
   function rdmtInfoTrabajoHtml(w, d){
-    const l = rdmtEqLista(w), c = rdmtEqCuando(w);
-    let h = '<p class="rdmt-pn-s">' + esc(rdmtT('EQUIPO')) + (c ? ' · ' + esc(rdmtF('Último conteo: {c}', { c })) : '') + '</p>';
+    const st = rdmtInfoEstados(w), cc = rdmtCcEstado(w), P = cc && cc.r && !cc.r.nada ? cc.r : null, busca = !!(cc && cc.va);
+    const k = esc(w.k), cu = ms => { try{ return ms ? rdmtCuando(new Date(+ms).toISOString()) : ''; }catch(e){ return ''; } }, sv = (pth, c) => rdtjSvg(pth, c || 'currentColor');
+    const sinCc = cc && cc.err ? rdmtT('sin señal') : rdmtT('sin proyecto en CompanyCam');
+    const tile = (attrs, cl, ic, tit, sub, ok) => '<button type="button" class="rdmt-it ' + cl + (ok === false ? ' falta' : '') + '" ' + attrs + '><i aria-hidden="true">' + ic + '</i><b>' + tit + '</b><small data-no-idioma>' + esc(sub || '') + '</small>'
+      + (ok === true ? '<span class="rdmt-it-ok">' + rdmtSvg(RDMT_SV.ok, '#fff') + '</span>' : ok === false ? '<span class="rdmt-it-no"></span>' : '<span class="rdmt-it-esp"></span>') + '</button>';
+    let h = '<p class="rdmt-pn-s">' + esc(rdmtT('QUÉ YA HAY')) + '</p><div class="rdmt-it-g">';
+    h += tile('data-rdmt-atj="plano" data-rdmt-atjk="' + k + '"', 'pl', sv(RDJA_SV.plano), esc(rdmtT('Plano')), st.plano ? cu(st.plano.at) : rdmtT('falta'), !!st.plano);
+    h += tile('data-rdmt-atj="medidas" data-rdmt-atjk="' + k + '"', 'md', sv(RDJA_SV.regla), esc(rdmtT('Medidas')), st.medidas ? (st.medidas.fecha ? rdmtFechaCorta(st.medidas.fecha) : '') : rdmtT('falta'), !!st.medidas);
+    h += tile('data-rdmt-atj="plano" data-rdmt-atjk="' + k + '"', 'hm', '💧', esc(rdmtT('Mapa de humedad')), st.humedad ? rdmtF(st.humedad.n === 1 ? '1 punto · {c}' : '{n} puntos · {c}', { n: st.humedad.n, c: cu(st.humedad.at) }) : rdmtT('falta'), !!st.humedad);
+    const mp = P && P.matterport;
+    h += tile(P ? 'data-rdmt-ccver="' + k + '"' : 'disabled', 'mp', '🏠', esc(rdmtT('Matterport')), busca ? rdmtT('buscando en CompanyCam…') : mp ? ([mp.at ? cu(mp.at * 1000) : '', rdmtCorto(mp.por || '')].filter(Boolean).join(' · ') || rdmtT('en CompanyCam')) : P ? rdmtT('falta') : sinCc, busca ? null : !!mp);
+    const eqL = rdmtEqLista(w), eqc = rdmtEqCuando(w);
+    h += tile('data-rdmt-atj="equipo" data-rdmt-atjk="' + k + '"', 'eq', sv(RDTJ_SVC.herr), esc(rdmtT('Conteo de equipo')), eqL.length ? eqc : rdmtT('falta'), eqL.length > 0);
+    const fh = typeof rdmtFotosDe === 'function' ? rdmtFotosDe(w) : null, nh = fh ? (+fh.fotos || 0) : 0;
+    h += tile(P ? 'data-rdmt-ccver="' + k + '"' : 'disabled', 'cc', sv(RDJA_SV.cam), P ? esc(rdmtF(+P.fotos === 1 ? '1 foto' : '{n} fotos', { n: +P.fotos || 0 })) : esc(rdmtT('Fotos')),
+      busca ? rdmtT('buscando en CompanyCam…') : P ? [nh ? rdmtF('{n} hoy', { n: nh }) : '', P.ultima_foto ? cu(P.ultima_foto * 1000) : ''].filter(Boolean).join(' · ') : sinCc, busca ? null : P ? (+P.fotos > 0) : false);
+    h += '</div>';
+    // EL CLIENTE
+    let c = '';
+    try{ const tel = rdmtAtjTel(w); if(tel) c += '<a class="rdmt-if" href="' + esc(tel) + '"><i class="te" aria-hidden="true">' + sv(RDTJ_SVC.tel) + '</i><span><b data-no-idioma>' + esc(rdmtTelBonito(tel)) + '</b><small>' + esc(rdmtT('Llamar al cliente')) + '</small></span><em aria-hidden="true">›</em></a>'; }catch(e){}
+    try{ const g = w.gente || []; if(g.length){ const pc = new Map((d.personas || []).map(p => [p.id, p])), vis = g.reduce((a, x) => a + (+x.veces || 1), 0), u = g[0], pu = pc.get(u.id) || {};
+      c += '<div class="rdmt-if"><i class="pe" aria-hidden="true">👥</i><span><b>' + esc(rdmtF(g.length === 1 ? 'Fue 1 persona · {v}' : 'Fueron {n} personas · {v}', { n: g.length, v: vis === 1 ? rdmtT('1 visita') : rdmtF('{n} visitas', { n: vis }) })) + '</b><small data-no-idioma>' + esc(rdmtT('última') + ': ' + (pu.n || rdmtCorto(u.n) || '?') + ' · ' + rdmtHace(u.f)) + '</small></span></div>'; } }catch(e){}
+    const filas = [];
+    if(w.retiro) filas.push('🚚 ' + rdmtF('Pick up: {d}', { d: rdmtFechaCorta(w.retiro) }));
+    try{ const N = typeof rdmtNotasCasaDe === 'function' ? rdmtNotasCasaDe(w) : null, n = N ? (N.falta || []).filter(x => x && !x.hecho_at).length : 0;
+      if(n) filas.push('📝 ' + (n === 1 ? rdmtT('1 nota pendiente') : rdmtF('{n} notas pendientes', { n }))); }catch(e){}
+    filas.forEach(t => { c += '<div class="rdmt-if"><span><b>' + esc(t) + '</b></span></div>'; });
+    if(c) h += '<p class="rdmt-pn-s">' + esc(rdmtT('EL CLIENTE')) + '</p><div class="rdmt-if-l">' + c + '</div>';
+    // EQUIPO EN SITIO
+    const l = eqL;
     if(l.length){ const tot = l.reduce((a, x) => a + (x.s || 0), 0), det = Array.isArray(w.eqDet) && w.eqDet.length;
+      h += '<p class="rdmt-pn-s">' + esc(rdmtT('EQUIPO')) + ' · ' + tot + (eqc ? ' <small data-no-idioma>· ' + esc(rdmtF('Último conteo: {c}', { c: eqc })) + '</small>' : '') + '</p>';
       h += '<table class="rdmt-eqt"><thead><tr><th>' + esc(rdmtT('Artículo')) + '</th>' + (det ? '<th>' + esc(rdmtT('Puesto')) + '</th><th>' + esc(rdmtT('Retirado')) + '</th>' : '') + '<th>' + esc(rdmtT('En sitio')) + '</th></tr></thead><tbody>'
         + l.map(x => '<tr><td><i aria-hidden="true">' + rdmtEqIc(x.n) + '</i> <span data-no-idioma>' + esc(rdmtEqNom(x.n)) + '</span></td>' + (det ? '<td>' + x.p + '</td><td>' + x.r + '</td>' : '') + '<td><b>' + x.s + '</b></td></tr>').join('')
         + '<tr class="tot"><td>' + esc(rdmtT('Total en sitio')) + '</td>' + (det ? '<td></td><td></td>' : '') + '<td>' + tot + '</td></tr></tbody></table>'; }
-    else h += '<p class="rdmt-vacio">' + esc(rdmtT('Todavía no hay conteo de equipo.')) + '</p>';
-    const filas = [];
-    try{ filas.push('📅 ' + rdmtEtapaTxt(w)); }catch(e){}
-    if(w.retiro) filas.push('🚚 ' + rdmtF('Pick up: {d}', { d: rdmtFechaCorta(w.retiro) }));
-    try{ const f = typeof rdmtFotosDe === 'function' ? rdmtFotosDe(w) : null, n = f ? (+f.fotos || +f.n || 0) : 0; if(n) filas.push('📷 ' + rdmtF('{n} fotos hoy en CompanyCam', { n })); }catch(e){}
-    try{ const N = typeof rdmtNotasCasaDe === 'function' ? rdmtNotasCasaDe(w) : null, n = N ? (N.falta || []).filter(x => x && !x.hecho_at).length : 0;
-      if(n) filas.push('📝 ' + (n === 1 ? rdmtT('1 nota pendiente') : rdmtF('{n} notas pendientes', { n }))); }catch(e){}
-    if(filas.length) h += '<p class="rdmt-pn-s">' + esc(rdmtT('EL TRABAJO')) + '</p><div class="rdmt-eqf">' + filas.map(t => '<p>' + esc(t) + '</p>').join('') + '</div>';
-    if(typeof rdmtCcBtnHtml === 'function') h += rdmtCcBtnHtml(w);   // (R719)
     return h;
   }
+  (function(){ try{ const st = document.createElement('style'); st.id = 'rdmtR845';
+    st.textContent = '#rdMapa .rdmt-it-g{display:grid;grid-template-columns:1fr 1fr;gap:8px}'
+      + '#rdMapa .rdmt-it{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-height:76px;margin:0;padding:10px 34px 9px 10px;border:1px solid #e7e9ed;border-radius:12px;background:#fff;color:#1c1f24;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}'
+      + '#rdMapa .rdmt-it[disabled]{cursor:default}#rdMapa .rdmt-it.falta{background:#fbfbfc;border-style:dashed}#rdMapa .rdmt-it.falta b{color:#6b7076}'
+      + '#rdMapa .rdmt-it i{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;font-style:normal;font-size:14px;line-height:1}'
+      + '#rdMapa .rdmt-it i svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}'
+      + '#rdMapa .rdmt-it b{font:700 13.5px/1.15 "Avenir Next",var(--sf),sans-serif}#rdMapa .rdmt-it small{font:500 11.5px/1.25 "Avenir Next",var(--sf),sans-serif;color:#6b7076;overflow-wrap:anywhere}'
+      + '#rdMapa .rdmt-it.pl i,#rdMapa .rdmt-it.md i{background:#fff3e0;color:#c26a00}#rdMapa .rdmt-it.hm i{background:#e3f1ff;color:#1f6fe5}#rdMapa .rdmt-it.mp i,#rdMapa .rdmt-it.eq i{background:#f1ecfb;color:#6a3fc4}#rdMapa .rdmt-it.cc i{background:#eef4ff;color:#1f6fe5}'
+      + '#rdMapa .rdmt-it-ok,#rdMapa .rdmt-it-no,#rdMapa .rdmt-it-esp{position:absolute;top:8px;right:8px;box-sizing:border-box;width:20px;height:20px;border-radius:50%}'
+      + '#rdMapa .rdmt-it-ok{display:flex;align-items:center;justify-content:center;background:#1f8a4c}#rdMapa .rdmt-it-ok svg{width:11px;height:11px;stroke-width:3.5}'
+      + '#rdMapa .rdmt-it-no{border:2px solid #cfd3d9}#rdMapa .rdmt-it-esp{border:2px solid #cfd3d9;border-top-color:#1f6fe5;animation:rdmtGira .9s linear infinite}@keyframes rdmtGira{to{transform:rotate(360deg)}}'
+      + '#rdMapa .rdmt-if-l{border:1px solid #eceef1;border-radius:12px;overflow:hidden}'
+      + '#rdMapa .rdmt-if{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 10px;border-top:1px solid #eef0f3;background:#fff;color:#1c1f24;text-decoration:none}#rdMapa .rdmt-if:first-child{border-top:0}'
+      + '#rdMapa .rdmt-if i{display:flex;align-items:center;justify-content:center;flex:0 0 30px;width:30px;height:30px;border-radius:9px;font-style:normal;font-size:15px}#rdMapa .rdmt-if i.te{background:#e8f1fd;color:#1f5fd6}#rdMapa .rdmt-if i.pe{background:#eaf6ee}'
+      + '#rdMapa .rdmt-if i svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}'
+      + '#rdMapa .rdmt-if span{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}#rdMapa .rdmt-if b{font:700 14.5px/1.2 "Avenir Next",var(--sf),sans-serif}#rdMapa .rdmt-if small{font:500 12px/1.3 "Avenir Next",var(--sf),sans-serif;color:#6b7076}'
+      + '#rdMapa .rdmt-if em{font-style:normal;font-size:18px;color:#b6bac1}'
+      + '#rdMapa .rdmt-pn-s small{font-weight:500;color:#8a9097}';
+    document.head.appendChild(st); }catch(e){} })();
   // las notas rápidas: un toque escribe la nota (si ya hay algo escrito, se agrega)
   const RDMT_NOTA_SUG = ['Recoger equipo', 'Llevar deshumidificador', 'Llevar ventiladores', 'Falta plástico', 'Tomar Matterport', 'Tomar las medidas', 'Falta hacer el plano', 'Tomar fotos', 'Revisar lecturas', 'Posible moho', 'Quitar drywall', 'Falta firma del cliente', 'Casa importante', 'Cliente difícil', 'Cliente no estaba', 'Próximo pick up'];   // (R736) lo más importante para water damage
   function rdmtNotaSugHtml(){ const RDMT_NOTA_SUG_C = { 'Recoger equipo': ['🚚', 'Recoger equipo'], 'Llevar deshumidificador': ['💧', 'Llevar dehus'], 'Llevar ventiladores': ['🌀', 'Llevar fans'],
