@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-29-R842';
+  const APP_BUILD = '2026-12-29-R843';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -72531,7 +72531,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     try{ const alt = await mgrDeDesvio(path, opts); if(alt) return alt; }catch(e){}
     const llaveAntes = SES && SES.refresh_token;   // (4-dic-2026) con qué llave salió esta llamada
     let res = await fetchConLimite(path, opts);
-    if(res.status !== 401) return res;
+    if(res.status !== 401 && !(await authStorageVencida(path, res))) return res;
     // (R836, 29-dic-2026, Rodrigo y Ariel: «la aplicación los saca y los vuelve a tirar a la puerta») SIN cuenta en este teléfono (el temporal con
     // su PIN, o nadie) no hay sesión que pueda vencer: la nube contesta 401 en las tablas que son solo de cuentas (planos, medidas, visitas, notas
     // de la casa…) y antes eso lo mandaba a la puerta con «Su sesión venció». Ahora esa lectura solo falla en su pantalla y él se queda adentro.
@@ -72551,9 +72551,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       opts = opts || {};
       opts.headers = Object.assign({}, opts.headers, {'Authorization':'Bearer '+SES.access_token});
       res = await fetchConLimite(path, opts);
-      if(res.status !== 401 || !SES || !adoptada) return res;
+      if((res.status !== 401 && !(await authStorageVencida(path, res))) || !SES || !adoptada) return res;
     }
     return res;
+  }
+  // (R843, 29-dic-2026, su captura en «Team vero»: «No se pudo mandar. Revise su internet.» con señal llena, 4 veces) La llave de la
+  // sesión dura 1 hora. Las tablas contestan la llave vencida con 401 y authFetch la renueva; la nube de ARCHIVOS (storage: fotos del
+  // chat, hojas, contenidos, enlaces firmados) contesta lo mismo con 400 «"exp" claim timestamp check failed» (visto en sus registros),
+  // y eso no renovaba: la foto nunca subía hasta que otra cosa renovara la llave. Ahora ese 400 de storage cuenta como 401.
+  // Solo la llave vencida o inválida: un 400 por otra razón (permiso, nombre repetido) sigue siendo error como antes.
+  async function authStorageVencida(path, res){
+    if(!res || res.status !== 400 || !/^\/storage\//.test(String(path || ''))) return false;
+    try{ return /claim timestamp check failed|jwt expired|JWTExpired|ERR_JWT_EXPIRED|invalid jwt|InvalidJWT/i.test(await res.clone().text()); }catch(e){ return false; }
   }
   // UNA sola renovacion a la vez: al abrir salen muchas llamadas juntas y cada una pedia la suya con la misma llave (la segunda ya
   // llegaba con una llave gastada y el servidor podia anular la sesion). Todas esperan la misma.
