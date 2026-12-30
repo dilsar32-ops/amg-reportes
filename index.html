@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R855';
+  const APP_BUILD = '2026-12-30-R856';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -72773,6 +72773,26 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // A dead end, deliberately - only the manager (from the crew list) can
   // undo this. Managers are never gated here, even if their own row somehow
   // ended up non-active, so the account owner can never lock himself out.
+  // (R855, 30-dic-2026) La cuenta en pausa pregunta si el dueño la bajó a temporal (mi_cuenta_bajada, SQL fr-74). Si sí: la cuenta se
+  // guarda aparte (por si la vuelven a subir), el teléfono pasa a temporal con el PIN que ya tenía guardado (si lo tenía) y entra solo
+  // por la puerta de siempre; sin PIN guardado, la puerta del PIN con su código y su nombre puestos. Si no la bajaron: «Cuenta pausada».
+  async function cuentaBajadaATemporal(){
+    if(!SES || !SES.access_token) return false;
+    let r = null;
+    try{ r = await authPost('/rest/v1/rpc/mi_cuenta_bajada', {}, SES.access_token); }catch(e){ return false; }
+    if(!r || !r.name || !r.join_code) return false;
+    const prev = loadCasualSes(), mismo = a => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const ses = (prev && mismo(prev.name) === mismo(r.name)) ? prev : {};
+    ses.name = r.name; ses.joinCode = r.join_code; if(!r.tiene_pin) delete ses.pin;
+    try{ localStorage.setItem('ses_cuenta_bajada', JSON.stringify(SES)); }catch(e){}
+    SES = null; try{ localStorage.removeItem('ses'); }catch(e){}
+    saveCasualSes(ses);
+    try{ const k = rdTemporalLlaveDe(ses); if(k) localStorage.setItem(k, 'restauracion'); }catch(e){}
+    SIDE = null; gate.classList.remove('done');
+    try{ await doorTap('restauracion'); }catch(e){}
+    return true;
+  }
+  window.__cuentaBajadaATemporal = cuentaBajadaATemporal;
   function showPausedGate(status){
     $('#authPausedTitle').textContent = status === 'removed' ? 'Ya no es parte del equipo' : 'Cuenta pausada';
     $('#authPausedMsg').textContent = status === 'removed'
@@ -82072,7 +82092,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       saveSes();
       const prof = await loadProfile();
       if(!prof || !prof.company_id) authErr('No se pudo recuperar su cuenta. Hable con su manager.');
-      else if(prof.role !== 'manager' && prof.status && prof.status !== 'active') showPausedGate(prof.status);
+      else if(prof.role !== 'manager' && prof.status && prof.status !== 'active'){ if(!(prof.status === 'paused' && await cuentaBajadaATemporal())) showPausedGate(prof.status); }   // (R855) bajado a temporal: entra como temporal
       else enterApp();
     }catch(e){
       // (12-nov, revision) sin senal o con el servidor ocupado NO es "codigo incorrecto": la gente creia que lo habia perdido
@@ -82335,14 +82355,24 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!toca) return false;
     const antes = SES;
     try{
-      await anonSession();
-      let r;
-      try{ r = await authPost('/rest/v1/rpc/casual_subir_a_cuenta', cred, SES.access_token); }
-      catch(e){ try{ localStorage.removeItem('ses'); }catch(z){} SES = antes; return false; }   // la sesión anónima no se queda guardada sin empresa
+      // (R855) si lo habían bajado a temporal, su cuenta de antes sigue guardada en este teléfono: vuelve esa misma (sin código personal nuevo)
+      let guardada = null; try{ guardada = JSON.parse(localStorage.getItem('ses_cuenta_bajada') || 'null'); }catch(e){}
+      let r = null, vieja = false;
+      if(guardada && guardada.refresh_token && guardada.user_id){
+        SES = guardada; saveSes();
+        try{ const rs = await authFetch('/rest/v1/rpc/casual_subir_a_cuenta', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify(cred) }); if(rs && rs.ok){ r = await rs.json(); vieja = true; } }catch(e){}
+        if(!r){ try{ localStorage.removeItem('ses'); }catch(z){} SES = antes; }
+      }
+      if(!r){
+        await anonSession();
+        try{ r = await authPost('/rest/v1/rpc/casual_subir_a_cuenta', cred, SES.access_token); }
+        catch(e){ try{ localStorage.removeItem('ses'); }catch(z){} SES = antes; return false; }   // la sesión anónima no se queda guardada sin empresa
+      }
+      try{ localStorage.removeItem('ses_cuenta_bajada'); }catch(e){}
       SES.company_id = r.company_id; SES.role = 'crew'; delete SES.rol_real; delete SES.manager_de; SES.full_name = r.name || ses.name; saveSes();
-      try{ clearCasualSes(); }catch(e){}   // con cuenta, el temporal guardado en este teléfono ya no entra solo
+      try{ rdTemporalOlvidar(); }catch(e){}   // (R855) su PIN se queda guardado (por si un día lo bajan a temporal); solo deja de entrar solo como temporal
       SIDE = 'restauracion'; applySide();
-      if(!(await offerPersonalCode())) enterApp();
+      if(vieja || !(await offerPersonalCode())) enterApp();
       return true;
     }catch(e){ return false; }
   }
@@ -84627,6 +84657,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         registerPush();
         if(isManager()){ refreshInbox(); loadCompanySettings(); }
         else if(mgrRol() === 'manager'){}   // (fr-29) el manager de una sola empresa, por la otra puerta: ni pausa ni codigo personal nuevo (le cambiaria correo y contrasena)
+        else if(prof && prof.status === 'paused') cuentaBajadaATemporal().then(ok => { if(!ok) showPausedGate('paused'); });   // (R855) bajado a temporal: entra como temporal
         else if(prof && prof.status && prof.status !== 'active') showPausedGate(prof.status);
         // Crew who joined before personal codes existed - offer one now,
         // once, instead of leaving them stuck with no way back if their
@@ -124163,7 +124194,7 @@ function lumiIncompleteSpeechReply(text){
   // fr-20). Se abre con SU contrasena de manager (la misma con la que entra; se comprueba con el servidor y no se guarda). Abierta:
   // los managers con su X para quitar, y "Agregar manager" con la cuadrilla. Todo en la misma tarjeta, sin ventanas nuevas.
   // El servidor es el que manda: aunque alguien viera la tarjeta, solo el dueno puede cambiar un rol de manager (guard de fr-20).
-  var DNO = { soy: {}, abierto: 0, gente: [], modo: '', pide: '', agregar: false, aviso: '', ocupado: false, conAlcance: false, elige: null };
+  var DNO = { soy: {}, abierto: 0, gente: [], temps: [], veces: {}, pideT: '', busca: '', verTemps: false, ayuda: false, modo: '', pide: '', agregar: false, aviso: '', ocupado: false, conAlcance: false, elige: null };
   // (fr-29) las cuatro opciones del dueño para cada persona
   const DNO_OPS = [
     { rol: 'manager', de: 'mudanza', es: 'Manager de AMG Moving', en: 'Manager of AMG Moving', des: 'Solo lo de mudanzas. Sin pagos ni tarifas de Restoration Doctor.', den: 'Moving only. No Restoration Doctor pay or rates.', corto: 'Solo AMG Moving', cortoEn: 'AMG Moving only' },
@@ -124356,6 +124387,20 @@ function lumiIncompleteSpeechReply(text){
       if(!r.ok && r.status === 400) r = await rdConTiempo(authFetch(dir('id,full_name,role,status'), { headers: cloudHeaders() }), 12000);
       if(!r.ok) throw new Error('HTTP ' + r.status);
       DNO.gente = await r.json();
+      // (R855) los temporales con PIN, y quién ha venido en 30 días (horas de temporal; labor logs por quien los mandó y por su líder)
+      try{
+        const rt = await rdConTiempo(authFetch('/rest/v1/casual_workers?select=id,name,status,subir_a_cuenta,cuenta_user_id,pin&company_id=eq.' + encodeURIComponent(SES.company_id) + '&status=eq.active&order=name', { headers: cloudHeaders() }), 12000);
+        DNO.temps = rt.ok ? (await rt.json()).map(x => ({ id: x.id, name: x.name, subir: !!x.subir_a_cuenta, cuenta: x.cuenta_user_id || null, pin: !!x.pin })) : [];
+      }catch(e){ DNO.temps = []; }
+      try{
+        const d0 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10), v = {};
+        const [rh, rl] = await Promise.all([
+          rdConTiempo(authFetch('/rest/v1/casual_hours?select=casual_worker_id&company_id=eq.' + encodeURIComponent(SES.company_id) + '&work_date=gte.' + d0 + '&limit=2000', { headers: cloudHeaders() }), 12000),
+          rdConTiempo(authFetch('/rest/v1/labor_logs?select=crew_leader,created_by&company_id=eq.' + encodeURIComponent(SES.company_id) + '&log_date=gte.' + d0 + '&limit=1000', { headers: cloudHeaders() }), 12000)]);
+        if(rh.ok) (await rh.json()).forEach(x => { if(x && x.casual_worker_id) v['t:' + x.casual_worker_id] = (v['t:' + x.casual_worker_id] || 0) + 1; });
+        if(rl.ok) (await rl.json()).forEach(x => { if(x && x.created_by) v['c:' + x.created_by] = (v['c:' + x.created_by] || 0) + 1; const n = String((x && x.crew_leader) || '').trim().toLowerCase(); if(n) v['n:' + n] = (v['n:' + n] || 0) + 1; });
+        DNO.veces = v;
+      }catch(e){ DNO.veces = {}; }
     }catch(e){ DNO.aviso = dnoT('Sin señal. No se pudo leer la lista.', 'No signal. Could not load the list.'); }
     DNO.cargando = false;
     dnoPintar();
@@ -124489,12 +124534,14 @@ function lumiIncompleteSpeechReply(text){
   const DNP_INFO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>';
   const DNP_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   // el orden del diseño: Trabajador, Restoration Doctor, AMG Moving, las dos, Asistente
+  // (R855) escalonadas, de menos a más: Temporal → Trabajador → Asistente → Manager de AMG → Manager de Restoration → Manager de las dos
   const DNP_OPS = [
-    { rol: 'crew', de: '', es: 'Trabajador', en: 'Worker', des: 'Sin acceso de manager. Queda en la cuadrilla.', den: 'No manager access. Stays on the crew.' },
-    { rol: 'manager', de: 'restauracion', es: 'Manager de Restoration Doctor', en: 'Manager of Restoration Doctor', des: 'Solo restauración', den: 'Restoration only' },
+    { rol: 'temporal', de: '', es: 'Temporal', en: 'Temporary worker', des: 'Solo horas y pagos, con su PIN. Sin mapa, visitas ni gastos.', den: 'Hours and pay only, with a PIN. No map, visits or expenses.' },
+    { rol: 'crew', de: '', es: 'Trabajador', en: 'Worker', des: 'Toda la app de la cuadrilla. Sin acceso de manager.', den: 'The whole crew app. No manager access.' },
+    { rol: 'asistente', de: '', es: 'Asistente', en: 'Assistant', des: 'Solo lo que tú le prendas', den: 'Only what you turn on' },
     { rol: 'manager', de: 'mudanza', es: 'Manager de AMG Moving', en: 'Manager of AMG Moving', des: 'Solo mudanzas', den: 'Moving only' },
-    { rol: 'manager', de: 'todo', es: 'Manager de las dos', en: 'Manager of both', des: 'Las dos empresas, también el dinero', den: 'Both companies, money too' },
-    { rol: 'asistente', de: '', es: 'Asistente', en: 'Assistant', des: 'Solo lo que tú le prendas', den: 'Only what you turn on' }];
+    { rol: 'manager', de: 'restauracion', es: 'Manager de Restoration Doctor', en: 'Manager of Restoration Doctor', des: 'Solo restauración', den: 'Restoration only' },
+    { rol: 'manager', de: 'todo', es: 'Manager de las dos', en: 'Manager of both', des: 'Las dos empresas, también el dinero', den: 'Both companies, money too' }];
   function dnpCss(){
     if(document.getElementById('dnpCss')) return;
     const st = document.createElement('style'); st.id = 'dnpCss';
@@ -124521,7 +124568,7 @@ function lumiIncompleteSpeechReply(text){
 #dnoPag .dnp-nom small.gris{color:#8c93a0}
 #dnoPag .dnp-tag{display:inline-block;margin-left:8px;border:1px solid #c9a227;color:#e6c04a;border-radius:10px;font:600 11px/18px "Avenir Next",var(--sf);padding:0 7px;vertical-align:2px}
 #dnoPag .dnp-chev{width:9px;height:15px;stroke:#8c93a0;stroke-width:2.2;fill:none;flex:none}
-#dnoPag .dnp-vacio{color:#8c93a0;font:500 14px "Avenir Next",var(--sf);padding:14px}
+#dnoPag .dnp-busca{padding:8px}.dnp-busca input{width:100%;box-sizing:border-box;background:#141821;border:1px solid #242a35;border-radius:12px;color:#fff;font:500 16px "Avenir Next",var(--sf);padding:11px 14px;outline:none;-webkit-appearance:none}.dnp-busca input:focus{border-color:#4d9bff}.dnp-ayuda{color:#c9ccd3;font:500 14px "Avenir Next",var(--sf);padding:4px 14px 14px;line-height:1.4}.dnp-vacio{color:#8c93a0;font:500 14px "Avenir Next",var(--sf);padding:14px}
 #dnoPag .dnp-op{border:1.5px solid #222833;border-radius:14px;margin:0 0 10px;background:#0e1014;overflow:hidden}
 #dnoPag .dnp-op.on{border-color:#1f6fff;box-shadow:0 0 0 1px #1f6fff inset,0 0 12px rgba(31,111,255,.25)}
 #dnoPag .dnp-op-h{display:flex;align-items:center;gap:12px;padding:13px 14px;width:100%;background:none;border:0;color:inherit;text-align:left;font:inherit}
@@ -124571,13 +124618,13 @@ function lumiIncompleteSpeechReply(text){
         + '<div class="dnp-cuerpo" id="dnpCuerpo"></div><div class="dnp-barra" id="dnpBarra"></div>';
       document.body.appendChild(pg);
     }
-    DNO.pag = true; DNO.pide = ''; DNO.elige = null; DNO.agregar = false; DNO.aviso = ''; DNO.abierto = Date.now(); DNO.antesPag = document.activeElement;
+    DNO.pag = true; DNO.pide = ''; DNO.pideT = ''; DNO.busca = ''; DNO.verTemps = false; DNO.ayuda = false; DNO.elige = null; DNO.agregar = false; DNO.aviso = ''; DNO.abierto = Date.now(); DNO.antesPag = document.activeElement;
     pg.hidden = false; dnpPintar(); dnoCargar();
     setTimeout(() => { const b = pg.querySelector('.dnp-atras'); if(b) b.focus({ preventScroll: true }); }, 30);
   }
   function dnpCerrar(){
     const pg = document.getElementById('dnoPag'); if(pg) pg.hidden = true;
-    DNO.pag = false; DNO.pide = ''; DNO.elige = null; DNO.agregar = false; DNO.aviso = '';
+    DNO.pag = false; DNO.pide = ''; DNO.pideT = ''; DNO.elige = null; DNO.agregar = false; DNO.aviso = '';
     try{ dnoPintar(); }catch(e){}
     try{ if(DNO.antesPag && DNO.antesPag.focus) DNO.antesPag.focus({ preventScroll: true }); }catch(e){}
   }
@@ -124607,9 +124654,27 @@ function lumiIncompleteSpeechReply(text){
     const pg = document.getElementById('dnoPag'); if(!pg || pg.hidden) return;
     const cu = document.getElementById('dnpCuerpo'), ba = document.getElementById('dnpBarra'), tit = document.getElementById('dnpTit'), sub = document.getElementById('dnpSub');
     const yo = SES && SES.user_id, p = DNO.pide ? DNO.gente.find(x => x.id === DNO.pide) : null;
-    const top = cu.scrollTop, mismaVista = cu._vista === (p ? p.id : 'lista');
+    const t = !p && DNO.pideT ? DNO.temps.find(x => x.id === DNO.pideT) : null;
+    const vista = p ? p.id : t ? 't:' + t.id : 'lista';
+    const top = cu.scrollTop, mismaVista = cu._vista === vista;
     const atras = pg.querySelector('.dnp-atras'); if(atras) atras.setAttribute('aria-label', p ? dnoT('Regresar a Managers', 'Back to Managers') : dnoT('Regresar al Perfil', 'Back to Profile'));
-    if(p){
+    if(t){   // (R855) el temporal con PIN: Temporal o Trabajador
+      const act = t.subir ? 'crew' : 'temporal', el = DNO.elige ? DNO.elige.rol : act;
+      tit.textContent = t.name; sub.textContent = dnoT('Acceso', 'Access'); pg.setAttribute('aria-label', dnoT('Acceso de ', 'Access for ') + t.name);
+      const nota = x => '<div class="dnp-op-x"><p class="dnp-nota">' + DNP_INFO + '<span>' + x + '</span></p></div>';
+      const op = (rol, es, des, x) => { const on = el === rol; return '<div class="dnp-op' + (on ? ' on' : '') + '"><button type="button" class="dnp-op-h" role="radio" aria-checked="' + on + '" data-dp="op" data-rol="' + rol + '" data-de=""><span class="dnp-radio" aria-hidden="true"></span><span class="tx"><b>' + es + '</b><small>' + des + '</small></span></button>' + (on && x ? nota(x) : '') + '</div>'; };
+      let h = DNO.aviso ? '<div class="dnp-toast mal" role="status">' + DNP_INFO + '<span>' + esc(DNO.aviso) + '</span></div>' : '';
+      h += op('temporal', dnoT('Temporal', 'Temporary worker'), dnoT('Solo horas y pagos, con su PIN. Sin mapa, visitas ni gastos.', 'Hours and pay only, with a PIN. No map, visits or expenses.'),
+        t.subir && el === 'temporal' ? dnoT('Se cancela la subida: sigue como temporal.', 'The upgrade is cancelled: stays temporary.') : '');
+      h += op('crew', dnoT('Trabajador', 'Worker'), dnoT('Toda la app de la cuadrilla: mapa, visitas, horas y gastos.', 'The whole crew app: map, visits, hours and expenses.'),
+        t.cuenta ? dnoT('Su cuenta de antes vuelve en cuanto guardes. Sus horas de temporal se quedan.', 'Their previous account comes back as soon as you save. Temporary hours stay.')
+                 : dnoT('Se activa solo la próxima vez que abra la app con su PIN guardado: no tiene que escribir nada. Sus horas de temporal se quedan.', 'Happens by itself the next time they open the app with their saved PIN: nothing to type. Temporary hours stay.'));
+      if(cu._h !== h){ cu.innerHTML = h; cu._h = h; }
+      const dis = DNO.ocupado || el === act;
+      const bh = '<button type="button" class="dnp-bt no" data-dp="cancelar">' + dnoT('Cancelar', 'Cancel') + '</button>'
+        + '<button type="button" class="dnp-bt' + (el === 'temporal' && act !== 'temporal' ? ' rojo' : '') + '" data-dp="pon"' + (dis ? ' disabled' : '') + '>' + (DNO.ocupado ? dnoT('Guardando…', 'Saving…') : el === 'crew' && act !== 'crew' ? dnoT('Subir a trabajador', 'Make a worker') : dnoT('Guardar', 'Save')) + '</button>';
+      if(ba._h !== bh){ ba.innerHTML = bh; ba._h = bh; }
+    } else if(p){
       const n = p.full_name || dnoT('Sin nombre', 'No name'), e = dnpEstado(p);
       tit.textContent = n; sub.textContent = dnoT('Acceso', 'Access'); pg.setAttribute('aria-label', dnoT('Acceso de ', 'Access for ') + n);
       const sw = (k, a, on) => '<button type="button" class="dnp-sw' + (on ? ' on' : '') + '" role="switch" aria-checked="' + on + '" data-dp="' + k + '" data-a="' + a.k + '"><span class="tx"><b>' + dnoT(a.es, a.en) + '</b><small>' + dnoT(a.des, a.den) + '</small></span><i class="dnp-tg" aria-hidden="true"></i></button>';
@@ -124625,6 +124690,7 @@ function lumiIncompleteSpeechReply(text){
           else if(o.rol === 'manager' && o.de === 'mudanza') x = nota(dnoT('Ve y cambia lo de AMG Moving: mudanzas, gastos, calendario y pagos de AMG. Nada de Restoration Doctor.', 'Sees and changes AMG Moving: moves, expenses, calendar and AMG pay. Nothing from Restoration Doctor.'));
           else if(o.rol === 'manager') x = nota(dnoT('Ve y cambia todo de Restoration Doctor y AMG Moving: labor logs, mudanzas, gastos, mapa, mensajes y pagos.', 'Sees and changes everything in Restoration Doctor and AMG Moving: labor logs, moves, expenses, map, messages and pay.'));
           else if(o.rol === 'asistente') x = '<p class="t">' + dnoT('PUEDE ENTRAR A', 'CAN GET INTO') + '</p>' + DNO_AREAS.map(a => sw('perm', a, e.perms.includes(a.k))).join('');
+          else if(o.rol === 'temporal') x = nota(dnoT('La próxima vez que abra la app entra con su PIN y ve solo horas y pagos. Sus horas y pagos se quedan; puedes volver a subirlo cuando quieras.', 'Next time they open the app they enter with a PIN and see only hours and pay. Hours and pay stay; you can move them back up any time.'));
           else if(e.quita) x = nota(dnoT('Se le quita el acceso. Queda en la cuadrilla y puedes volver a darle acceso cuando quieras.', 'Access is removed. They stay on the crew and you can give access again any time.'));
         }
         return '<div class="dnp-op' + (on ? ' on' : '') + '"><button type="button" class="dnp-op-h" role="radio" aria-checked="' + on + '" data-dp="op" data-rol="' + o.rol + '" data-de="' + o.de + '"><span class="dnp-radio" aria-hidden="true"></span><span class="tx"><b>' + dnoT(o.es, o.en) + '</b><small>' + dnoT(o.des, o.den) + '</small></span></button>'
@@ -124633,37 +124699,65 @@ function lumiIncompleteSpeechReply(text){
       if(cu._h !== h){ cu.innerHTML = h; cu._h = h; }
       const dis = DNO.ocupado || e.igual || e.sinNada;
       const bh = '<button type="button" class="dnp-bt no" data-dp="cancelar">' + dnoT('Cancelar', 'Cancel') + '</button>'
-        + '<button type="button" class="dnp-bt' + (e.quita ? ' rojo' : '') + '" data-dp="pon"' + (dis ? ' disabled' : '') + '>' + (DNO.ocupado ? dnoT('Guardando…', 'Saving…') : e.quita ? dnoT('Quitar acceso', 'Remove access') : dnoT('Guardar', 'Save')) + '</button>';
+        + '<button type="button" class="dnp-bt' + (e.quita || e.elRol === 'temporal' ? ' rojo' : '') + '" data-dp="pon"' + (dis ? ' disabled' : '') + '>' + (DNO.ocupado ? dnoT('Guardando…', 'Saving…') : e.elRol === 'temporal' ? dnoT('Bajar a temporal', 'Move to temporary') : e.quita ? dnoT('Quitar acceso', 'Remove access') : dnoT('Guardar', 'Save')) + '</button>';
       if(ba._h !== bh){ ba.innerHTML = bh; ba._h = bh; }
     } else {
       tit.textContent = 'Managers'; sub.textContent = 'Owner'; pg.setAttribute('aria-label', 'Managers');
       const fila = (q, sub2, gris, tag, toca) => { const n = q.full_name || dnoT('Sin nombre', 'No name');
         return '<' + (toca ? 'button type="button" data-dp="pide" data-id="' + esc(q.id) + '"' : 'div') + ' class="dnp-fila"><span class="dnp-ini" aria-hidden="true">' + dnoIni(n) + '</span><span class="dnp-nom"><b>' + esc(n) + (tag || '') + '</b><small' + (gris ? ' class="gris"' : '') + '>' + esc(sub2) + '</small></span>' + (toca ? DNP_CHEV : '') + '</' + (toca ? 'button' : 'div') + '>'; };
-      const mgrs = DNO.gente.filter(q => (q.role === 'manager' || dnoEsMgrLim(q)) && q.status !== 'removed').sort((a, b) => (a.id === yo ? -1 : b.id === yo ? 1 : 0));
-      const asis = DNO.gente.filter(q => dnoEsAsis(q) && q.status !== 'removed');
-      const otros = DNO.gente.filter(q => q.role !== 'manager' && q.status === 'active' && !dnoEsAsis(q) && !dnoEsMgrLim(q));
+      // (R855) buscador por nombre; los que más han venido (30 días) primero; y la lista de temporales con PIN
+      const bq = String(DNO.busca || '').trim().toLowerCase(), pasa = n => !bq || String(n || '').toLowerCase().includes(bq);
+      const vecesDe = q => (DNO.veces['c:' + q.id] || 0) + (DNO.veces['n:' + String(q.full_name || '').trim().toLowerCase()] || 0);
+      const porVenir = (a, b) => (vecesDe(b) - vecesDe(a)) || String(a.full_name || '').localeCompare(String(b.full_name || ''));
+      const mgrs = DNO.gente.filter(q => (q.role === 'manager' || dnoEsMgrLim(q)) && q.status !== 'removed' && pasa(q.full_name)).sort((a, b) => (a.id === yo ? -1 : b.id === yo ? 1 : 0));
+      const asis = DNO.gente.filter(q => dnoEsAsis(q) && q.status !== 'removed' && pasa(q.full_name));
+      const otros = DNO.gente.filter(q => q.role !== 'manager' && q.status === 'active' && !dnoEsAsis(q) && !dnoEsMgrLim(q) && pasa(q.full_name)).sort(porVenir);
+      const temps = DNO.temps.filter(x => pasa(x.name) && !(x.cuenta && DNO.gente.some(g => g.id === x.cuenta && g.status === 'active')))
+        .sort((a, b) => ((DNO.veces['t:' + b.id] || 0) - (DNO.veces['t:' + a.id] || 0)) || String(a.name || '').localeCompare(String(b.name || '')));
+      const filaT = x => '<button type="button" data-dp="pidet" data-id="' + esc(x.id) + '" class="dnp-fila"><span class="dnp-ini" aria-hidden="true">' + dnoIni(x.name) + '</span><span class="dnp-nom"><b>' + esc(x.name) + '</b><small' + (x.subir ? ' style="color:#f0b429"' : ' class="gris"') + '>'
+        + esc(x.subir ? dnoT('Sube a trabajador cuando abra la app', 'Becomes a worker when they open the app') : x.pin ? dnoT('Solo horas y pagos', 'Hours and pay only') : dnoT('Solo horas y pagos · sin PIN todavía', 'Hours and pay only · no PIN yet')) + '</small></span>' + DNP_CHEV + '</button>';
       let h = '';
       if(DNO.aviso) h += '<div class="dnp-toast' + (/^Listo|^Done/.test(DNO.aviso) ? '' : ' mal') + '" role="status">' + (/^Listo|^Done/.test(DNO.aviso) ? DNP_OK : DNP_INFO) + '<span>' + esc(DNO.aviso) + '</span></div>';
       if(!DNO.gente.length) h += '<div class="dnp-card"><p class="dnp-vacio">' + (DNO.aviso && !DNO.cargando ? dnoT('Toca atrás y vuelve a entrar para intentar otra vez.', 'Go back and open it again to retry.') : dnoT('Cargando…', 'Loading…')) + '</p></div>';
       else {
-        h += '<div class="dnp-card"><div class="dnp-sec">Managers</div>' + mgrs.map(q => q.id === yo ? fila(q, dnoT('Todo · las dos empresas', 'Everything · both companies'), false, '<span class="dnp-tag">' + dnoT('Dueño', 'Owner') + '</span>', false) : fila(q, dnpAlc(q), false, '', true)).join('') + '</div>';
+        h += '<div class="dnp-card"><div class="dnp-sec">Managers</div>' + (mgrs.length ? mgrs.map(q => q.id === yo ? fila(q, dnoT('Todo · las dos empresas', 'Everything · both companies'), false, '<span class="dnp-tag">' + dnoT('Dueño', 'Owner') + '</span>', false) : fila(q, dnpAlc(q), false, '', true)).join('') : '<p class="dnp-vacio">' + dnoT('Nadie con ese nombre.', 'No one by that name.') + '</p>') + '</div>';
         if(asis.length) h += '<div class="dnp-card"><div class="dnp-sec">' + dnoT('Asistentes', 'Assistants') + '</div>' + asis.map(q => fila(q, dnpAlc(q), false, '', true)).join('') + '</div>';
-        const ver = DNO.agregar ? otros : otros.slice(0, 3);
-        h += '<div class="dnp-card" id="dnpCuad"><div class="dnp-sec">' + dnoT('Cuadrilla', 'Crew') + (otros.length > 3 ? '<button type="button" data-dp="todos">' + (DNO.agregar ? dnoT('Ver menos', 'Show less') : dnoT('Ver todos', 'See all') + ' (' + otros.length + ')') + '</button>' : '') + '</div>'
-          + (ver.length ? ver.map(q => fila(q, dnoT('Sin acceso', 'No access'), true, '', true)).join('') : '<p class="dnp-vacio">' + dnoT('No hay nadie más en la cuadrilla.', 'No one else on the crew.') + '</p>') + '</div>';
+        const ver = (DNO.agregar || bq) ? otros : otros.slice(0, 3);
+        h += '<div class="dnp-card" id="dnpCuad"><div class="dnp-sec">' + dnoT('Cuadrilla', 'Crew') + (otros.length > 3 && !bq ? '<button type="button" data-dp="todos">' + (DNO.agregar ? dnoT('Ver menos', 'Show less') : dnoT('Ver todos', 'See all') + ' (' + otros.length + ')') + '</button>' : '') + '</div>'
+          + (ver.length ? ver.map(q => fila(q, dnoT('Sin acceso', 'No access'), true, '', true)).join('') : '<p class="dnp-vacio">' + (bq ? dnoT('Nadie con ese nombre.', 'No one by that name.') : dnoT('No hay nadie más en la cuadrilla.', 'No one else on the crew.')) + '</p>') + '</div>';
+        const verT = (DNO.verTemps || bq) ? temps : temps.slice(0, 4);
+        h += '<div class="dnp-card" id="dnpTemp"><div class="dnp-sec">' + dnoT('Temporales (PIN)', 'Temporary (PIN)') + (temps.length > 4 && !bq ? '<button type="button" data-dp="todosT">' + (DNO.verTemps ? dnoT('Ver menos', 'Show less') : dnoT('Ver todos', 'See all') + ' (' + temps.length + ')') + '</button>' : '') + '</div>'
+          + (verT.length ? verT.map(filaT).join('') : '<p class="dnp-vacio">' + (bq ? dnoT('Nadie con ese nombre.', 'No one by that name.') : dnoT('No hay temporales.', 'No temporary workers.')) + '</p>') + '</div>';
+        h += '<div class="dnp-card"><button type="button" class="dnp-fila" data-dp="ayuda"><span class="dnp-ini" aria-hidden="true">?</span><span class="dnp-nom"><b>' + dnoT('¿Cómo agrego a alguien nuevo?', 'How do I add someone new?') + '</b></span>' + DNP_CHEV + '</button>'
+          + (DNO.ayuda ? '<p class="dnp-ayuda">' + dnoT('<b>Temporal (con PIN):</b> en Pagos → Temporales toca «+ Agregar trabajador» y ponle su PIN.<br><b>Con cuenta (trabajador):</b> que entre a la app con el código del equipo (Perfil → Códigos → Del equipo). Después aquí le subes o bajas el acceso.', '<b>Temporary (PIN):</b> in Pay → Temporary tap “+ Add worker” and set a PIN.<br><b>With an account (worker):</b> have them join the app with the team code (Profile → Codes → Team). Then raise or lower their access here.') + '</p>' : '') + '</div>';
       }
-      if(cu._h !== h){ cu.innerHTML = h; cu._h = h; }
+      const lista = document.getElementById('dnpLista');
+      if(mismaVista && lista){ if(lista._h !== h){ lista.innerHTML = h; lista._h = h; } }
+      else {
+        cu.innerHTML = '<div class="dnp-card dnp-busca"><input type="search" id="dnpBusca" autocomplete="off" autocorrect="off" placeholder="' + dnoT('Buscar por nombre', 'Search by name') + '" aria-label="' + dnoT('Buscar por nombre', 'Search by name') + '"></div><div id="dnpLista"></div>';
+        const l = document.getElementById('dnpLista'); l.innerHTML = h; l._h = h; cu._h = null;
+        const i = document.getElementById('dnpBusca'); if(i) i.value = DNO.busca || '';
+      }
       const bh = '<button type="button" class="dnp-bt" data-dp="agregar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' + dnoT('Agregar manager o asistente', 'Add manager or assistant') + '</button>';
       if(ba._h !== bh){ ba.innerHTML = bh; ba._h = bh; }
     }
-    if(mismaVista) cu.scrollTop = top; else { cu.scrollTop = 0; cu._vista = p ? p.id : 'lista'; }
+    if(mismaVista) cu.scrollTop = top; else { cu.scrollTop = 0; cu._vista = vista; }
   }
   document.addEventListener('click', ev => {
     const b = ev.target.closest && ev.target.closest('#dnoPag [data-dp]'); if(!b || DNO.ocupado) return;
     const a = b.dataset.dp, p = DNO.pide ? DNO.gente.find(x => x.id === DNO.pide) : null;
-    if(a === 'atras'){ if(DNO.pide){ DNO.pide = ''; DNO.elige = null; DNO.aviso = ''; dnpPintar(); } else dnpCerrar(); return; }
-    if(a === 'cancelar'){ DNO.pide = ''; DNO.elige = null; DNO.aviso = ''; dnpPintar(); return; }
-    if(a === 'pide'){ DNO.pide = b.dataset.id; DNO.elige = null; DNO.aviso = ''; dnpPintar(); return; }
+    if(a === 'atras'){ if(DNO.pide || DNO.pideT){ DNO.pide = ''; DNO.pideT = ''; DNO.elige = null; DNO.aviso = ''; dnpPintar(); } else dnpCerrar(); return; }
+    if(a === 'cancelar'){ DNO.pide = ''; DNO.pideT = ''; DNO.elige = null; DNO.aviso = ''; dnpPintar(); return; }
+    if(a === 'pide'){ DNO.pide = b.dataset.id; DNO.pideT = ''; DNO.elige = null; DNO.aviso = ''; dnpPintar(); return; }
+    if(a === 'pidet'){ DNO.pideT = b.dataset.id; DNO.pide = ''; DNO.elige = null; DNO.aviso = ''; dnpPintar(); return; }   // (R855)
+    if(a === 'todosT'){ DNO.verTemps = !DNO.verTemps; dnpPintar(); return; }
+    if(a === 'ayuda'){ DNO.ayuda = !DNO.ayuda; dnpPintar(); return; }
+    const t = !p && DNO.pideT ? DNO.temps.find(x => x.id === DNO.pideT) : null;
+    if(t){
+      if(a === 'op'){ DNO.elige = { rol: b.dataset.rol, de: '' }; DNO.aviso = ''; dnpPintar(); }
+      else if(a === 'pon'){ const act = t.subir ? 'crew' : 'temporal'; if(!DNO.elige || DNO.elige.rol === act) return; dnoTemporalSubir(t, DNO.elige.rol === 'crew'); }
+      return;
+    }
     if(a === 'todos'){ DNO.agregar = !DNO.agregar; dnpPintar(); return; }
     if(a === 'agregar'){ DNO.agregar = true; DNO.aviso = ''; dnpPintar(); const c = document.getElementById('dnpCuad'); if(c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     if(!p) return;
@@ -124677,6 +124771,7 @@ function lumiIncompleteSpeechReply(text){
       DNO.elige = Object.assign({ rol: 'manager', de: 'restauracion' }, DNO.elige || {}, { mperms: nv }); dnpPintar(); return; }
     if(a === 'pon'){
       const e = dnpEstado(p); if(!DNO.elige || e.igual || e.sinNada) return;
+      if(DNO.elige.rol === 'temporal'){ dnoBajarPregunta(p); return; }   // (R855)
       const n = p.full_name || dnoT('Sin nombre', 'No name');
       const va = () => { DNO.abierto = Date.now();   // sin contraseña: ya está dentro como dueño
         const mp = DNO.elige.mperms || (dnoOpDe(p) === 'restauracion' && DNO.elige.rol === 'manager' && DNO.elige.de === 'restauracion' ? dnoMgrPerms(p) : null);
@@ -124688,6 +124783,44 @@ function lumiIncompleteSpeechReply(text){
       } else va();
     }
   });
+  document.addEventListener('input', ev => { if(ev.target && ev.target.id === 'dnpBusca'){ DNO.busca = ev.target.value; dnpPintar(); } });   // (R855) el buscador
+  // (R855) guardar el escalón del temporal (dueno_temporal_subir) y bajar una cuenta a temporal (dueno_bajar_a_temporal), SQL fr-74
+  async function dnoTemporalSubir(t, si){
+    if(!dnoAbiertoVale()){ DNO.abierto = 0; DNO.pideT = ''; DNO.aviso = dnoT('Pasaron 5 minutos. Vuelve a entrar.', '5 minutes passed. Open it again.'); dnpPintar(); return; }
+    DNO.ocupado = true; dnpPintar();
+    try{
+      const r = await authPost('/rest/v1/rpc/dueno_temporal_subir', { p_casual: t.id, p_si: !!si }, SES.access_token);
+      const modo = r && r.modo;
+      if(modo === 'inmediato') DNO.aviso = dnoT('Listo: ' + t.name + ' vuelve a ser trabajador. Su cuenta regresa en cuanto abra la app.', 'Done: ' + t.name + ' is a worker again. Their account is back as soon as they open the app.');
+      else if(modo === 'al_abrir'){ t.subir = true; DNO.aviso = dnoT('Listo: ' + t.name + ' sube a trabajador la próxima vez que abra la app con su PIN.', 'Done: ' + t.name + ' becomes a worker the next time they open the app with their PIN.'); }
+      else if(modo === 'temporal'){ t.subir = false; DNO.aviso = dnoT('Listo: ' + t.name + ' sigue como temporal.', 'Done: ' + t.name + ' stays temporary.'); }
+      else if(modo === 'ya_tiene_cuenta') DNO.aviso = dnoT(t.name + ' ya tiene cuenta de trabajador.', t.name + ' already has a worker account.');
+      else throw new Error('respuesta rara');
+      if(modo === 'inmediato') dnoCargar();
+    }catch(e){ DNO.aviso = /42501|dueno/.test(String(e && e.message)) ? dnoT('El servidor no lo permitió.', 'The server did not allow it.') : dnoT('No se guardó. Revisa tu internet.', 'Not saved. Check your internet.'); }
+    DNO.ocupado = false; DNO.pideT = ''; DNO.elige = null; dnpPintar();
+  }
+  function dnoBajarPregunta(p){
+    const n = p.full_name || dnoT('Sin nombre', 'No name');
+    const q = typeof rdPreguntar === 'function'
+      ? rdPreguntar({ titulo: dnoT('¿Bajar a ' + n + ' a temporal?', 'Move ' + n + ' to temporary?'), texto: dnoT('La próxima vez que abra la app entra con su PIN y ve solo horas y pagos. Sus horas y pagos se quedan. Puedes volver a subirlo cuando quieras.', 'Next time they open the app they enter with a PIN and see only hours and pay. Hours and pay stay. You can move them back up any time.'), si: dnoT('Bajar a temporal', 'Move to temporary'), no: dnoT('Cancelar', 'Cancel') })
+      : Promise.resolve(confirm(dnoT('¿Bajar a ' + n + ' a temporal?', 'Move ' + n + ' to temporary?')));
+    q.then(si => { if(si) dnoBajar(p); });
+  }
+  async function dnoBajar(p){
+    if(!dnoAbiertoVale()){ DNO.abierto = 0; DNO.pide = ''; DNO.aviso = dnoT('Pasaron 5 minutos. Vuelve a entrar.', '5 minutes passed. Open it again.'); dnpPintar(); return; }
+    const n = p.full_name || dnoT('Sin nombre', 'No name');
+    DNO.ocupado = true; dnpPintar();
+    try{
+      const r = await authPost('/rest/v1/rpc/dueno_bajar_a_temporal', { p_user: p.id }, SES.access_token);
+      p.status = 'paused'; p.role = 'crew'; p.titulo = null; p.permisos = [];
+      DNO.aviso = (r && r.tiene_pin)
+        ? dnoT('Listo: ' + n + ' es temporal. La próxima vez que abra la app entra con su PIN.', 'Done: ' + n + ' is temporary. Next time they open the app they enter with their PIN.')
+        : dnoT('Listo: ' + n + ' es temporal. Ponle su PIN en Pagos → Temporales para que pueda entrar.', 'Done: ' + n + ' is temporary. Set their PIN in Pay → Temporary so they can get in.');
+      dnoCargar();
+    }catch(e){ DNO.aviso = /42501|dueno/.test(String(e && e.message)) ? dnoT('El servidor no lo permitió.', 'The server did not allow it.') : dnoT('No se guardó. Revisa tu internet.', 'Not saved. Check your internet.'); }
+    DNO.ocupado = false; DNO.pide = ''; DNO.elige = null; dnpPintar();
+  }
   document.addEventListener('keydown', ev => { if(ev.key === 'Escape' && DNO.pag && !document.querySelector('#rdPregunta:not([hidden])')){ const b = document.querySelector('#dnoPag .dnp-atras'); if(b) b.click(); } });
   // (R636) Ajustes se abre y se cierra (se acuerda en este teléfono). Empieza cerrado.
   (function(){
