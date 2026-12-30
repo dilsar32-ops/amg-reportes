@@ -25527,7 +25527,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R847';
+  const APP_BUILD = '2026-12-30-R848';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -106944,17 +106944,19 @@ function lumiIncompleteSpeechReply(text){
     const casa = [w.cliente, w.direccion].filter(Boolean).join(' · ');
     return 'Hola' + (grupo ? ' ' + grupo : ' equipo') + ', la casa de ' + casa + ' va en el día ' + (+w.dia || 2) + ' y todavía no tiene ' + que + '. ¿Lo pueden tomar hoy?';
   }
-  async function lumiCasasRevisar(){
+  async function lumiCasasRevisar(forzar){
+    const U = window.__lumiCasasUlt = { paso: 'inicio', at: Date.now() };   // (R848) rastro para probar desde la consola: window.__lumiCasasRevisar(true)
     try{
-      if(typeof SES === 'undefined' || !SES || SES.role !== 'manager' || !isManager() || AS.sandbox || !cloudOn()) return;
-      try{ const hNY = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date()) % 24; if(!(hNY >= 7 && hNY < 21)) return; }catch(e){ return; }
-      if(window.__lumiCasasOcupada) return; window.__lumiCasasOcupada = true;
+      if(typeof SES === 'undefined' || !SES || SES.role !== 'manager' || !isManager() || AS.sandbox || !cloudOn()){ U.paso = 'no-manager'; return; }
+      try{ const hNY = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date()) % 24; if(!forzar && !(hNY >= 7 && hNY < 21)){ U.paso = 'fuera-de-hora'; return; } }catch(e){ return; }
+      if(window.__lumiCasasOcupada){ U.paso = 'ocupada'; return; } window.__lumiCasasOcupada = true;
       const owner = lumiBasicOwner(), llave = 'lumi_casas_avisadas', hoy = todayStr();
       const est = (await lumiPaySetting(owner, llave)) || {};
-      if(est.ultimo && Date.now() - +est.ultimo < 55 * 60000) return;   // una vuelta por hora
-      if(typeof rdmtCargar !== 'function' || typeof rdmtDatos !== 'function') return;
+      if(!forzar && est.ultimo && Date.now() - +est.ultimo < 55 * 60000){ U.paso = 'ya-esta-hora'; return; }   // una vuelta por hora
+      if(typeof rdmtCargar !== 'function' || typeof rdmtDatos !== 'function'){ U.paso = 'sin-mapa'; return; }
       if(!RDMT.at || Date.now() - RDMT.at > 10 * 60000){ try{ await rdmtCargar(true); }catch(e){} }
       const d = rdmtDatos(), ws = ((d && d.trabajos) || []).filter(w => w && w.tipo === 'activo' && +w.dia >= 2);
+      U.paso = 'casas'; U.casas = ws.map(w => ({ k: w.dir_key, dia: w.dia, etapa: w.etapa, g: w.grupoId }));
       if(!ws.length){ await lumiPaySetting(owner, llave, Object.assign({}, est, { ultimo: Date.now() })); return; }
       const co = '&company_id=eq.' + encodeURIComponent(SES.company_id);
       const planos = await lumiBasicGet('/rest/v1/floor_plans?select=job' + co + '&deleted_at=is.null&order=at_ms.desc&limit=1000', owner);
@@ -106963,6 +106965,7 @@ function lumiIncompleteSpeechReply(text){
       const cc = new Map(); let n = 0;
       for(const w of ws){ if(n >= 4) break; const ya = (est.avisos || {})[w.dir_key] || {}; if(ya.matterport && (Date.parse(hoy + 'T12:00:00Z') - Date.parse(ya.matterport + 'T12:00:00Z')) / 864e5 < LUMI_CASAS_REPITE_DIAS) continue;
         n++; try{ const r = await ccLlamar({ accion: 'estado_proyecto', nombre: String(w.cliente || ''), direccion: String(w.direccion || '') }); cc.set(w.dir_key, r && r.proyecto ? !!r.proyecto.matterport : null); }catch(e){ cc.set(w.dir_key, null); } }
+      U.cc = Object.fromEntries(cc); U.planos = ws.map(w => [w.dir_key, tienePlano(w)]);
       const R = lumiCasasPendientes(ws, hoy, est, w => { const mp = cc.has(w.dir_key) ? cc.get(w.dir_key) : null, pl = tienePlano(w); return { plano: pl, matterport: mp === null ? null : mp }; });
       const nuevoEst = Object.assign({}, R.est, { ultimo: Date.now() });
       for(const m of R.mandar){
@@ -106976,10 +106979,12 @@ function lumiIncompleteSpeechReply(text){
           lumiAvisoAlChatReintento('casa|' + id, 'Le avisé a ' + String(g.nombre || 'el equipo') + ':\n\n' + texto, 'casas');
         } else lumiAvisoAlChatReintento('casa|' + id, 'Esta casa no tiene equipo asignado, te lo digo a ti:\n\n' + texto, 'casas');
       }
-      await lumiPaySetting(owner, llave, nuevoEst);
-    }catch(e){ /* sin red: se intenta en la otra vuelta */ }
+      U.mandados = R.mandar.map(m => [m.w.dir_key, m.faltan]);
+      await lumiPaySetting(owner, llave, nuevoEst); U.paso = 'fin';
+    }catch(e){ U.paso = 'error'; U.err = String(e && e.message || e); /* sin red: se intenta en la otra vuelta */ }
     finally{ window.__lumiCasasOcupada = false; }
   }
+  window.__lumiCasasRevisar = lumiCasasRevisar;
   setTimeout(lumiCasasRevisar, 180000); setInterval(lumiCasasRevisar, 5 * 60000);
   setTimeout(lumiRevisionDiaria, 60000); setInterval(lumiRevisionDiaria, 5 * 60000); setInterval(lumiRevisionAvisar, 10000);
   async function asNavegar(nav){
