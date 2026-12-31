@@ -25536,7 +25536,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R866';
+  const APP_BUILD = '2026-12-31-R867';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -110737,6 +110737,12 @@ function lumiIncompleteSpeechReply(text){
     const rs = rdtjResps(card.id), por = new Map(); let cerrado = null, cancelado = null;
     for(const x of rs){ const a = rdtjAdj(x, 'trabajo_r'), k = msgKeyDe(x);
       if(a.r === 'cancelado'){ cancelado = x; continue; }   // (R737) Cancelar trabajo: fue un error
+      // (R867) «El manager le dio el trabajo a X» (reasignado, R506): cuenta como el «Yo voy» de X; los demás ya no van.
+      if(a.r === 'reasignado'){ const kq = String(a.quien_k || ('r:' + (a.quien || ''))); por.forEach(q => { q.va = false; });
+        const pq = por.get(kq) || { k: kq, nombre: a.quien || '', va: false, no: false, motivo: '', llega: '', avisado: false, grupo: '' };
+        pq.va = true; pq.no = false; pq.nombre = a.quien || pq.nombre; if(a.grupo) pq.grupo = a.grupo; if(a.grupo_id) pq.grupo_id = a.grupo_id; pq.dio = true; por.set(kq, pq); continue; }
+      // (R867) «X devolvió el trabajo» (devuelto, R506): X ya no va; con abre:1 queda abierto para todos
+      if(a.r === 'devuelto'){ const kq = String(a.quien_k || ''); if(a.abre) por.forEach(q => { q.va = false; }); const pq = kq && por.get(kq); if(pq){ pq.va = false; } continue; }
       if(a.r === 'cerrar'){ cerrado = x; continue; }
       if(a.r === 'reabierto'){ cerrado = null; continue; }   // (R813) «Volver a abrir» deshace el «cerrar» de antes (la nube además lo borra); no es la respuesta de nadie
       if(a.r === 'reenviado'){ cerrado = null; continue; }   // (R815) «Reenviar» (fr-78): abierto otra vez; no es la respuesta de nadie
@@ -111308,9 +111314,63 @@ function lumiIncompleteSpeechReply(text){
       else if(a.r === 'resuena') n = Math.max(n, +a.n || 0); }
     if(tm && tm.abierta_desde){ const t = Date.parse(tm.abierta_desde); if(t > desde + 1000){ desde = t; n = +tm.resonado_n || 0; } else if(Math.abs(t - desde) <= 1000) n = Math.max(n, +tm.resonado_n || 0); }
     if(tm){ act = Math.max(act, Date.parse(tm.tomado_at || '') || 0, Date.parse(tm.abierta_desde || '') || 0); }
-    const yo = MSG.yo, va = est.van.find(p => p.k === yo) || est.van[0] || null;
-    const k = est.cancelado ? 'can' : est.cerrado ? 'cer' : va ? 'tom' : 'sin';
-    return { id: c.id, c, d, est, k, va, mio: !!(va && va.k === yo), abre, desde, act, suena: n < 6 && Date.now() - desde < 31 * 60000, jefe: msgMio(c) || msgSoyOficina() };
+    const yo = MSG.yo; let va = est.van.find(p => p.k === yo) || est.van[0] || null;
+    // (R867) la nube dice que alguien lo tiene (lo tomó o se lo dio el manager) aunque la línea no esté en este chat: es Tomado
+    if(!va && !est.cancelado && !est.cerrado){ const tv = rdjlTomaDe(tm); if(tv){ va = tv; est.van = [tv]; } }
+    let k = est.cancelado ? 'can' : est.cerrado ? 'cer' : va ? 'tom' : 'sin', fue = null;
+    // (R867) nadie dijo «Yo voy», pero YA FUERON: hay conteo/visita de esa casa desde que salió la tarjeta, o el mapa ya la tiene activa
+    if(k === 'sin'){ try{ fue = rdjlYaFueron(c.id, d, abre, rdjlMapaTrabajos(), visLeer(), visMismaCasa); }catch(e){ fue = null; } if(fue){ k = 'fue'; act = Math.max(act, +fue.at || 0); } }
+    return { id: c.id, c, d, est, k, va, fue, mio: !!(va && va.k === yo), abre, desde, act, suena: n < 6 && Date.now() - desde < 31 * 60000, jefe: msgMio(c) || msgSoyOficina() };
+  }
+  // (R867) quién lo tiene según la nube (mensajes_trabajo_toma): con tomado_at y nombre, abierta (no cerrada ni cancelada) y no devuelta después
+  function rdjlTomaDe(tm){
+    if(!tm || !tm.tomado_at || !tm.tomado_nombre || tm.cerrada || tm.cancelada) return null;
+    const t = Date.parse(tm.tomado_at) || 0, a = Date.parse(tm.abierta_desde || '') || 0; if(a && t && a > t + 1000) return null;   // se devolvió (abierta_desde más nuevo que la toma)
+    return { k: 't:' + String(tm.tomado_nombre), nombre: String(tm.tomado_nombre), va: true, no: false, motivo: '', llega: String(tm.llega || ''), avisado: false, grupo: '', nube: true };
+  }
+  // (R867) lo último que calculó el mapa (sus casas, con las tarjetas nuevas ya juntadas a su casa activa): [] si el mapa no ha corrido
+  function rdjlMapaTrabajos(){ try{ return (typeof RDMT === 'object' && RDMT && RDMT.ultimo && Array.isArray(RDMT.ultimo.trabajos)) ? RDMT.ultimo.trabajos : []; }catch(e){ return []; } }
+  // (R867, pura) YA FUERON: { n: quién, at: cuándo, de: 'visita'|'mapa' } o null.
+  //  - una visita (conteo de equipo, secado, materiales, comunicación…) de la MISMA casa (mismaCasa) con fecha del día de la tarjeta o después,
+  //    guardada después de que salió la tarjeta (su at); la más vieja de esas es «cuándo»;
+  //  - o el mapa: la tarjeta nueva con «Ya fue» (empezo) o ya juntada a una casa activa (claves 'n:<id>': el equipo ya está puesto).
+  function rdjlYaFueron(id, d, abre, mapa, visitas, mismaCasa){
+    const dir = String((d && d.direccion) || ''), t0 = +abre || 0;
+    const diaDe = ms => { const x = new Date(ms); return isNaN(x) ? '' : x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    const d0 = t0 ? diaDe(t0) : '', casa = { dir_key: dir.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), direccion: dir };
+    let mejor = null;
+    if(dir && typeof mismaCasa === 'function') (visitas || []).forEach(v => {
+      if(!v || v.borrado || !v.fecha || String(v.fecha).slice(0, 10) < d0) return;
+      if(+v.at && t0 && +v.at < t0) return;   // la hoja de antes de la tarjeta (el mismo día) no cuenta
+      try{ if(!mismaCasa(v, casa)) return; }catch(e){ return; }
+      const n = String(v.por || (v.data && (v.data.leader || v.data.tech)) || '').trim(), at = +v.at || Date.parse(String(v.fecha).slice(0, 10) + 'T12:00:00') || 0;
+      if(!mejor || at < mejor.at) mejor = { n, at, de: 'visita' }; });
+    if(mejor) return mejor;
+    const k = 'n:' + String(id || '');
+    for(const w of (mapa || [])){
+      if(!w) continue;
+      if(w.tipo === 'nuevo' && String(w.cardId || '') === String(id || '')){
+        const e = Array.isArray(w.empezo) ? w.empezo[0] : w.empezo; if(e && (e.n || e.at)) return { n: String(e.n || ''), at: +e.at || 0, de: 'mapa' }; continue; }
+      if(w.tipo === 'activo' && Array.isArray(w.claves) && w.claves.includes(k)){
+        const vn = w.vaNuevo || null; return { n: String((vn && vn.quien_nombre) || (w.hoy && w.hoy.n) || ''), at: +w.nuevoAt || 0, de: 'mapa', dia: +w.dia || 0 }; }
+    }
+    return null;
+  }
+  // (R867, pura) GEMELAS: dos tarjetas abiertas (sin tomar / ya fueron) de la MISMA clienta en casas DISTINTAS, con 3 días o menos entre ellas:
+  // la más nueva lleva `otra` (la vieja) y la vieja `masNueva`. `dosCasas` = las parejas que el manager ya dijo que son dos casas.
+  function rdjlGemelas(ts, mismoCli, mismaCasa, dosCasas){
+    const ab = (ts || []).filter(t => t && (t.k === 'sin' || t.k === 'fue') && t.d && t.d.cliente).slice().sort((a, b) => (+b.abre || 0) - (+a.abre || 0));
+    const llave = (a, b) => [String(a.id), String(b.id)].sort().join('|'), ya = new Set(dosCasas || []);
+    for(let i = 0; i < ab.length; i++){ const n = ab[i]; if(n.otra) continue;
+      for(let j = i + 1; j < ab.length; j++){ const v = ab[j]; if(v.masNueva || v.otra) continue;
+        if(Math.abs((+n.abre || 0) - (+v.abre || 0)) > 3 * 864e5) continue;
+        try{ if(!mismoCli(n.d.cliente, v.d.cliente)) continue; if(mismaCasa({ direccion: n.d.direccion || '' }, { direccion: v.d.direccion || '' })) continue; }catch(e){ continue; }
+        if(ya.has(llave(n, v))) continue;
+        n.otra = v; v.masNueva = n; n.gem = v.gem = llave(n, v); break; } }
+    return ts;
+  }
+  const rdjlDosCasas = () => { try{ const l = JSON.parse(localStorage.getItem('rdjl_dos_casas') || '[]'); return Array.isArray(l) ? l : []; }catch(e){ return []; } };
+  function rdjlDosCasasPoner(llave){ try{ const l = rdjlDosCasas(); if(!l.includes(llave)) l.push(llave); localStorage.setItem('rdjl_dos_casas', JSON.stringify(l.slice(-50))); }catch(e){}
   }
   function rdjlFirma(con){
     let s = '';   // (R855) qué tarjetas «ve» este chat ahora mismo; si cambia, la bajada se vuelve a pedir
@@ -111320,7 +111380,7 @@ function lumiIncompleteSpeechReply(text){
   }
   function rdjlLista(con){
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h0 = hoy.getTime(), lim = Date.now() - 2 * 86400000, vistos = new Set(), out = [];
-    const mete = t => { if(t.act >= h0 || ((t.k === 'sin' || t.k === 'tom') && t.act >= lim)) out.push(t); };
+    const mete = t => { if(t.act >= h0 || ((t.k === 'sin' || t.k === 'tom' || t.k === 'fue') && t.act >= lim)) out.push(t); };   // (R867) + ya fueron
     const mira = c => { if(!c || vistos.has(c.id) || c.borrado_at || !rdtjAdj(c, 'trabajo')) return;
       if(msgOtro(c) !== con && !(RDJL.atCon === con && RDJL.cards.has(c.id))) return;   // (R832) la tomada/reenviada a este equipo: vive en otra plática pero el chat la pinta (RDJL.cards), también cuenta
       vistos.add(c.id);
@@ -111337,7 +111397,9 @@ function lumiIncompleteSpeechReply(text){
       const t = rdjlUno(falso);
       if(t.k === 'sin'){ t.k = 'tom'; t.va = t.va || { k: null, nombre: a.quien || '' }; }   // la copia ES una toma, aunque las respuestas de la madre no estén a mano
       mete(t); });
-    return out.sort((a, b) => String(b.c.created_at).localeCompare(String(a.c.created_at)));
+    out.sort((a, b) => String(b.c.created_at).localeCompare(String(a.c.created_at)));
+    try{ rdjlGemelas(out, rdmtMismoCliente, visMismaCasa, rdjlDosCasas()); }catch(e){}   // (R867) la misma clienta dos veces
+    return out;
   }
   // ---- la fila bajo la cabecera ----
   function rdjlTiraEl(){
@@ -111352,9 +111414,10 @@ function lumiIncompleteSpeechReply(text){
     try{ if(typeof oruPedir === 'function') oruPedir(con); }catch(e){}
     if(RDJL.atCon !== con || Date.now() - RDJL.at > 120000) rdjlTraer();
     else if(rdjlFirma(con) !== RDJL.firma) rdjlTraer();   // (R855) llegaron tarjetas o copias nuevas al chat: bajar otra vez (estado completo de las madres)
-    const ts = rdjlLista(con), n = k => ts.filter(x => x.k === k).length, sin = n('sin'), tom = n('tom'), cer = n('cer'), can = n('can');
+    const ts = rdjlLista(con), n = k => ts.filter(x => x.k === k).length, sin = n('sin'), tom = n('tom'), fue = n('fue'), cer = n('cer'), can = n('can');
     const pt = c => '<i class="rdjl-pt" style="background:' + c + '"></i>';
     const partes = [oru ? oruTira(oru) : '', sin ? '<b>' + pt('#ff5a5f') + sin + rdtjEs(' sin tomar', ' not taken') + '</b>' : '', tom ? '<span>' + pt('#2bb05c') + tom + (tom === 1 ? rdtjEs(' tomado', ' taken') : rdtjEs(' tomados', ' taken')) + '</span>' : '',
+      fue ? '<span>' + pt('#5c9c62') + fue + (fue === 1 ? rdtjEs(' ya fue', ' already went') : rdtjEs(' ya fueron', ' already went')) + '</span>' : '',   /* (R867) */
       cer ? '<span>' + pt('#8e8e93') + cer + (cer === 1 ? rdtjEs(' cerrado', ' closed') : rdtjEs(' cerrados', ' closed')) + '</span>' : '',
       !sin && !tom && !cer && can ? '<span>' + pt('#c9ccd1') + can + (can === 1 ? rdtjEs(' cancelado', ' cancelled') : rdtjEs(' cancelados', ' cancelled')) + '</span>' : ''].filter(Boolean).join('');
     const h = ts.length || oru ? '<button type="button" class="msg-fij-fila rdjl-fila' + (sin ? ' rojo' : '') + '" data-rdjl-abrir="1"><span class="msg-fij-t">' + rdtjSvg(RDTJ_SV.mal, 'currentColor') + rdtjEs('Trabajos', 'Jobs') + '</span><span class="msg-fij-x">' + partes + '</span>'
@@ -111436,6 +111499,16 @@ function lumiIncompleteSpeechReply(text){
         + '<div class="rdjl-acc"><button type="button" data-rdjl-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="azul" data-rdjl-si="' + esc(t.id) + '"' + (RDJL.va ? ' disabled' : '') + '>' + rdtjSvg(RDJL_SV.reenviar, '#fff') + rdtjEs('Sí, reenviar', 'Yes, resend') + '</button></div></div>';
       else if(t.jefe) h += '<div class="rdjl-acc">' + B('data-rdjl-reenviar', 'azul', RDJL_SV.reenviar, '#fff', rdtjEs('Reenviar', 'Resend')) + ver + '</div>';
       else h += '<div class="rdjl-acc">' + B('data-rdjl-voy', 'verde', RDTJ_SV.ok, '#fff', rdtjEs('Yo voy', 'I\'m going')) + ver + '</div>';
+    } else if(t.k === 'fue'){
+      // (R867) nadie dijo «Yo voy», pero ya fueron: quién y cuándo; el manager puede cerrarlo desde aquí
+      const f = t.fue || {}, q = f.n ? rdtjNombreCorto(f.n) : '', cu = f.at ? rdjlCuando(new Date(f.at).toISOString()) : '';
+      h += '<div class="k4-ya"><span><b data-no-idioma>' + esc(q || rdtjEs('Alguien', 'Someone')) + '</b> ' + rdtjEs('ya fue', 'already went') + (cu ? ' · ' + esc(cu) : '')
+        + '<small>' + (f.de === 'mapa' ? rdtjEs('La casa ya está en el mapa con equipo puesto.', 'The house is already on the map with equipment in.') : rdtjEs('Ya hay un conteo o visita de esa casa.', 'There is already a count or visit for that house.'))
+        + ' ' + rdtjEs('Nadie dijo «Yo voy».', 'Nobody said "I\'m going".') + '</small></span>' + rdtjSvg(RDTJ_SV.ok, '#1f8a4c') + '</div>' + err;
+      if(t.jefe && RDJL.conf === 'cerrar:' + t.id) h += '<div class="rdjl-conf verde"><p>' + rdtjEs('¿Cerrar el trabajo de ', 'Close the job at ') + '<b data-no-idioma>' + esc(cli) + '</b>? ' + rdtjEs('Ya nadie más podrá decir «Yo voy».', 'Nobody else will be able to say "I\'m going".') + '</p>'
+        + '<div class="rdjl-acc"><button type="button" data-rdjl-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="verdeb" data-rdjl-cerrar-si="' + esc(t.id) + '">' + rdtjSvg(RDTJ_SV.ok, '#1f7a44') + rdtjEs('Sí, cerrar', 'Yes, close') + '</button></div></div>';
+      else if(t.jefe) h += '<div class="rdjl-acc">' + B('data-rdjl-cerrar-fue', 'verdeb', RDTJ_SV.ok, '#1f7a44', rdtjEs('Cerrar trabajo', 'Close job')) + ver + '</div>';
+      else h += '<div class="rdjl-acc">' + B('data-rdjl-voy', 'verde', RDTJ_SV.ok, '#fff', rdtjEs('Yo voy', 'I\'m going')) + ver + '</div>';
     } else if(t.k === 'tom'){
       const p = t.va, mas = t.est.van.length - 1;
       h += '<div class="k4-ya">' + msgAvatar(p.k, p.nombre) + '<span><b data-no-idioma>' + esc(t.mio ? rdtjEs('Tú', 'You') : rdtjNombreCorto(p.nombre)) + '</b>' + (mas > 0 ? rdtjEs(' y ', ' and ') + mas + rdtjEs(' más', ' more') : '')
@@ -111453,6 +111526,21 @@ function lumiIncompleteSpeechReply(text){
     } else {
       h += '<div class="k4-ya k4-anul">' + rdtjSvg(RDTJ_SV.no, '#b3261e') + '<span>' + rdtjEs('Cancelado', 'Cancelled') + '<small>' + esc(rdjlHora(t.est.cancelado.created_at)) + ' · ' + rdtjEs('Nadie tiene que ir.', 'Nobody needs to go.') + '</small></span></div>' + err;
     }
+    try{ h += rdjlGemHtml(t, cli); }catch(e){}   // (R867)
+    return h + '</div>';
+  }
+  // (R867) la misma clienta dos veces: en la tarjeta más nueva la pregunta (y los botones del manager); en la vieja, el aviso
+  function rdjlGemHtml(t, cli){
+    const calle = x => String((x && x.d && x.d.direccion) || '').split(',')[0].trim();
+    if(t.masNueva) return '<div class="rdjl-gem gris">' + rdtjSvg(RDJL_SV.chat, '#5f646b') + '<span>' + rdtjEs('Hay otra tarjeta más nueva de ', 'There is a newer card for ') + '<b data-no-idioma>' + esc(rdtjNombreCorto(cli)) + '</b>: <span data-no-idioma>' + esc(calle(t.masNueva)) + '</span></span></div>';
+    if(!t.otra) return '';
+    const o = t.otra, cu = rdjlCuando(o.c.created_at);
+    let h = '<div class="rdjl-gem"><p>' + rdtjEs('Misma clienta que la tarjeta del ', 'Same client as the card from ') + '<b>' + esc(cu) + '</b>' + rdtjEs(' en ', ' at ') + '<b data-no-idioma>' + esc(calle(o)) + '</b>. ';
+    if(!t.jefe) return h + rdtjEs('Pregúntenle al manager si es la misma casa.', 'Ask the manager if it is the same house.') + '</p></div>';
+    h += rdtjEs('¿Es la misma casa?', 'Is it the same house?') + '</p>';
+    if(RDJL.conf === 'gem:' + t.id) h += '<p>' + rdtjEs('Se cancela la tarjeta vieja de ', 'The old card at ') + '<b data-no-idioma>' + esc(calle(o)) + '</b>' + rdtjEs(' y queda solo esta. Nadie tiene que ir allá.', ' is cancelled and only this one stays. Nobody needs to go there.') + '</p>'
+      + '<div class="rdjl-acc"><button type="button" data-rdjl-no="1">' + rdtjEs('No', 'No') + '</button><button type="button" class="azul" data-rdjl-gem-si="' + esc(o.id) + '"' + (RDJL.va ? ' disabled' : '') + '>' + rdtjSvg(RDTJ_SV.ok, '#fff') + rdtjEs('Sí, quitar la vieja', 'Yes, remove the old one') + '</button></div>';
+    else h += '<div class="rdjl-acc"><button type="button" class="azul" data-rdjl-gem="' + esc(t.id) + '">' + rdtjSvg(RDTJ_SV.ok, '#fff') + rdtjEs('Sí, quitar la vieja', 'Yes, remove the old one') + '</button><button type="button" data-rdjl-gem-no="' + esc(t.gem) + '">' + rdtjEs('No, son 2 casas', 'No, two houses') + '</button></div>';
     return h + '</div>';
   }
   // ==== (R821, 28-dic-2026) LOS ATAJOS DEL TRABAJO TOMADO, EN LA VENTANA «TRABAJOS» ====
@@ -111534,7 +111622,7 @@ function lumiIncompleteSpeechReply(text){
     const ts = rdjlLista(con), oruH = typeof oruVentana === 'function' ? oruVentana(con) : '';
     const sec = (k, txt, c) => { let xs = ts.filter(x => x.k === k); if(k === 'tom') xs = xs.slice().sort((a, b) => ((b.mio ? 1 : 0) - (a.mio ? 1 : 0)) || String(b.c.created_at).localeCompare(String(a.c.created_at)));   // (R821) el tuyo arriba
       return xs.length ? '<div class="rdjl-sec"><i style="background:' + c + '"></i>' + txt + ' · ' + xs.length + '</div>' + xs.map(rdjlFilaHtml).join('') : ''; };
-    const cuerpo = oruH + sec('sin', rdtjEs('Sin tomar', 'Not taken'), '#e3242b') + sec('tom', rdtjEs('Tomados', 'Taken'), '#1f8a4c') + sec('cer', rdtjEs('Cerrados', 'Closed'), '#8e8e93') + sec('can', rdtjEs('Cancelados', 'Cancelled'), '#c9ccd1')
+    const cuerpo = oruH + sec('sin', rdtjEs('Sin tomar', 'Not taken'), '#e3242b') + sec('tom', rdtjEs('Tomados', 'Taken'), '#1f8a4c') + sec('fue', rdtjEs('Ya fueron', 'Already went'), '#5c9c62') + sec('cer', rdtjEs('Cerrados', 'Closed'), '#8e8e93') + sec('can', rdtjEs('Cancelados', 'Cancelled'), '#c9ccd1')
       || '<p class="rdjl-vacio">' + rdtjEs('No hay trabajos de hoy en esta plática.', 'No jobs from today in this chat.') + '</p>';
     const h = '<div class="rdtj-hoja rdjl-hoja" role="dialog" aria-modal="true"><div class="rdtj-hoja-t"><i>' + rdtjSvg(RDTJ_SV.mal, '#e3242b') + '</i><b>' + rdtjEs('Trabajos', 'Jobs') + '<small><span data-no-idioma>' + esc(g.nombre || '') + '</span>' + (g.nombre ? ' · ' : '')
       + rdtjEs('hoy y los que siguen sin tomar', 'today and the ones still not taken') + '</small></b></div>'
@@ -111599,9 +111687,9 @@ function lumiIncompleteSpeechReply(text){
   }
   document.addEventListener('click', e => {
     const t = e.target; if(!t || !t.closest || !MSG.root || !MSG.root.contains(t)) return;
-    const z = t.closest('[data-rdjl-abrir],[data-rdjl-cerrar],[data-rdjl-reenviar],[data-rdjl-si],[data-rdjl-no],[data-rdjl-voy],[data-rdjl-reabrir],[data-rdjl-reab-si],[data-rdjl-ver],[data-rdjl-ir]');
+    const z = t.closest('[data-rdjl-abrir],[data-rdjl-cerrar],[data-rdjl-reenviar],[data-rdjl-si],[data-rdjl-no],[data-rdjl-voy],[data-rdjl-reabrir],[data-rdjl-reab-si],[data-rdjl-ver],[data-rdjl-ir],[data-rdjl-cerrar-fue],[data-rdjl-cerrar-si],[data-rdjl-gem],[data-rdjl-gem-si],[data-rdjl-gem-no]');
     if(!z){ if(RDJL.abierta && t.classList && t.classList.contains('rdjl-velo')){ e.stopPropagation(); rdjlCerrar(); } return; }
-    if(z.dataset.rdjlIr && t.closest('.rdjl-conf, .rdjl-err, .rdjl-acc, .rdja-g, .rdja-tels')){ e.stopPropagation(); return; }   // (R821) tampoco desde los atajos   // dentro de la confirmación: no se va al chat
+    if(z.dataset.rdjlIr && t.closest('.rdjl-conf, .rdjl-err, .rdjl-acc, .rdja-g, .rdja-tels, .rdjl-gem')){ e.stopPropagation(); return; }   // (R821) tampoco desde los atajos   // dentro de la confirmación: no se va al chat
     e.preventDefault(); e.stopPropagation();
     const ds = z.dataset, card = id => rdjlCard(id);
     if(ds.rdjlAbrir){ rdjlAbrir(); return; }
@@ -111612,6 +111700,13 @@ function lumiIncompleteSpeechReply(text){
     if(ds.rdjlSi){ const c = card(ds.rdjlSi); if(c) rdjlReenviar(c); return; }
     if(ds.rdjlReabSi){ const c = card(ds.rdjlReabSi); if(c) rdjlReabrir(c); return; }
     if(ds.rdjlVoy){ const c = card(ds.rdjlVoy); if(!c) return; rdjlIr(c.id).then(() => rdtjVoy(c)); return; }
+    // (R867) cerrar un «ya fueron» (dos toques) y las gemelas: quitar la vieja (dos toques, por la nube como Cancelar trabajo) / son 2 casas
+    if(ds.rdjlCerrarFue){ RDJL.conf = 'cerrar:' + ds.rdjlCerrarFue; RDJL.reab = null; RDJL.err = null; rdjlPintarVentana(); rdjlMostrar('.rdjl-conf'); return; }
+    if(ds.rdjlCerrarSi){ const c = card(ds.rdjlCerrarSi); RDJL.conf = null; if(c) Promise.resolve(rdtjResponder(c, 'cerrar')).catch(() => {}).then(() => { try{ rdjlPintarVentana(); }catch(e){} }); return; }
+    if(ds.rdjlGem){ RDJL.conf = 'gem:' + ds.rdjlGem; RDJL.reab = null; RDJL.err = null; rdjlPintarVentana(); rdjlMostrar('.rdjl-gem'); return; }
+    if(ds.rdjlGemSi){ const c = card(ds.rdjlGemSi); RDJL.conf = null; if(!c) return; RDJL.va = true; rdjlPintarVentana();
+      Promise.resolve(rdtjCancelar(c)).catch(() => {}).then(() => { RDJL.va = false; try{ rdjlPintarVentana(); }catch(e){} }); return; }
+    if(ds.rdjlGemNo){ rdjlDosCasasPoner(ds.rdjlGemNo); RDJL.conf = null; rdjlPintarVentana(); return; }
     if(ds.rdjlVer){ rdjlIr(ds.rdjlVer); return; }
     if(ds.rdjlIr){ rdjlIr(ds.rdjlIr); return; }
   }, true);
@@ -111661,6 +111756,10 @@ function lumiIncompleteSpeechReply(text){
     '.msg-root .rdjl-acc button.verdeb{border-color:#b9e2c8; color:#1f7a44; background:#f3fbf6;}',
     '.msg-root .rdjl-acc button:disabled{opacity:.55;}',
     '.msg-root .rdjl-t.tom{box-shadow:inset 3px 0 0 #2bb05c;}',
+    '.msg-root .rdjl-t.fue{box-shadow:inset 3px 0 0 #5c9c62;}',
+    '.msg-root .rdjl-gem{margin:10px 0 0; padding:9px 11px; border-radius:11px; background:#eef4ff; font:500 13.5px/1.35 "Avenir Next", -apple-system, sans-serif; color:#24272c;}',
+    '.msg-root .rdjl-gem p{margin:0 0 6px;} .msg-root .rdjl-gem p:last-of-type{margin-bottom:0;} .msg-root .rdjl-gem .rdjl-acc{margin-top:8px;}',
+    '.msg-root .rdjl-gem.gris{display:flex; align-items:center; gap:6px; background:#f2f3f5; color:#5f646b;} .msg-root .rdjl-gem.gris .rdtj-i{flex:0 0 15px; width:15px; height:15px;}',
     '.msg-root .rdjl-t.mio{border-color:#f3cf9d; box-shadow:inset 3px 0 0 #e8903a; background:#fffdf9;}',
     '.msg-root .rdja-tuyo{display:flex; align-items:center; gap:6px; margin:8px 0 0; padding:7px 11px; border-radius:10px; background:#ee7b1c; color:#fff; font:700 13.5px "Avenir Next", -apple-system, sans-serif;}',
     '.msg-root .rdja-tuyo .rdtj-i{width:15px; height:15px; flex:0 0 15px; stroke:#fff;}',
