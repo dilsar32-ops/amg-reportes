@@ -25536,7 +25536,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R863';
+  const APP_BUILD = '2026-12-31-R864';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -52743,11 +52743,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const f = LAST_FIX;
     if(f && Number.isFinite(+f.lat) && Number.isFinite(+f.lng) && Date.now() - (+f.at || 0) < TR_AQUI_FIX_MS) return Promise.resolve(f);
     const Loc = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Location;
-    if(!isNative() || !Loc || typeof Loc.suggestAddress !== 'function'){ trAquiBit('sin plugin', { nativo: isNative(), Loc: !!Loc }); return Promise.resolve(null); }
+    const web = !isNative() && typeof ubiWebMovil === 'function' && ubiWebMovil();   // (R864) la web en un teléfono: el punto lo da el navegador
+    if(!web && (!isNative() || !Loc || typeof Loc.suggestAddress !== 'function')){ trAquiBit('sin plugin', { nativo: isNative(), Loc: !!Loc }); return Promise.resolve(null); }
     if(!TR_AQUI_PIDIENDO){
       const t0 = Date.now();
       trAquiBit('pidiendo GPS');
-      TR_AQUI_PIDIENDO = Promise.resolve().then(() => Loc.suggestAddress()).then(r => {
+      TR_AQUI_PIDIENDO = Promise.resolve().then(() => web ? ubiWebPunto(esperaMs).then(p => p ? { lat: p.lat, lng: p.lng, accuracyM: p.acc, address: '' } : null) : Loc.suggestAddress()).then(r => {
         if(!r || !Number.isFinite(+r.lat) || !Number.isFinite(+r.lng)){ trAquiBit('GPS sin punto', { ms: Date.now() - t0 }); return null; }
         LAST_FIX = { lat: +r.lat, lng: +r.lng, at: Date.now(), acc: Number.isFinite(+r.accuracyM) ? Math.round(+r.accuracyM) : null, dir: String(r.address || '').slice(0, 120) };
         try{ localStorage.setItem('lastFix', JSON.stringify(LAST_FIX)); }catch(e){}
@@ -53838,7 +53839,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // ¿a esta persona le toca subir su punto? q = {nativo, firmado, co: la compañía, lado: SIDE, dueno, nuevo: el aparato nuevo}
   // (r12, ALTO-1 de Tamiz) SOLO el aparato nuevo: su permiso de iOS ya dice que la ubicación se usa con la app abierta, para «Ir», para
   // sugerir la dirección y para que el manager vea en qué casa está el grupo. El viejo dice «nada se manda solo»: con él no sube nada.
-  function ubiLeToca(q){ return !!(q && q.nativo && q.firmado && q.nuevo && String(q.co || '').indexOf(UBI_RD) === 0 && q.lado !== 'mudanza' && !q.dueno); }
+  function ubiLeToca(q){ return !!(q && ((q.nativo && q.nuevo) || q.web) && q.firmado && String(q.co || '').indexOf(UBI_RD) === 0 && q.lado !== 'mudanza' && !q.dueno); }   // (R864) q.web: la web en un teléfono (Android)
   // ¿es lo mismo que lo último que se mandó? (5 minutos: la misma casa, o sin casa a menos de 50 m). ult/p = {lat, lng, at, k}
   function ubiRepetido(ult, p){
     if(!ult || !p || !(Math.abs((+p.at || 0) - (+ult.at || 0)) < UBI_ABRIR_MS)) return false;
@@ -53869,7 +53870,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     try{ co = (SES && SES.company_id) || ''; }catch(e){}
     try{ due = typeof isManagerTotal === 'function' && isManagerTotal(); }catch(e){}
     return { nativo: typeof isNative === 'function' && isNative(), firmado: typeof signedIn === 'function' && signedIn(), co, lado: typeof SIDE !== 'undefined' ? SIDE : null, dueno: due,
-      nuevo: ubiAparatoNuevo() };
+      nuevo: ubiAparatoNuevo(), web: ubiWebMovil() };
   }
   // (r12b) SIN aviso propio (lo decidió el dueño: «No ocupamos esos anuncios»): en el aparato nuevo la primera vez que la app pide la
   // ubicación sale el permiso NORMAL de iOS, con el texto nuevo del aparato (Info.plist de Brújula). Sin permiso, nada sube y no se insiste.
@@ -53889,9 +53890,40 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       else if(j && j.motivo === 'dueno') UBI.no = Date.now() + 12 * 3600 * 1000;
     }catch(e){}
   }
+  // (R864, 31-dic) LA WEB EN UN TELÉFONO (Android: no hay app de tienda). Antes la ubicación solo salía del aparato de iPhone: en Android
+  // la app nunca la pedía, así que no sabía en qué casa estaba la persona ni le sugería el cliente. Ahora el navegador da el punto
+  // (su aviso normal de permiso la primera vez). Si el permiso está apagado, la app lo dice ella misma (una vez al día) con cómo prenderlo.
+  function ubiWebMovil(){ try{ return !(typeof isNative === 'function' && isNative()) && !!navigator.geolocation && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''); }catch(e){ return false; } }
+  var UBI_WEB = { negado: false, avisando: false };
+  function ubiWebPunto(esperaMs){
+    return new Promise(function(ok){
+      try{
+        navigator.geolocation.getCurrentPosition(function(x){ UBI_WEB.negado = false; ok({ lat: x.coords.latitude, lng: x.coords.longitude, acc: x.coords.accuracy }); },
+          function(err){ if(err && err.code === 1){ UBI_WEB.negado = true; setTimeout(ubiWebAviso, 400); } ok(null); },
+          { enableHighAccuracy: true, timeout: Math.max(8000, +esperaMs || 0), maximumAge: 30000 });
+      }catch(e){ ok(null); }
+    });
+  }
+  // el segundo aviso (lo pidió el dueño): la ubicación está apagada para Workspace. Una vez al día, solo a quien le toca subir su punto.
+  async function ubiWebAviso(){
+    try{
+      if(UBI_WEB.avisando || document.hidden || !ubiWebMovil() || !ubiLeToca(ubiQuien())) return;
+      const k = 'frUbiAviso:' + rutaLlave(), hoy = todayStr();
+      if(localStorage.getItem(k) === hoy) return;
+      const v = document.getElementById('rdPregunta'); if(v && !v.hidden) return;   // hay otra pregunta abierta: después
+      UBI_WEB.avisando = true; localStorage.setItem(k, hoy);
+      const en = typeof rdEn === 'function' && rdEn();
+      const si = await rdPreguntar({ titulo: en ? 'Turn on your location' : 'Activa tu ubicación',
+        texto: en ? 'With it the app knows which house you are at and suggests the customer in your labor log and equipment count. Tap the lock next to the page address, then Permissions, Location, Allow.'
+                  : 'Con ella la app sabe en qué casa estás y te sugiere el cliente en tu labor log y en el conteo de equipo. Toca el candado junto a la dirección de la página, luego Permisos, Ubicación, Permitir.',
+        si: en ? 'I turned it on' : 'Ya la activé', no: en ? 'Not now' : 'Ahora no' });
+      UBI_WEB.avisando = false;
+      if(si){ try{ localStorage.removeItem('frRutaAbrio:' + rutaLlave()); localStorage.removeItem(k); }catch(e){} UBI_WEB.negado = false; setTimeout(rutaAlAbrir, 300); }
+    }catch(e){ UBI_WEB.avisando = false; }
+  }
   function rutaAlAbrir(){
     try{
-      if(document.hidden || typeof isNative !== 'function' || !isNative() || !signedIn()) return;
+      if(document.hidden || typeof isNative !== 'function' || !(isNative() || ubiWebMovil()) || !signedIn()) return;   // (R864) también la web en un teléfono (Android)
       if(typeof SIDE !== 'undefined' && SIDE === 'mudanza') return;
       try{ if(RDMT.ir && RDMT.ir.fase === 'manejando') return; }catch(e){}   // (r12) navegando con «Ir»
       const rd = ubiLeToca(ubiQuien());
@@ -53909,6 +53941,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // todavía no), al volver a la app se pregunta otra vez. Mientras pregunta, no se pregunta dos veces (UBI.va).
       const lk = 'frRutaAbrio:' + rutaLlave(), ult = +(localStorage.getItem(lk) || 0);
       if(Math.abs(Date.now() - ult) < UBI_ABRIR_MS || UBI.va) return;
+      if(ubiWebMovil() && navigator.permissions && navigator.permissions.query){   // (R864) el permiso apagado: el aviso de la app
+        try{ navigator.permissions.query({ name: 'geolocation' }).then(function(p){ if(p && p.state === 'denied'){ UBI_WEB.negado = true; ubiWebAviso(); } }).catch(function(){}); }catch(e){}
+      }
       UBI.va = true;
       const t0 = Date.now();
       Promise.resolve().then(function(){ return trAquiEncontrar(UBI_ESPERA_MS, TR_AQUI_M); })   // (r12, MEDIO-1) hasta 25 s
