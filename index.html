@@ -25536,7 +25536,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R865';
+  const APP_BUILD = '2026-12-31-R866';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -111059,7 +111059,15 @@ function lumiIncompleteSpeechReply(text){
       RDTJ_TEL.va[k] = 1;
       const pid = /^\d{1,20}$/.test(String(d.project_id || '')) ? String(d.project_id) : undefined;
       Promise.race([ccLlamar({ accion: 'telefonos_cliente', nombre: String(d.cliente || ''), direccion: String(d.direccion || ''), project_id: pid }), new Promise((_, no) => setTimeout(() => no(new Error('tardó')), 12000))])
-        .then(r => { const ts = (r && Array.isArray(r.telefonos)) ? r.telefonos : [], t = String((r && r.sugerido) || (ts[0] && ts[0].telefono) || '');
+        .then(async r => { const ts = (r && Array.isArray(r.telefonos)) ? r.telefonos : []; let t = String((r && r.sugerido) || (ts[0] && ts[0].telefono) || '');
+          // (R866) sin número: el cliente tiene gemelos en CompanyCam («- Contents», perfil repetido, «/trash» sin teléfono): se prueba en los perfiles de ESE cliente
+          if(!rdtjTelHref(t) && !pid){ try{
+            const b = await Promise.race([ccLlamar({ accion: 'buscar_proyecto', nombre: String(d.cliente || ''), direccion: String(d.direccion || '') }), new Promise(ok => setTimeout(() => ok(null), 12000))]);
+            const p0 = await rdccElegir(d, b), vistos = new Set([String((r && r.project_id) || '')]);
+            for(const c of [p0].concat(rdccOrden(d, b)).filter(Boolean)){ if(vistos.has(String(c.id)) || vistos.size > 3) continue; vistos.add(String(c.id));
+              const r2 = await Promise.race([ccLlamar({ accion: 'telefonos_cliente', nombre: String(d.cliente || ''), direccion: String(d.direccion || ''), project_id: String(c.id) }), new Promise(ok => setTimeout(() => ok(null), 12000))]);
+              const t2 = String((r2 && r2.sugerido) || (r2 && Array.isArray(r2.telefonos) && r2.telefonos[0] && r2.telefonos[0].telefono) || ''); if(rdtjTelHref(t2)){ t = t2; break; } }
+          }catch(e){} }
           mem[k] = { t: rdtjTelHref(t) ? t : '', at: Date.now() };
           try{ const ks = Object.keys(mem); if(ks.length > 300) ks.sort((a, b) => (mem[a].at || 0) - (mem[b].at || 0)).slice(0, ks.length - 300).forEach(q => delete mem[q]); localStorage.setItem('rdtj_tel_cc', JSON.stringify(mem)); }catch(e){}
           if(mem[k].t) rdtjTelPoner(id, mem[k].t); })
@@ -111070,6 +111078,35 @@ function lumiIncompleteSpeechReply(text){
   // ==== (R816, 28-dic-2026) «VER EN COMPANYCAM ›» en la tarjeta del trabajo (NUEVO TRABAJO / VAS TÚ / TRABAJO TOMADO): un toque y abre el
   // proyecto de ESE cliente en CompanyCam (las notas del Project Manager, el teléfono, qué hay que hacer). Pedido del dueño: la cuadrilla
   // copiaba la dirección y lo buscaba a mano. El mismo buscador del Mapa (R719): si no hay uno seguro, abre la búsqueda con su nombre.
+  // ==== (R866, 31-dic-2026) EL PERFIL DE COMPANYCAM AUNQUE EL CLIENTE TENGA GEMELOS ====
+  // El dueño: «a veces funciona con unos clientes y con otros no» (ruta de Ayala: solo James abría bien). Causa: cuando el cliente tiene dos
+  // perfiles en CompanyCam (el suyo y el de «- Contents», o dos con el mismo nombre: Ashley Bush, Jessica Hall, Kamille Mckinney, Dhruv Patel)
+  // la nube no da uno «seguro» y se abría la BÚSQUEDA (app.companycam.com/projects?q=…), que NO abre la app (su apple-app-site-association
+  // solo toma «/» y «/projects/*»): en el teléfono se iba a Safari a pedir que entren. Y «Llamar» se quedaba sin número por lo mismo.
+  // Ahora se escoge el perfil de ese cliente: mismo nombre, sin «Contents» (salvo que la parada lo diga); si hay dos iguales, el de movimiento más reciente.
+  const rdccNm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const rdccBase = x => rdccNm(String(x || '').replace(/\([^)]*\)/g, ' ')).replace(/\b(contents?|trash)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const rdccCont = x => /\bcontents?\b/.test(rdccNm(x));
+  function rdccOrden(dat, r){   // los perfiles de ESE cliente (mismo nombre de base), el mejor primero
+    const cli = rdccNm(dat && dat.cliente), cb = rdccBase(dat && dat.cliente), qc = rdccCont(dat && dat.cliente), seg = r && r.seguro && r.seguro.id ? String(r.seguro.id) : '';
+    const cs = (r && Array.isArray(r.candidatos) ? r.candidatos : []).filter(c => c && c.id && (String(c.id) === seg || (cb && rdccBase(c.nombre) === cb)));
+    const peso = c => (String(c.id) === seg ? -100 : 0) + (rdccNm(c.nombre) === cli ? 0 : 10) + (rdccCont(c.nombre) !== qc ? 5 : 0) - (+c.puntos || 0) / 100;
+    return cs.map((c, i) => ({ c, p: peso(c), i })).sort((a, b) => (a.p - b.p) || (a.i - b.i)).map(x => x.c);
+  }
+  async function rdccActividad(id){   // cuándo tuvo movimiento ese perfil (ms; 0 si no se sabe)
+    try{ const g = await Promise.race([ccLlamar({ accion: 'herramientas', llamar: 'get_project', args: { project_id: String(id) } }), new Promise(ok => setTimeout(() => ok(null), 7000))]);
+      const m = JSON.stringify(g || {}).match(/last_activity_at\\?"\s*:\s*\\?"?([0-9][0-9T:.Z+\-]+)/), t = m ? Date.parse(m[1]) : NaN; return isFinite(t) ? t : 0; }catch(e){ return 0; }
+  }
+  async function rdccElegir(dat, r){   // el perfil de ese cliente, o null si no hay uno que sea suyo
+    if(r && r.seguro && r.seguro.id) return r.seguro;
+    const o = rdccOrden(dat, r); if(!o.length) return null;
+    const top = o.filter(c => rdccNm(c.nombre) === rdccNm(o[0].nombre) && rdccCont(c.nombre) === rdccCont(o[0].nombre));
+    if(top.length < 2) return o[0];
+    const ts = await Promise.all(top.slice(0, 3).map(c => rdccActividad(c.id)));   // dos con el mismo nombre (perfil repetido): el que se está usando
+    let k = 0; ts.forEach((t, i) => { if(t > ts[k] || (t === ts[k] && Number(top[i].id) > Number(top[k].id))) k = i; });
+    return top[k];
+  }
+  const rdccTel = () => { try{ return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || ''); }catch(e){ return false; } };
   const RDTJ_CC = { busca: '', mem: {} };
   function rdtjCcBtn(id){
     const va = RDTJ_CC.busca === id;
@@ -111165,13 +111202,13 @@ function lumiIncompleteSpeechReply(text){
     RDTJ_CC.busca = id; pintar(true);
     let r = null;
     try{ r = await Promise.race([ccLlamar({ accion: 'buscar_proyecto', nombre: String(dat.cliente || ''), direccion: String(dat.direccion || '') }), new Promise(ok => setTimeout(() => ok(null), 12000))]); }catch(e){ r = null; }
-    RDTJ_CC.busca = ''; pintar(false);
     // (R816) sin uno «seguro» pero con UN solo candidato que se llama igual (la calle mal escrita en la tarjeta: «Vlley» por «Valley»): es ese
-    const nm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-    const cs = r && Array.isArray(r.candidatos) ? r.candidatos : [];
-    const p = (r && r.seguro) || (cs.length === 1 && cs[0] && cs[0].id && nm(dat.cliente) && nm(cs[0].nombre) === nm(dat.cliente) ? cs[0] : null);
+    // (R866) y con gemelos («- Contents», perfil repetido): el de ese cliente (rdccElegir)
+    let p = null; try{ p = await rdccElegir(dat, r); }catch(e){ p = (r && r.seguro) || null; }
+    RDTJ_CC.busca = ''; pintar(false);
     if(p && p.id){ RDTJ_CC.mem[clave] = String(p.id); return ir('https://app.companycam.com/projects/' + encodeURIComponent(String(p.id))); }
-    ir('https://app.companycam.com/projects?q=' + encodeURIComponent(String(dat.cliente || String(dat.direccion || '').split(',')[0] || '')));   // sin uno seguro: su búsqueda
+    // sin perfil suyo: en el teléfono la búsqueda no abre la app (se iba a Safari a pedir la clave): se abre CompanyCam en su inicio
+    ir(rdccTel() ? 'https://app.companycam.com/' : 'https://app.companycam.com/projects?q=' + encodeURIComponent(String(dat.cliente || String(dat.direccion || '').split(',')[0] || '')));
   }
   // en la plática: la tarjeta en su lugar, y cada respuesta como una línea al centro
   function rdtjHtml(m){
@@ -120947,17 +120984,19 @@ function lumiIncompleteSpeechReply(text){
     // en la compu el navegador no deja abrir otra pestaña después de esperar: se abre ya (en blanco) y luego se le pone la dirección
     let nativo = false, win = null;
     try{ const C = window.Capacitor; nativo = !!(C && C.Plugins && C.Plugins.Aparato && typeof C.isPluginAvailable === 'function' && C.isPluginAvailable('Aparato')); }catch(e){}
-    if(!nativo){ try{ win = window.open('about:blank', '_blank'); }catch(e){} }
-    const ir = url => { if(win){ try{ win.location.href = url; return; }catch(e){} } abrirEnSafari(url); };
+    // (R866) en la app del teléfono, como en Mensajes (R816): sin ventana en blanco; el enlace va como navegación y el teléfono lo abre por fuera
+    let cap = false; try{ cap = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()); }catch(e){}
+    if(!nativo && !cap){ try{ win = window.open('about:blank', '_blank'); }catch(e){} }
+    const ir = url => { if(win){ try{ win.location.href = url; return; }catch(e){} } if(cap && !nativo){ try{ window.location.href = url; return; }catch(e){} } abrirEnSafari(url); };
     const mem = RDMT.ccProy || (RDMT.ccProy = {}), clave = String(w.dir_key || w.k);
     if(mem[clave]) return ir('https://app.companycam.com/projects/' + encodeURIComponent(mem[clave]));
     RDMT.ccBusca = k; RDMT.firma = ''; rdmtPintar();
     let r = null;
     try{ r = await Promise.race([ccLlamar({ accion: 'buscar_proyecto', nombre: String(w.cliente || ''), direccion: String(w.direccion || '') }), new Promise(ok => setTimeout(() => ok(null), 12000))]); }catch(e){ r = null; }
+    let p = null; try{ p = typeof rdccElegir === 'function' ? await rdccElegir({ cliente: w.cliente, direccion: w.direccion }, r) : (r && r.seguro); }catch(e){ p = r && r.seguro; }   // (R866) gemelos
     RDMT.ccBusca = ''; RDMT.firma = ''; rdmtPintar();
-    const p = r && r.seguro;
     if(p && p.id){ mem[clave] = String(p.id); return ir('https://app.companycam.com/projects/' + encodeURIComponent(String(p.id))); }
-    ir('https://app.companycam.com/projects?q=' + encodeURIComponent(String(w.cliente || rdmtCalle(w.direccion) || '')));   // sin uno seguro: su búsqueda
+    ir(typeof rdccTel === 'function' && rdccTel() ? 'https://app.companycam.com/' : 'https://app.companycam.com/projects?q=' + encodeURIComponent(String(w.cliente || rdmtCalle(w.direccion) || '')));   // sin uno seguro: en la compu su búsqueda
   }
   (function(){ try{ const st = document.createElement('style'); st.id = 'rdmtR719';
     st.textContent = '#rdMapa .rdmt-ccver{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin-top:8px;padding:0 12px;border:0;border-radius:12px;background:#eef4ff;color:#1f6fe5;font:700 14.5px/1.2 "Avenir Next",var(--sf),sans-serif;cursor:pointer;text-align:left}'
