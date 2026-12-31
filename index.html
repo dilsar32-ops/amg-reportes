@@ -25550,7 +25550,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R872';
+  const APP_BUILD = '2026-12-31-R873';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -77583,13 +77583,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function overlappingEntryFor(day, from, to){
     const span = shiftSpan(from, to);
     if(!span) return null;
-    return (myEntries || []).find(e => {
-      if(e.work_date !== day) return false;
+    const choca = e => {
+      if(!e || String(e.work_date || '').slice(0, 10) !== day) return false;
       const other = shiftSpan(e.clock_in, e.clock_out);
-      if(!other) return false;
+      if(!other) return !!e._temp;   // (R873) el día de temporal sin horas escritas: ese día ya está apuntado
       // 1 minute of slack so "ends 12:00 / starts 12:00" is not an overlap
       return span.start < other.end - 1 && other.start < span.end - 1;
-    }) || null;
+    };
+    // (R873, 31-dic) también contra lo que ya está en su historial: los turnos ya pagados y sus días de cuando era temporal (antes
+    // solo miraba los turnos sin pagar de la cuenta: el mismo día se podía apuntar dos veces)
+    let hist = [];
+    try{ const S = mcS().crew; hist = (S.pagados || []).map(e => Object.assign({ _hist: true }, e)).concat(((S.ht && S.ht.dias) || []).map(h => Object.assign({ _hist: true, _temp: true }, h))); }catch(e){}
+    return (myEntries || []).find(choca) || hist.find(choca) || null;
   }
 
   // ---------- Tipos de trabajo: restauracion y mudanza (AMG) ----------
@@ -77636,6 +77641,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // notice and unpick later, and the crew member always has the option
     // of correcting the shift that is already there.
     const clash = overlappingEntryFor(day, from, to);
+    if(clash && clash._hist){   // (R873) ya está en su historial (pagado, o de cuando era temporal): no se apunta dos veces
+      const en = typeof rdEn === 'function' && rdEn(), hs = clash.clock_in && clash.clock_out ? fmtTime12(clash.clock_in) + ' - ' + fmtTime12(clash.clock_out) : '';
+      alert(en ? `That day is already in your history${clash._temp ? ' (from when you were temporary)' : ' (already paid)'}:\n\n${day}${hs ? '\n' + hs : ''}\n\nIt cannot be entered twice. If something is missing, tell your manager.`
+               : `Ese día ya está en su historial${clash._temp ? ' (de cuando era temporal)' : ' (ya pagado)'}:\n\n${day}${hs ? '\n' + hs : ''}\n\nNo se puede apuntar dos veces. Si falta algo, avísele a su manager.`);
+      return;
+    }
     if(clash){
       const same = (clash.clock_in||'').slice(0,5) === from && (clash.clock_out||'').slice(0,5) === to;
       alert(same
