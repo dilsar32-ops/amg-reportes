@@ -25536,7 +25536,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R867';
+  const APP_BUILD = '2026-12-31-R868';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -110347,6 +110347,15 @@ function lumiIncompleteSpeechReply(text){
     try{ if(typeof visNumeroPara === 'function') return visNumeroPara(casa, todayStr()); }catch(e){}
     try{ return (visNumeroEn(visitas, null) || 0) + (visitas.some(v => v.fecha === todayStr()) ? 0 : 1); }catch(e){ return 1; }
   }
+  // (R868) ANDROID (la web): los enlaces «maps://» son de Apple y ahí no abren nada. Un solo lugar: el toque se manda a Google Maps.
+  function frMapaAndroid(h){ try{ const q = new URLSearchParams(String(h).replace(/^maps:\/\/\??/, '')), d = q.get('daddr') || '', p = q.get('q') || q.get('ll') || '';
+    if(d) return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(d) + '&travelmode=driving';
+    if(p) return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p); }catch(e){} return ''; }
+  window.addEventListener('click', e => { try{
+    if(!/Android/i.test(navigator.userAgent || '') || (typeof isNative === 'function' && isNative())) return;
+    const a = e.target && e.target.closest && e.target.closest('a[href^="maps://"]'); if(!a) return;
+    const u = frMapaAndroid(a.getAttribute('href')); if(!u) return;
+    e.preventDefault(); window.open(u, '_blank', 'noopener'); }catch(x){} }, true);
   const rdclMapa = d => d ? 'maps://?daddr=' + encodeURIComponent(d) + '&dirflg=d' : '';
   const rdclTelHref = t => { const n = String(t || '').replace(/[^\d+]/g, ''); return n ? 'tel:' + n : ''; };
   function rdclFila(c, i, cls){
@@ -112332,8 +112341,15 @@ function lumiIncompleteSpeechReply(text){
         if(mejor.tipo !== 'nuevo' && dm <= RDMT_UBI_CASA_M){ u.dir_key = String(mejor.dir_key || ''); u.direccion = String(mejor.direccion || ''); u.metros = Math.round(dm); }
         else { u.dir_key = ''; u.direccion = ''; u.metros = null; }
       }); }
+    // (R868) lo que tomé yo (o mi grupo) con «Yo voy» es mío, tenga turno de despacho o no: con R863 la tarjeta sin turno (mia: null) se iba del mapa de quien la tomó
+    const tomoYo = v => !!v && ((!!uid && String(v.user_id || '') === String(uid)) || (!!v.grupo_id && (misGrupos.includes(v.grupo_id) || misGrupos.includes(String(v.grupo_id)))));
+    // (R868) la ruta que el manager le mandó hoy a un grupo mío del que no soy el dueño (el ayudante): sus paradas se ven, como ajenas (igual que antes de R863)
+    const rutaEq = [];
+    if(!mgr){ try{ [...new Set(misGrupos.concat(Array.isArray(o.rutaGrupos) ? o.rutaGrupos.map(String) : []))].forEach(gid => { const r = o.mandadas && o.mandadas[gid]; (r && Array.isArray(r.paradas) ? r.paradas : []).forEach(x => { if(x && (x.k || x.direccion)) rutaEq.push(x); }); }); }catch(e){} }
+    const enRutaEq = w => rutaEq.length > 0 && rutaEq.some(x => { try{ return rdmtEsParada(w, x); }catch(e){ return false; } });
     const base = w => {
-      if(w.tipo === 'activo') return w.mio || w.deMisGrupos || misGrupos.includes(w.grupoId);
+      if(w.tipo === 'activo') return w.mio || w.deMisGrupos || misGrupos.includes(w.grupoId) || tomoYo(w.vaNuevo);
+      if(w.tipo === 'nuevo' && tomoYo(w.va)) return true;
       if(!w.mia) return false;
       if(w.va) return w.va.grupo_id === w.mia.grupo_id;
       return ['ofrecido', 'fila', 'vencido'].includes(w.mia.estado);
@@ -112343,10 +112359,12 @@ function lumiIncompleteSpeechReply(text){
     const visible = w => {
       if(mgr || base(w)) return true;
       if(w.asignada){ w.soloRuta = true; return true; }   // ajena, pero en la ruta que le mandaron a mi grupo
+      if(enRutaEq(w)){ w.ajeno = true; w.mia = null; return true; }   // (R868) en la ruta de mi equipo
       if(w.tipo === 'nuevo' && !w.va){ w.ajeno = true; w.mia = null; return true; }   // (R863) el trabajador ve su ruta y los nuevos sin tomar; lo activo de otros equipos ya no   // el nuevo de otro: se ve, pero no se le ofrece (sin Yo voy)
       return false;
     };
     const vis = trabajos.filter(visible);
+    const ocultas = mgr ? [] : trabajos.filter(w => w && !vis.includes(w)).map(w => ({ k: w.k, tipo: w.tipo, dir_key: w.dir_key, direccion: w.direccion, claves: w.claves }));   // (R868)
     // (r19, lo pidió el dueño) SOLO QUIEN ESTÁ TRABAJANDO: los puntos de cada quien desde que llegó (bodega o casa del mapa) (rdmtJornada).
     // (r19b) Quien ya mandó su labor log de hoy: sus puntos hasta su salida se quedan para las casas (grupos, color, «Hoy fue»), pero su
     // punto ya no se pinta: ni carrito, ni «está aquí», ni avisos de millas (ubisVivos, J.fin).
@@ -112473,7 +112491,7 @@ function lumiIncompleteSpeechReply(text){
     const diaG = lideres && GD ? { antes: Object.fromEntries(GD.antes), hojas: casasHoy.filter(x => x.r.de === 'v').map(({ r, w }) => ({ id: String(r.lider.id), cliente: (w && w.cliente) || '', at: +r.at || 0, jefe: r.jefe ? String(r.jefe.n || '') : '' })),
       // (idea 2) dónde no cuadra alguien con su camión (rdmtGhAvisos)
       avisos: rdmtGhAvisos(GD.grupos.filter(g => !finG.has(g.id)) /* (r19) sin los camiones que ya terminaron */, GD.de, ubisVivos /* (r19b) ni quien ya terminó */, casasHoy.filter(x => x.w && cliPuntoOk(x.w.lat, x.w.lng)).map(({ r, w }) => ({ id: String(r.lider.id), lat: +w.lat, lng: +w.lng, at: +r.at || 0 }))) } : null;
-    return { trabajos: vis, grupos: gVis, gruposTodos: gTodos, misGrupos, personas, lideres, seguir, dia: diaG, olvidadas: olvidadas.sort((a, b) => b.hace - a.hace) };
+    return { trabajos: vis, ocultas, grupos: gVis, gruposTodos: gTodos, misGrupos, personas, lideres, seguir, dia: diaG, olvidadas: olvidadas.sort((a, b) => b.hace - a.hace) };
   }
   // los filtros: Todos / Solo hoy (lo que falta hoy y lo nuevo) / un grupo / una ciudad / (r8) qué se ve (f.sin). f.dia = hoy (AAAA-MM-DD)
   function rdmtFiltrar(ts, f){
@@ -118585,6 +118603,9 @@ function lumiIncompleteSpeechReply(text){
   // ---- abrir la pantalla, los toques ----
   // (R816) «Ver en el mapa» (tarjeta del trabajo en Mensajes): al entrar, en cuanto el mapa y la casa están listos, se centra en ella y se abre
   // su ventana. La casa: la de esa tarjeta, o la misma dirección, o el mismo cliente. Si en 16 s no aparece, el mapa queda como siempre.
+  // (R868) la casa que se pidió ver no está en este mapa (terminó, o es de otro equipo): se dice, no se queda callado
+  function rdmtNoEsta(){ try{ if(document.hidden) return; const en = typeof rdEn === 'function' && rdEn();
+    rdAviso({ id: 'rdmtNoEsta', ico: 'aviso', titulo: en ? 'That house is not on your map' : 'Esa casa no está en tu mapa', texto: en ? 'It is finished or it belongs to another team.' : 'Ya terminó o es de otro equipo.', botones: [{ q: 'ok', t: en ? 'Got it' : 'Entendido', c: 'vh-si' }] }); }catch(e){} }
   function rdmtIrCasaLuego(){
     const q = RDMT.irCasa; if(!q) return; let n = 0;
     const buscar = () => { try{ const ts = ((RDMT.ultimo || rdmtDatos()) || {}).trabajos || [], d = rdmtNorm(q.direccion), c = rdmtNorm(q.cliente);
@@ -118593,8 +118614,8 @@ function lumiIncompleteSpeechReply(text){
       n++;
       const fin = RDMT.irCasa !== q || n > 45 || Date.now() > q.hasta, w = RDMT.irCasa === q ? buscar() : null;
       if(!fin && (!w || !RDMT.mapa || !cliPuntoOk(w.lat, w.lng))) return;   // todavía cargando
-      clearInterval(tm); if(RDMT.irCasa === q) RDMT.irCasa = null;
-      if(!w) return;
+      clearInterval(tm); const era = RDMT.irCasa === q; if(era) RDMT.irCasa = null;
+      if(!w){ if(era) rdmtNoEsta(); return; }
       try{ rdmtCentrar(w, 14); }catch(e){}
       try{ rdmtVer(w.k); }catch(e){}
     }, 350);
@@ -120468,7 +120489,7 @@ function lumiIncompleteSpeechReply(text){
   // LAS TERMINADAS: las casas de las visitas de los últimos 60 días que hoy no están en el mapa (con punto), la más nueva primero
   function rdmtRgViejas(d){
     try{
-      const hoy = String(todayStr()), vs = typeof visLeer === 'function' ? visLeer() : [], ts = (d && d.trabajos) || [];
+      const hoy = String(todayStr()), vs = typeof visLeer === 'function' ? visLeer() : [], ts = ((d && d.trabajos) || []).concat((d && d.ocultas) || []);   // (R868) + las activas de otro equipo que el mapa no le enseña: siguen activas, no son «Terminadas»
       const firma = hoy + '|' + (vs || []).length + '|' + ts.length;
       if(RDMT.rgVj && RDMT.rgVj.firma === firma) return RDMT.rgVj.l;
       const dia = f => Date.parse(String(f).slice(0, 10) + 'T12:00:00Z'), lim = dia(hoy) - 60 * 864e5, por = new Map();
@@ -128567,7 +128588,7 @@ function lumiIncompleteSpeechReply(text){
     try{ rdIr('mapa'); }catch(e){ return; }
     let n = 0; const t = setInterval(() => { n++;
       try{ const d = RDMT.ultimo, w = d && (d.trabajos || []).find(x => x && x.direccion && msgBanderaEsCasa(c, x)); if(w && typeof rdmtVenAbrir === 'function'){ clearInterval(t); rdmtVenAbrir('casa', w.k); return; } }catch(e){}
-      if(n > 40) clearInterval(t); }, 250);
+      if(n > 40){ clearInterval(t); rdmtNoEsta(); } }, 250);
   }
   document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-msg-bandera]'); if(!b) return; e.preventDefault(); e.stopPropagation(); msgBanderaVer(b.dataset.msgBandera); }, true);
   document.addEventListener('input', e => { const t = e.target; if(t && t.classList && t.classList.contains('msg-texto') && MSG.root && MSG.root.contains(t)){ const c = MSG.root.querySelector('.msg-casa-chip'); if(c && !c.hidden) msgPintarCasa(); } }, true);
@@ -128749,7 +128770,7 @@ function lumiIncompleteSpeechReply(text){
     try{ rdIr('mapa'); }catch(e){ return; }
     let n = 0; const t = setInterval(() => { n++;
       try{ const d = RDMT.ultimo, w = d && (d.trabajos || []).find(x => x && x.direccion && msgBanderaEsCasa(q, x)); if(w && typeof rdmtVenAbrir === 'function'){ clearInterval(t); rdmtVenAbrir('casa', w.k); return; } }catch(e){}
-      if(n > 40) clearInterval(t); }, 250);
+      if(n > 40){ clearInterval(t); rdmtNoEsta(); } }, 250);
   }
   document.addEventListener('click', e => { const t = e.target, b = t && t.closest && t.closest('[data-msg-pegsi],[data-msg-pegno],[data-msg-pegver]'); if(!b) return; e.preventDefault(); e.stopPropagation();
     if(b.disabled) return;
