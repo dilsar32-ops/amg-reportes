@@ -25987,7 +25987,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R887';
+  const APP_BUILD = '2026-12-31-R888';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -133322,13 +133322,32 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
   }
   const msgCajaMontoTxt = v => (v == null || !Number.isFinite(+v)) ? '' : (Math.round(+v * 100) % 100 ? (+v).toFixed(2) : String(Math.round(+v)));
   // abrir la hoja: modo 'enviado' (tocó Enviado en la tarjeta) o 'frase' (escribió "ya te mandé…" en la plática)
+  // (R888, 31-dic) EL PAGO DE QUIEN SUBIÓ DE TEMPORAL. Su pedido suma su cuenta + su ficha de temporal (fr-77), pero la hoja solo leía la
+  // cuenta: lo que se pagaba quedaba en la cuenta y sus días de temporal seguían «por pagar» (riesgo de pagarlos dos veces). Ahora, si su
+  // ficha de temporal tiene saldo por pagar, la hoja paga ESA ficha (lo mismo que Pagos → Temporales). Lo de la cuenta nueva se paga aparte.
+  // -> { id: la ficha, cuenta: lo que se le debe en la cuenta (o null) } · 'espera' (todavía no se sabe) · null (no aplica)
+  function msgCajaDeTemp(con, m){
+    try{
+      if(!/^c:/.test(con) || !m || m.peticion !== 'pago') return null;
+      const uid = con.slice(2), cid = msgPetTempDe(uid);
+      if(cid === null) return 'espera';
+      if(!cid) return null;
+      const t = msgPetSaldoTemp(cid); if(!t) return 'espera';
+      if(t.saldo != null && t.saldo < -0.005) return { id: '', favor: -t.saldo };   // va adelantado en su ficha de temporal: la hoja sigue en la cuenta, pero lo dice
+      if(t.saldo == null || !(t.saldo > 0.005)) return null;
+      const a = msgPetSaldoDe(uid);
+      return { id: cid, cuenta: a && a.saldo != null ? a.saldo : null };
+    }catch(e){ return null; }
+  }
   function msgCajaAbrir(m, op){
     const root = MSG.root; if(!root || !m || !msgSoyOficina() || !msgPetCiclo() || !msgPetDinero(m)) return false;
     const con = msgKeyDe(m); if(!/^[ct]:/.test(con)) return false;
     const h = root.querySelector('.msg-caja'); if(!h) return false;
+    const dt = msgCajaDeTemp(con, m);   // (R888)
+    if(dt === 'espera'){ try{ msgAvisoBreve(idiEn() ? 'One moment: checking his temporary days. Tap again.' : 'Un momento: revisando sus días de temporal. Toque otra vez.'); }catch(e){} return true; }
     if(!h.dataset.oido){ h.dataset.oido = '1'; h.addEventListener('input', msgCajaEscribir); }
     const frase = (op && op.frase) || null, fl = msgCajaFlags(m.id);
-    const c = MSG.caja = { m, con, tipo: con[0], id: con.slice(2), modo: frase ? 'frase' : 'enviado', texto: (op && op.texto) || '', frase,
+    const c = MSG.caja = { m, con, tipo: dt && dt.id ? 't' : con[0], id: dt && dt.id ? dt.id : con.slice(2), deTemp: dt || null, modo: frase ? 'frase' : 'enviado', texto: (op && op.texto) || '', frase,
       cargando: true, error: false, s: null, ya: null, yaNo: false, otro: false, tocada: fl.r || null, hecha: !!fl.hecha, duda: !!fl.h, huella: null, debe: null, monto: frase && frase.monto != null ? msgCajaMontoTxt(frase.monto) : '', tocado: false,
       metodo: (frase && frase.metodo) || '', aviso: '', ocupado: false, at: Date.now() };
     h.hidden = false; msgCajaPintar();
@@ -133416,6 +133435,9 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     const pidio = m.monto != null ? (en ? `Requested ${msgDinero(m.monto)} · ${fecha}` : `Pidió ${msgDinero(m.monto)} · ${fecha}`) : (en ? `Requested his pay · ${fecha}` : `Pidió su pago · ${fecha}`);
     let x = '<div class="msg-caja-cab"><span class="msg-pet-ico ' + esc(m.peticion) + '">' + MSG_ICO[d.ico] + '</span><div class="msg-caja-cab-t"><b id="msgCajaT">' + esc(titulo) + '</b><span>' + esc(pidio) + '</span></div></div>';
     if(c.modo === 'frase' && c.texto) x += '<div class="msg-caja-msj" data-no-idioma>' + esc(c.texto) + '</div>';
+    if(c.deTemp && !c.deTemp.id && c.deTemp.favor > 0.005) x += '<div class="msg-caja-msj" data-no-idioma>&#9888;&#65039; ' + esc(en ? 'Careful: on his temporary record he is paid ahead by ' + msgDinero(c.deTemp.favor) + '. Subtract it before paying.' : 'Ojo: en su ficha de temporal va adelantado ' + msgDinero(c.deTemp.favor) + '. Réstelo antes de pagar.') + '</div>';
+    if(c.deTemp && c.deTemp.id) x += '<div class="msg-caja-msj" data-no-idioma>' + esc((en ? 'These are his days from when he was temporary: they close in his temporary record.' : 'Son sus días de cuando era temporal: se cierran en su ficha de temporal.')
+      + (c.deTemp.cuenta != null && c.deTemp.cuenta > 0.005 ? (en ? ' What he is owed on his new account (' + msgDinero(c.deTemp.cuenta) + ') is paid separately in Payments.' : ' Lo de su cuenta nueva (' + msgDinero(c.deTemp.cuenta) + ') se paga aparte en Pagos.') : '')) + '</div>';   // (R888)
     if(pago && !c.ya && !c.tocada && !c.hecha){
       const deb = c.debe;
       x += c.cargando ? '<div class="msg-caja-debe"><span>' + (en ? 'You owe him' : 'Le debe') + '</span><b>…</b></div>'
