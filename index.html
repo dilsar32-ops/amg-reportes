@@ -22629,7 +22629,7 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
   const RD_CC_DIAS = 0;
   function rdCcFaltan(){
     try{
-      const yo = nubeYo(); if(!yo || !(typeof ccDisponible === 'function' && ccDisponible())) return [];
+      const yo = nubeYo(); if(!yo || !(typeof ccSePuedeMandar === 'function' && ccSePuedeMandar())) return [];
       const corte = todayStr();
       return visLeer().filter(v => !v.borrado && v.data && v.data.ccFalta && v.data.ccFalta.uid === yo && String(v.fecha) >= corte)
         .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
@@ -24542,6 +24542,17 @@ html body #asPanel .as-texto input{width:0;min-width:0;}
     const note = locNoteFor(el);
     const T = locTxt(el);
     if(!isNative() || !Loc){
+      if(typeof ubiWebMovil === 'function' && ubiWebMovil() && typeof trAquiEncontrar === 'function'){   // (R877) Android: la casa del cliente más cercana
+        btn.disabled = true; btn.classList.add('busy'); note.innerHTML = '';
+        try{ const r = await trAquiEncontrar(9000);
+          if(r && r.casa && r.casa.direccion) note.innerHTML = '<span class="locwarn">' + T.suggests + ':</span>'
+            + '<span class="chip locchip" role="button" tabindex="0" data-locfill="' + esc(r.casa.direccion) + '"><span class="lbl">' + esc((r.casa.nombre ? r.casa.nombre + ' · ' : '') + r.casa.direccion) + '</span></span>'
+            + '<span class="locwarn">' + T.check + '</span>';
+          else note.innerHTML = '<span class="locwarn">' + T.none + '</span>';
+        }catch(e){ note.innerHTML = '<span class="locwarn">' + T.fail + '</span>'; }
+        finally{ btn.disabled = false; btn.classList.remove('busy'); }
+        return;
+      }
       note.innerHTML = '<span class="locwarn">' + T.notApp + '</span>';
       return;
     }
@@ -25564,7 +25575,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R876';
+  const APP_BUILD = '2026-12-31-R877';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -85993,6 +86004,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   const CC_CLIENTE_IDS = { measurements: ['x-client', 'x-address', 'x-phone'], equipment: ['e-clientname', 'e-address', 'e-phone'], comms: ['c-client', 'c-address', 'c-phone'], drying: ['d-client', 'd-address', 'd-phone'], materials: ['m-client', 'm-address', 'm-phone'], contenidos: ['ct-client', 'ct-address', 'ct-phone'] };
   function ccPlugin(){ return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Subir) || null; }
   function ccDisponible(){ return !!(ccPlugin() && fpDisco()); }
+  function ccSePuedeMandar(){ try{ return ccDisponible() || (typeof signedIn === 'function' && signedIn()); }catch(e){ return false; } }   // (R877) la web también manda (R821): para el aviso de «no se ha enviado»
   function ccLeer(k, def){ try{ const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? def : v; }catch(e){ return def; } }
   function ccGuardar(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } }
   function ccHash(s){ s = String(s || ''); let h = 2166136261; for(let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + '.' + s.length.toString(36); }
@@ -87107,16 +87119,22 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   // ---- el disco (y, en la web, la memoria: solo para probar; se pierde al recargar) ----
   const ctMem = new Map();
+  // (R877, 31-dic) LA WEB (Android): la foto se guarda también en el almacén del navegador (IndexedDB). Antes vivía solo en la memoria de la
+  // página: si Chrome recargaba (pasa al volver de la cámara) las fotos sin subir se perdían y la ficha quedaba sin imagen para siempre.
+  let ctIdbP = null;
+  function ctIdb(){ if(!ctIdbP) ctIdbP = new Promise(ok => { try{ const r = indexedDB.open('fr-ct-fotos', 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); r.onblocked = () => ok(null); }catch(e){ ok(null); } }); return ctIdbP; }
+  function ctIdbHacer(modo, fn){ return ctIdb().then(db => new Promise(ok => { if(!db) return ok(null); try{ const tx = db.transaction('f', modo), q = fn(tx.objectStore('f')); tx.oncomplete = () => ok(q ? q.result : null); tx.onerror = () => ok(null); tx.onabort = () => ok(null); }catch(e){ ok(null); } })); }
+  async function ctMemTraer(ruta){ let m = ctMem.get(ruta); if(m) return m; const b = await ctIdbHacer('readonly', st => st.get(ruta)); if(b && typeof Blob !== 'undefined' && b instanceof Blob){ m = { blob: b, url: URL.createObjectURL(b) }; ctMem.set(ruta, m); return m; } return null; }
   async function ctEscribirArchivo(ruta, blob){
     const F = fpDisco();
-    if(!F){ ctMem.set(ruta, { blob, url: URL.createObjectURL(blob) }); return; }
+    if(!F){ ctMem.set(ruta, { blob, url: URL.createObjectURL(blob) }); await ctIdbHacer('readwrite', st => st.put(blob, ruta)); return; }
     const dir = ruta.slice(0, ruta.lastIndexOf('/'));
     try{ await F.mkdir({ path: dir, directory: 'DATA', recursive: true }); }catch(e){}
     await F.writeFile({ path: ruta, data: await blobToBase64(blob), directory: 'DATA' });
   }
   async function ctLeerBlob(ruta){
     const F = fpDisco();
-    if(!F){ const m = ctMem.get(ruta); if(!m) throw new Error('la foto ya no está en el teléfono'); return m.blob; }
+    if(!F){ const m = await ctMemTraer(ruta); if(!m) throw new Error('la foto ya no está en el teléfono'); return m.blob; }
     const r = await F.readFile({ path: ruta, directory: 'DATA' });
     let b64 = String((r && r.data) || ''); if(b64.indexOf(',') >= 0) b64 = b64.split(',')[1];
     const bin = atob(b64), u8 = new Uint8Array(bin.length);
@@ -87128,7 +87146,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!ruta) return '';
     if(ctUrls[ruta]) return ctUrls[ruta];
     const F = fpDisco(); let url = '';
-    if(!F){ const m = ctMem.get(ruta); url = m ? m.url : ''; }
+    if(!F){ const m = await ctMemTraer(ruta); url = m ? m.url : ''; }
     else { try{ const uri = (await F.getUri({ path: ruta, directory: 'DATA' })).uri; url = encodeURI((window.Capacitor && window.Capacitor.convertFileSrc) ? window.Capacitor.convertFileSrc(uri) : uri); }catch(e){} }
     if(url) ctUrls[ruta] = url;
     return url;
@@ -87136,7 +87154,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   async function ctDataUrlDe(ruta){ const b = await ctLeerBlob(ruta); return 'data:' + (b.type || 'image/jpeg') + ';base64,' + await blobToBase64(b); }
   async function ctBorrarArchivo(ruta){
     const F = fpDisco();
-    if(!F){ const m = ctMem.get(ruta); if(m) URL.revokeObjectURL(m.url); ctMem.delete(ruta); return; }
+    if(!F){ const m = ctMem.get(ruta); if(m) URL.revokeObjectURL(m.url); ctMem.delete(ruta); delete ctUrls[ruta]; await ctIdbHacer('readwrite', st => st.delete(ruta)); return; }
     try{ await F.deleteFile({ path: ruta, directory: 'DATA' }); }catch(e){}
     delete ctUrls[ruta];
   }
@@ -92226,7 +92244,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(JSON.stringify(data).length > 150000){ avisar('La visita es demasiado grande para guardarla (notas muy largas). Acorte las notas.'); return null; }
     // (r22) «Guardar y salir» no manda la hoja: queda marcada para quien la guardó, hasta que alguien la mande a CompanyCam.
     //   En la web (sin CompanyCam) no se marca, pero tampoco se borra la marca que ya traía.
-    if(!tras){ if(typeof ccDisponible === 'function' && ccDisponible()) data.ccFalta = { uid: nubeYo() || '', at: Date.now() };
+    if(!tras){ if(typeof ccSePuedeMandar === 'function' && ccSePuedeMandar()) data.ccFalta = { uid: nubeYo() || '', at: Date.now() };
       else if(previa && !previa.borrado && previa.data && previa.data.ccFalta) data.ccFalta = previa.data.ccFalta; }
     try{ const fx = typeof visFix === 'function' ? visFix() : null;   // (R690) dónde estaba el teléfono al guardar la hoja de hoy (solo para saber si fue en la casa)
       if(fx && f.fecha === todayStr()) data.ubi = { lat: Math.round(+fx.lat * 1e6) / 1e6, lng: Math.round(+fx.lng * 1e6) / 1e6, acc: Number.isFinite(+fx.acc) ? Math.round(+fx.acc) : null, at: Date.now() }; }catch(e){}
@@ -92927,7 +92945,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       + '<b class="vh-t" id="vhT">' + (salir ? '¿Salir sin guardar?' : '¿Abrir otro cliente?') + '</b>'
       + (quien ? '<span class="vh-quien" data-no-idioma>' + esc(quien) + '</span>' : '')
       + '<p class="vh-p">' + VH_TXT[o.kind] + '</p>'
-      + ((typeof ccDisponible === 'function' && ccDisponible()) ? '<p class="vh-cc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8 2.6 19.8h18.8z"/><path d="M12 10v4.4M12 17.2v.3"/></svg><span>Esto no se ha enviado a CompanyCam.</span></p>' : '')   // (r22)
+      + ((typeof ccSePuedeMandar === 'function' && ccSePuedeMandar()) ? '<p class="vh-cc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8 2.6 19.8h18.8z"/><path d="M12 10v4.4M12 17.2v.3"/></svg><span>Esto no se ha enviado a CompanyCam.</span></p>' : '')   // (r22)
       + '<button type="button" class="vh-b vh-si" data-vh="si">' + (salir ? 'Guardar y salir' : 'Guardar y abrir') + '</button>'
       + '<button type="button" class="vh-b vh-no" data-vh="no">' + (salir ? 'Salir sin guardar' : 'Abrir sin guardar') + '</button>'
       + '<button type="button" class="vh-b vh-seguir" data-vh="seguir">Seguir aquí</button></div>';
