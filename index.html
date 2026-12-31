@@ -12818,6 +12818,14 @@ html body.rdms-pagos .mcf-seg{display:flex; gap:8px; margin:14px 0 10px;}
 html body.rdms-pagos .mcf-seg button{height:36px; padding:0 14px; border-radius:18px; border:1px solid #2f3440; background:none; color:#e6e8ec; font:700 13px/1 "Avenir Next", var(--sf), sans-serif; cursor:pointer;}
 html body.rdms-pagos .mcf-seg button.on{background:#2f6bff; border-color:#2f6bff; color:#fff;}
 html body.rdms-pagos .mcf-hist{display:none;}
+html body.rdms-pagos .mcf-cub button{width:100%; display:flex; align-items:center; gap:10px; margin:0 0 10px; padding:11px 12px; background:#10172a; border:1px solid #24345f; border-radius:12px; color:#cfd9f5; text-align:left; font:600 13px/1.35 "Avenir Next", var(--sf), sans-serif; cursor:pointer;}
+html body.rdms-pagos .mcf-cub button b{color:#fff; font-weight:800;}
+html body.rdms-pagos .mcf-cub button i{margin-left:auto; font-style:normal; font-weight:800; color:#8fb0ff; white-space:nowrap;}
+html body.rdms-pagos .mcf-pg-d .mcf-cub-t{display:block; font:800 10.5px/1.2 "Avenir Next", var(--sf), sans-serif; letter-spacing:.07em; text-transform:uppercase; color:#8fb0ff; padding:10px 0 4px; border-top:0;}
+html body.rdms-pagos .mcf-pg-d .mcf-cub-r small{display:block; font:500 11.5px/1.3 "Avenir Next", var(--sf), sans-serif; color:#9aa0aa; margin-top:2px;}
+html body.rdms-pagos .mcf-pg-d .mcf-cub-r small.av{color:#f0a93a; font-weight:700;}
+html body.rdms-pagos .mcf-pg-d .mcf-cub-s{font-weight:800; color:#fff; border-top:1px solid #2a2d36;}
+html body.rdms-pagos .mcf-pg-d .mcf-cub-s span:last-child{color:#f0c93a;}
 html body.rdms-pagos .mcf-hist-on .mcf-hist{display:block;}
 html body.rdms-pagos .mcf-hist-on #personEntries, html body.rdms-pagos .mcf-hist-on #casualPersonEntries{display:none !important;}
 html body.rdms-pagos .mcf-res{display:flex; gap:8px; margin:0 0 4px;}
@@ -25528,7 +25536,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-30-R862';
+  const APP_BUILD = '2026-12-31-R863';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -75419,7 +75427,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   //   - «Mis pagos» / «Sus pagos» y «Tus horas acumuladas» se fueron: un solo camino.
   // Todo en funciones (no const): se llaman desde arriba y desde abajo del archivo sin la trampa del TDZ.
   function mcS(){
-    if(!mcS.s) mcS.s = { crew: { pagos: undefined, pagados: [], gastos: [], rpc: undefined, tar: null, va: false, otra: false, ult: null },
+    if(!mcS.s) mcS.s = { crew: { pagos: undefined, pagados: [], gastos: [], rpc: undefined, tar: null, ht: undefined, va: false, otra: false, ult: null },
                          temp: { resp: undefined, falta: false, faltaAt: 0, va: false, otra: false, firma: '', ult: null },
                          cuentaAbierta: false, antes: false, vigia: false };
     return mcS.s;
@@ -75633,8 +75641,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     else if(local !== undefined && R !== undefined){ saldo = local; fuente = 'telefono'; }
     else saldo = undefined;
     const cuadra = fuente === 'telefono' || (fuente === 'nube' && saldo !== null && local != null && Math.abs(local - saldo) < 0.006);
-    const cuenta = mcCuenta(dias, pagos, saldo == null ? null : saldo, G, { sinValores: !tar, tarifa: rate(sideKind()) });   // (7-dic-2026, trabajadores con PIN) «le faltan N h» con la tarifa de ESTA empresa (en AMG salía con la de RD)
-    return { dias, pagos, cuenta, saldo, cuadra, local, fuente, G, sinTarifa: cuenta.sinPrecio || !!(R && R.ok && R.fila && R.fila.sin_tarifa) };
+    // (R863, fr-77) lo de temporal de quien subió a cuenta: sus días y pagos entran a la lista y su saldo de temporal se suma una sola vez
+    const T = (S.ht && S.ht.tiene) ? S.ht : null, rateT = k => { const v = T ? (k === 'mudanza' ? T.tarifa_mudanza : T.tarifa) : null; return (v != null && v !== '') ? +v : null; };
+    if(T){
+      (T.dias || []).forEach(h => { const hrs = +h.reported_hours || 0, k = huKind(h), r = rateT(k);
+        dias.push({ id: 't:' + h.id, fecha: h.work_date || '', hora: String(h.clock_in || ''), min: Math.round(hrs * 60), kind: k, de: h.clock_in, a: h.clock_out,
+          valor: h.paid_at ? (h.paid_amount != null ? +h.paid_amount : null) : (r === null ? null : Math.round(hrs * r * 100) / 100), cerrado: !!h.paid_at, pagadoEn: h.paid_at, temp: true, h }); });
+      (T.pagos || []).forEach(p => pagos.push({ id: 't:' + p.id, fecha: String(p.paid_on || '').slice(0, 10), orden: String(p.paid_on || '') + ' ' + String(p.created_at || ''), monto: +p.amount || 0, kind: p.kind || 'pago', cuenta: true, temp: true, p }));
+      if(T.roto || saldo === undefined) saldo = undefined;
+      else saldo = (saldo === null || T.saldo == null) ? null : mcR2(saldo + (+T.saldo));
+    }
+    const cuenta = mcCuenta(dias, pagos, saldo == null ? null : saldo, G, { sinValores: !tar && !(T && rateT('restauracion') !== null), tarifa: rate(sideKind()) != null ? rate(sideKind()) : rateT(sideKind()) });   // (7-dic-2026, trabajadores con PIN) «le faltan N h» con la tarifa de ESTA empresa (en AMG salía con la de RD)
+    return { dias, pagos, cuenta, saldo, cuadra, local, fuente, G, sinTarifa: cuenta.sinPrecio || !!(R && R.ok && R.fila && R.fila.sin_tarifa) || !!(T && T.sin_tarifa) };
   }
   // lo que contesta de cada pago (las mismas reglas de «Mis pagos»: payYes/payNo/resYes/resNo los atiende el mismo código)
   function mcCrewEstado(p, corr, lista){
@@ -75662,6 +75680,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const listo = d.saldo !== undefined;
     d.dias.forEach(x => {
       if(x.cerrado){ filas.push({ fecha: x.fecha, hora: x.hora, ord: 0, fijo: false, html: mcDiaCerradoHtml(x) }); return; }
+      if(x.temp){ filas.push({ fecha: x.fecha, hora: x.hora, ord: 0, fijo: true, html: mcDiaTempHtml(x, listo ? d.cuenta.porDia[x.id] : null) }); return; }   // (R863) día de temporal sin cerrar
       if(!visibles.has(x.id)) return;
       let extra = '';
       if(!puestos.has(x.fecha)){ puestos.add(x.fecha); extra = MIS_GASTOS_PAGO.filter(g => String(g.spent_on).slice(0, 10) === x.fecha).map(miGastoDiaHtml).join(''); }
@@ -75669,6 +75688,16 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     });
     const lista = Array.isArray(S.pagos) ? S.pagos : [], corr = correccionesDe(lista);
     d.pagos.forEach(x => {
+      if(x.temp){   // (R863) un pago de cuando era temporal: se lee, no se contesta aquí
+        const q = x.p, KT = { pago: 'Pago', adelanto: 'Adelanto', extra: 'Extra / bono', devolucion: 'Devolución', ajuste: 'Ajuste' };
+        let ch = null;
+        if(!d.cuenta.porPago[x.id] && x.kind === 'pago'){ const suyos = d.dias.filter(y => y.temp && y.cerrado && y.pagadoEn && dayOf(y.pagadoEn) === x.fecha).map(y => y.fecha).filter(Boolean); if(suyos.length) ch = suyos.reduce((a, b) => a > b ? a : b); }
+        const est = q.confirm_needed === false ? '' : q.auto_ok_at ? mcEstadoLinea(autoOkTxt()) : q.accepted === true ? mcEstadoLinea('&#10003; ' + esc(mcT('Usted confirmó')), 'ok')
+          : q.accepted === false ? mcEstadoLinea('&#10007; ' + esc(mcT('Usted dijo que no')), 'mal') : '';
+        filas.push({ fecha: x.fecha, hora: x.orden, ord: 1, fijo: !!d.cuenta.porPago[x.id],
+          html: mcPagoHtml({ id: x.id, fecha: x.fecha, monto: x.monto, kind: x.kind, nota: q.note || '', titulo: KT[q.kind] || 'Pago', info: d.cuenta.porPago[x.id] || null, cierreHasta: ch, estado: est }) });
+        return;
+      }
       const p = x.p, pend = !p.auto_ok_at && (p.accepted === null || p.accepted === undefined);
       let cierreHasta = null;
       if(p.settlement){ const t = Date.parse(p.created_at || ''); const suyos = d.dias.filter(y => y.cerrado && y.pagadoEn && Math.abs(Date.parse(y.pagadoEn) - t) < 15 * 60000).map(y => y.fecha).filter(Boolean);
@@ -75695,20 +75724,39 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   // Lo que falta para la cuenta: los días que ya cerró un cierre, los gastos aprobados (por cualquier puerta), el saldo de la nube
   // y, si la revisión del labor log no las trajo, sus tarifas. Los pagos los trae loadMyPayments (el de siempre).
+  // (R863, fr-77) Un temporal que subió a cuenta: sus días y pagos de temporal siguen en su ficha de antes. Aquí solo se leen y se
+  // suman a su lista y a su saldo. Sin la SQL (falta) = no tiene. Sin red: si ya se sabía que tiene, el saldo espera (nunca «Está al día» a medias).
+  function mcHistTempGuardar(S, ht){
+    let k = ''; try{ k = 'frHT:' + SES.user_id; }catch(e){}
+    if(ht && ht.ok && ht.data && typeof ht.data === 'object' && !Array.isArray(ht.data)){
+      S.ht = ht.data.tiene ? ht.data : { tiene: false };
+      try{ if(S.ht.tiene) localStorage.setItem(k, '1'); else localStorage.removeItem(k); }catch(e){}
+    } else if(ht && ht.falta) S.ht = { tiene: false };
+    else if(!(S.ht && S.ht.tiene && !S.ht.roto)){ let sabia = false; try{ sabia = localStorage.getItem(k) === '1'; }catch(e){} S.ht = sabia ? { tiene: true, roto: true, dias: [], pagos: [] } : { tiene: false }; }
+  }
+  // un día de temporal todavía sin cerrar, en la cuenta nueva: solo se lee (se corrige con la oficina)
+  function mcDiaTempHtml(x, tag){
+    const horas = (x.de && x.a) ? fmtTime12(x.de) + ' – ' + fmtTime12(x.a) + ' · ' : '';
+    const parte = (tag && tag.tag === 'md') ? '<div class="mc-parte" data-no-idioma>' + esc(mcT('Pagadas {a}').replace('{a}', mcDur(tag.minPagados))) + '</div>' : '';
+    return '<div class="mc-dia mc-dia-t" data-no-idioma><div class="mc-r1"><div class="mc-tx"><b>' + esc(mcFecha(x.fecha)) + ' · ' + esc(mcDur(x.min)) + '</b>'
+      + '<span>' + esc(horas) + esc(mcEmpresa(x.kind)) + (x.valor != null && x.valor > 0.005 ? ' · ' + mcDinero(x.valor) : '') + '</span></div>' + mcTagHtml(tag || { tag: 'pe' }) + '</div>' + parte + '</div>';
+  }
   async function mcCargarCrew(){
     const S = mcS().crew;
     if(!mcCrewActivo() || !cloudOn()) return;
-    if(S.uid !== SES.user_id){ S.uid = SES.user_id; S.pagados = []; S.gastos = []; S.rpc = undefined; S.tar = null; }
+    if(S.uid !== SES.user_id){ S.uid = SES.user_id; S.pagados = []; S.gastos = []; S.rpc = undefined; S.tar = null; S.ht = undefined; }
     if(S.va){ S.otra = true; return; }
     S.va = true;
     try{
       const uid = encodeURIComponent(SES.user_id), lee = u => authFetch(u, { headers: cloudHeaders() }).then(r => r.ok ? r.json() : null).catch(() => null);
       const sinTar = !(huS().tarifa && Object.keys(huS().tarifa).length);
-      const [pag, gas, rpc, tar] = await Promise.all([
+      const [pag, gas, rpc, tar, ht] = await Promise.all([
         lee('/rest/v1/time_entries?select=id,work_date,clock_in,clock_out,work_kind,paid_at,paid_amount&user_id=eq.' + uid + '&paid_at=not.is.null&order=work_date.desc,clock_in.desc&limit=200'),
         lee('/rest/v1/expenses?select=id,spent_on,amount,approved_at&work_kind=eq.restauracion&reimbursed_at=is.null&approved_at=not.is.null&created_by=eq.' + uid + '&limit=200'),
         huRpc('peticion_mi_saldo', {}).catch(() => null),
-        sinTar ? huRpc('mi_tarifa', {}).catch(() => null) : Promise.resolve(null) ]);
+        sinTar ? huRpc('mi_tarifa', {}).catch(() => null) : Promise.resolve(null),
+        huRpc('mi_historial_temporal', {}).catch(() => null) ]);   // (R863, fr-77) quien subió de temporal: su historial de antes
+      mcHistTempGuardar(S, ht);
       if(Array.isArray(pag)) S.pagados = pag;
       if(Array.isArray(gas)) S.gastos = gas;
       if(rpc && rpc.ok){ const f = Array.isArray(rpc.data) ? (rpc.data[0] || null) : (rpc.data && typeof rpc.data === 'object' ? rpc.data : null); S.rpc = { ok: true, fila: f }; }
@@ -76314,17 +76362,49 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const ent = document.getElementById(q === 'crew' ? 'personEntries' : 'casualPersonEntries'), attr = q === 'crew' ? 'data-pid' : 'data-casualpay';
     return ent ? ent.querySelector('[' + attr + '="' + String(id).replace(/"/g, '') + '"]') : null;
   }
+  // (R863, 31-dic-2026) DÍAS TAPADOS POR UN ADELANTO. El dueño: «¿Por qué no puedo ver el historial de sus horas de Rodrigo?… no se ve
+  // para ver si está cuadrando con el labor load». Un día ABIERTO que lo entregado ya cubre entero (porDia tag ok) se salía de «Por
+  // pagar» y, como no está cerrado, tampoco salía en Historial: no se veía en ningún lado. Ahora salen debajo del pago más nuevo que
+  // cuenta («Este adelanto va cubriendo»), con sus horas, lo que valen y la línea del labor log de su renglón de siempre.
+  function mcfCubiertos(d){
+    try{ return d.dias.filter(y => !y.cerrado && d.cuenta.porDia[y.id] && d.cuenta.porDia[y.id].tag === 'ok').sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || String(b.hora || '').localeCompare(String(a.hora || ''))); }catch(e){ return []; }
+  }
+  function mcfCubPago(d){   // el pago más nuevo que cuenta: ahí se enseñan
+    try{ const p = d.pagos.filter(x => x.cuenta && x.monto > 0.004).sort((a, b) => String(b.orden || b.fecha).localeCompare(String(a.orden || a.fecha)))[0]; return p ? p.id : ''; }catch(e){ return ''; }
+  }
+  function mcfCubHtml(d, cub, kind){
+    const ent = document.getElementById(d.quien === 'crew' ? 'personEntries' : 'casualPersonEntries');
+    let tot = 0;
+    const filas = cub.map(y => {
+      tot += y.valor || 0;
+      let st = '', av = false, ln = '';
+      try{ const n = ent && ent.querySelector('[data-mcm-id="' + String(y.id).replace(/["\\]/g, '') + '"]');
+        if(n){ const m = n.querySelector('.matchstatus'); if(m){ st = (m.textContent || '').trim(); av = /mismatch|partial/.test(m.className); }
+          const w = n.querySelectorAll('.when'); if(w.length) ln = (w[w.length - 1].textContent || '').trim(); } }catch(e){}
+      const sub = [st, ln].filter(Boolean).join(' · ');
+      return '<div class="mcf-cub-r"><span>' + esc(mcFecha(y.fecha)) + ' · ' + esc(mcDur(y.min || 0)) + (sub ? '<small' + (av ? ' class="av"' : '') + '>' + esc(sub) + '</small>' : '') + '</span><span>' + (y.valor != null ? mcDinero(y.valor) : '') + '</span></div>';
+    }).join('');
+    const tit = kind === 'adelanto' ? 'Este adelanto va cubriendo' : kind ? 'Este pago va cubriendo' : 'Días ya cubiertos';
+    const pie = (d.saldo != null && d.saldo < -0.005)
+      ? '<div class="mcf-cub-s"><span>' + esc(mcT('Ya descontó')) + ' ' + mcDinero(tot) + '</span><span>' + esc(mcT('Falta')) + ' ' + mcDinero(-d.saldo) + '</span></div>'
+      : '<div class="mcf-cub-s"><span>' + esc(mcT('Cubierto')) + '</span><span>' + mcDinero(tot) + '</span></div>';
+    return '<div class="mcf-cub-t">' + esc(mcT(tit)) + '</div>' + filas + pie;
+  }
+  try{ Object.assign(IDI_DICC, {"Este adelanto va cubriendo": "This advance is covering", "Este pago va cubriendo": "This payment is covering", "Días ya cubiertos": "Days already covered", "Ya descontó": "Worked off", "Falta": "Left", "Cubierto": "Covered", "1 día cubierto": "1 day covered", "{n} días cubiertos": "{n} days covered", "ya cubiertos por su adelanto": "already covered by the advance", "ya cubiertos por lo que le he entregado": "already covered by what I gave", "Ver": "See"}); }catch(e){}
   function mcfHistHtml(d){
+    const cub = mcfCubiertos(d), cubId = cub.length ? mcfCubPago(d) : '';
     const KIND = { pago: 'Pago', adelanto: 'Adelanto', descuento: 'Descuento', extra: 'Extra / bono', devolucion: 'Devolución', ajuste: 'Ajuste' };
     const ano = String(new Date().getFullYear());
     const pagos = d.pagos.slice().sort((a, b) => String(b.orden || b.fecha).localeCompare(String(a.orden || a.fecha)));
     const vale = x => x.cuenta || !!(x.p && x.p.settlement);   // el cierre (pago completo) también es dinero que se le dio
     const delAno = pagos.filter(x => vale(x) && x.monto > 0.004 && String(x.fecha).slice(0, 4) === ano);
     const total = delAno.reduce((t, x) => t + x.monto, 0);
-    const minAno = d.dias.filter(y => y.cerrado && String(y.fecha).slice(0, 4) === ano).reduce((t, y) => t + (y.min || 0), 0);
+    const minAno = d.dias.filter(y => y.cerrado && String(y.fecha).slice(0, 4) === ano).reduce((t, y) => t + (y.min || 0), 0)
+      + cub.filter(y => String(y.fecha).slice(0, 4) === ano).reduce((t, y) => t + (y.min || 0), 0);   // (R863) las cubiertas por lo entregado también son horas ya pagadas
     let h = '<div class="mcf-res" data-no-idioma><div><small>' + esc(mcT('Pagado este año')) + '</small><b>' + mcDinero(total).replace(/\.00$/, '') + '</b></div>'
       + '<div><small>' + esc(mcT('Pagos')) + '</small><b>' + delAno.length + '</b></div>'
       + '<div><small>' + esc(mcT('Horas')) + '</small><b>' + esc(mcDur(minAno)) + '</b></div></div>';
+    if(cub.length && !cubId) h += '<div class="mcf-pg ab" data-no-idioma><div class="mcf-pg-d">' + mcfCubHtml(d, cub, '') + '</div></div>';
     if(!pagos.length) return h + '<p class="clockhint">' + esc(mcT('Todavía no tiene pagos.')) + '</p>';
     const MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
     let mes = '';
@@ -76335,12 +76415,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const suyos = d.dias.filter(y => y.cerrado && y.pagadoEn && (p.settlement ? (isFinite(t) && Math.abs(Date.parse(y.pagadoEn) - t) < 15 * 60000) : dayOf(y.pagadoEn) === x.fecha))
         .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
       const metodo = (p.metodo && typeof metodoTxt === 'function') ? metodoTxt(p.metodo) : '';
-      const sub = [metodo, mcfEstado(p), suyos.length ? (suyos.length === 1 ? mcT('1 día') : mcT('{n} días').replace('{n}', suyos.length)) : ''].filter(Boolean).join(' · ');
+      const esCub = !!cubId && x.id === cubId;
+      const sub = [metodo, mcfEstado(p), suyos.length ? (suyos.length === 1 ? mcT('1 día') : mcT('{n} días').replace('{n}', suyos.length)) : '', esCub ? (cub.length === 1 ? mcT('1 día cubierto') : mcT('{n} días cubiertos').replace('{n}', cub.length)) : ''].filter(Boolean).join(' · ');
       const info = d.cuenta.porPago[x.id];
       let cubre = '';
       if(x.kind === 'adelanto') cubre = mcT('Adelanto: se va descontando con sus horas.');
       else if(info && info.hasta) cubre = mcT('Con esto quedó pagado hasta el {a}').replace('{a}', mcFecha(info.hasta));
-      const favor = x.monto < 0, ab = !!MCF.abierto[x.id], hayMas = suyos.length || cubre || p.note || !!mcfPagoNodo(x.id);
+      const favor = x.monto < 0, ab = !!MCF.abierto[x.id], hayMas = suyos.length || cubre || p.note || esCub || !!mcfPagoNodo(x.id);
       h += '<div class="mcf-pg' + (ab ? ' ab' : '') + (vale(x) ? '' : ' no') + '" data-no-idioma>'
         + '<button type="button" class="mcf-pg-c" data-mcf="pg" data-mcf-id="' + esc(x.id) + '"' + (hayMas ? ' aria-expanded="' + (ab ? 'true' : 'false') + '"' : ' disabled') + '>'
         + '<span class="mcf-pg-t"><b>' + esc(mcT(KIND[x.kind] || 'Pago')) + ' · ' + esc(mcFecha(x.fecha)) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span>'
@@ -76350,6 +76431,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         h += '<div class="mcf-pg-d">'
           + (p.note ? '<div class="mcf-pg-n">' + esc(p.note) + '</div>' : '')
           + suyos.map(y => '<div><span>' + esc(mcFecha(y.fecha)) + ' · ' + esc(mcDur(y.min || 0)) + '</span><span>' + (y.valor != null ? mcDinero(y.valor) : '') + '</span></div>').join('')
+          + (esCub ? mcfCubHtml(d, cub, x.kind || 'pago') : '')
           + (cubre ? '<div class="mcf-pg-n">' + esc(cubre) + '</div>' : '') + mcfPagoBotones(x.id) + '</div>';
       }
       h += '</div>';
@@ -76398,6 +76480,14 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       else if(n.classList.contains('mc-pago')) fuera = !/esperando|sin confirmar|no lo recib|falta que confirme/i.test(n.textContent || '');
       if(n.classList.contains('mcf-fuera') !== fuera) n.classList.toggle('mcf-fuera', fuera);
     });
+    try{   // (R863) «N días · H ya cubiertos por su adelanto  Ver ▸»
+      let cb = card.querySelector('.mcf-cub');
+      if(!cb && seg){ cb = document.createElement('div'); cb.className = 'mcf-cub'; cb.setAttribute('data-no-idioma', ''); seg.parentNode.insertBefore(cb, seg.nextSibling); }
+      const cu = MCF.hist[quien] ? [] : mcfCubiertos(d);
+      const ch = cu.length ? '<button type="button" data-mcf="verCub"><span><b>' + esc(cu.length === 1 ? mcT('1 día') : mcT('{n} días').replace('{n}', cu.length)) + ' · ' + esc(mcDur(cu.reduce((t, y) => t + (y.min || 0), 0))) + '</b> '
+        + esc(mcT(d.saldo != null && d.saldo < -0.005 ? 'ya cubiertos por su adelanto' : 'ya cubiertos por lo que le he entregado')) + '</span><i>' + esc(mcT('Ver')) + ' ▸</i></button>' : '';
+      if(cb && cb._h !== ch){ cb.innerHTML = ch; cb._h = ch; }
+    }catch(e){}
     if(hi){ if(MCF.hist[quien]){ const hh = mcfHistHtml(d); if(hi._h !== hh){ hi.innerHTML = hh; hi._h = hh; } } else if(hi._h){ hi.innerHTML = ''; hi._h = ''; } }
   }
   document.addEventListener('click', e => {
@@ -76417,6 +76507,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       return;
     }
     if(k === 'porpagar' || k === 'hist'){ MCF.hist[q] = k === 'hist'; mcmPintar(q); return; }
+    if(k === 'verCub'){ MCF.hist[q] = true; try{ const id = cu ? mcfCubPago(cu) : ''; if(id) MCF.abierto[id] = true; }catch(z){} mcmPintar(q); return; }
     if(k === 'pg'){ const id = x.dataset.mcfId; MCF.abierto[id] = !MCF.abierto[id]; mcmPintar(q); return; }
     if(k === 'pgBtn'){ const n = mcfPagoNodo(x.dataset.mcfId), b = n && n.querySelectorAll('button')[+x.dataset.mcfN || 0]; if(b) b.click(); setTimeout(() => { try{ mcmPintar(q); }catch(z){} }, 400); return; }
   });
@@ -112075,12 +112166,12 @@ function lumiIncompleteSpeechReply(text){
       if(w.va) return w.va.grupo_id === w.mia.grupo_id;
       return ['ofrecido', 'fila', 'vencido'].includes(w.mia.estado);
     };
-    // (r8, lo pidió el dueño) TODOS ven todos los trabajos activos y los nuevos de la compañía; lo suyo (su ruta) se sigue viendo aparte.
+    // (R863, lo pidió el dueño 31-dic) el trabajador ve lo suyo (su ruta, sus grupos) y los trabajos nuevos sin tomar. Antes (r8) veía TODO lo activo.
     // Lo de otro grupo va marcado (ajeno): no entra solo a mi ruta ni cambia mis grupos.
     const visible = w => {
       if(mgr || base(w)) return true;
       if(w.asignada){ w.soloRuta = true; return true; }   // ajena, pero en la ruta que le mandaron a mi grupo
-      if(w.tipo === 'activo' || w.tipo === 'nuevo'){ w.ajeno = true; if(w.tipo === 'nuevo') w.mia = null; return true; }   // el nuevo de otro: se ve, pero no se le ofrece (sin Yo voy)
+      if(w.tipo === 'nuevo' && !w.va){ w.ajeno = true; w.mia = null; return true; }   // (R863) el trabajador ve su ruta y los nuevos sin tomar; lo activo de otros equipos ya no   // el nuevo de otro: se ve, pero no se le ofrece (sin Yo voy)
       return false;
     };
     const vis = trabajos.filter(visible);
@@ -131565,9 +131656,27 @@ function createPrivateMessageMedia({scope,request,update,now=Date.now,schedule=f
     return { horas: Math.round((b.openMins || 0) / 60 * 100) / 100, saldo: b.unpriced ? null : b.balance, sinTarifa: !!(b.unpriced || b.sinPrecio > 0) };
   }
   // el renglón "Saldo según la app" de la tarjeta de un Pago (manager): cuadra o no con lo pedido (un labor log nuevo cambia el saldo)
+  // (R863, fr-77) la ficha de temporal de una cuenta que subió: id · '' (no tiene) · null (todavía no se sabe)
+  const MSG_TEMPDE = { at: 0, mapa: null, va: false };
+  function msgPetTempDe(uid){
+    if(MSG_TEMPDE.mapa && Date.now() - MSG_TEMPDE.at < 300000) return MSG_TEMPDE.mapa[uid] || '';
+    if(!MSG_TEMPDE.va && cloudOn()){ MSG_TEMPDE.va = true;
+      authFetch('/rest/v1/casual_workers?select=id,cuenta_user_id&cuenta_user_id=not.is.null&company_id=eq.' + encodeURIComponent(SES.company_id), { headers: cloudHeaders() })
+        .then(r => r.ok ? r.json() : null).then(xs => { const m = {}; if(Array.isArray(xs)) xs.forEach(x => { if(x && x.cuenta_user_id) m[x.cuenta_user_id] = x.id; });
+          if(Array.isArray(xs) || !MSG_TEMPDE.mapa){ MSG_TEMPDE.mapa = m; MSG_TEMPDE.at = Array.isArray(xs) ? Date.now() : Date.now() - 270000; }
+          if(MSG.root && !MSG.con) msgPintarGente(); })
+        .catch(() => { if(!MSG_TEMPDE.mapa){ MSG_TEMPDE.mapa = {}; MSG_TEMPDE.at = Date.now() - 270000; } }).then(() => { MSG_TEMPDE.va = false; });
+    }
+    return MSG_TEMPDE.mapa ? (MSG_TEMPDE.mapa[uid] || '') : null;
+  }
   function msgPetCuadraHtml(m){
     if(m.peticion !== 'pago' || !(m.de_user_id || m.de_casual_id)) return '';
-    const s = m.de_user_id ? msgPetSaldoDe(m.de_user_id) : msgPetSaldoTemp(m.de_casual_id), en = idiEn();   // (R681) también el temporal
+    let s = m.de_user_id ? msgPetSaldoDe(m.de_user_id) : msgPetSaldoTemp(m.de_casual_id); const en = idiEn();   // (R681) también el temporal
+    if(m.de_user_id && s){   // (R863, fr-77) quien subió de temporal: su saldo es el de la cuenta + el de su ficha de temporal (lo mismo que ve él)
+      const cid = msgPetTempDe(m.de_user_id);
+      if(cid === null) s = null;
+      else if(cid){ const t = msgPetSaldoTemp(cid); s = !t ? null : { horas: Math.round(((+s.horas || 0) + (+t.horas || 0)) * 100) / 100, saldo: (s.saldo == null || t.saldo == null) ? null : Math.round((s.saldo + t.saldo) * 100) / 100, sinTarifa: !!(s.sinTarifa || t.sinTarifa) }; }
+    }
     if(!s || s.saldo == null) return '<div class="msg-pet-cuadra">' + (en ? 'Balance per the app: …' : 'Saldo según la app: …') + '</div>';
     const pedido = m.monto != null ? +m.monto : null, cuadra = pedido != null && Math.abs(s.saldo - pedido) < 0.5;
     return '<div class="msg-pet-cuadra">' + (en ? 'Balance per the app' : 'Saldo según la app') + ': <b>' + msgDinero(s.saldo) + '</b> · ' + msgHorasTxt(s.horas) + (pedido != null ? ' · ' + (en ? 'Requested' : 'Pedido') + ' ' + msgDinero(pedido) : '') + '</div>'
