@@ -18747,6 +18747,7 @@ body.tur-mgr #turVelo, body.tur-mgr #turLista{--tur-c:#106efa;}
         <h2 style="margin:0;">Planos y medidas</h2>
       </div>
       <p class="clockhint" id="mpResumen"></p>
+      <input type="search" id="mpBuscar" placeholder="Buscar cliente o dirección" autocomplete="off" autocorrect="off" spellcheck="false" style="width:100%; margin:4px 0 10px;">
       <div id="mpGenteRows"><p class="clockhint">Hale la pantalla hacia abajo para actualizar.</p></div>
       <p class="clockhint">Toque un nombre para ver sus planos y medidas. Cada uno dice el día que se hizo y cuántos días tiene; los de 14 días o más salen en amarillo.</p>
     </section>
@@ -26049,7 +26050,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R911';
+  const APP_BUILD = '2027-01-01-R912';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -29782,8 +29783,33 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     window.scrollTo(0, 0);
   }
 
+  // (1-ene) su pedido: buscar el cliente entre los planos y medidas de TODOS, y ver quién lo tomó. Los más nuevos arriba.
+  let mpDesdeBusca = false;
+  function mpBuscarTexto(){ const i = $('#mpBuscar'); return i ? String(i.value || '').trim() : ''; }
+  function mpNorm(t){ return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function mpPintarBusca(box, q){
+    const w = mpNorm(q).split(/\s+/).filter(Boolean);
+    const pega = t => { const n = mpNorm(t); return w.every(x => n.includes(x)); };
+    const filas = [];
+    mpPlanos.forEach(f => { const j = f.job || {}; if(pega((j.client || '') + ' ' + (j.address || ''))) filas.push({ t: 'planos', f, nace: nubeNacioMs(f.plan_id, f.created_at) }); });
+    mpMedidas.forEach(f => { if(pega((f.cliente || '') + ' ' + (f.dir || ''))) filas.push({ t: 'medidas', f, nace: nubeNacioMs(f.job_id, f.created_at) }); });
+    filas.sort((a, b) => (b.nace || 0) - (a.nace || 0));
+    box.innerHTML = filas.map(({ t, f }) => {
+      const pl = t === 'planos', j = f.job || {};
+      const cli = pl ? (j.client || 'Sin cliente') : (f.cliente || 'Sin nombre');
+      const dir = pl ? (j.address || 'Sin dirección') : (f.dir || 'Sin dirección');
+      const que = pl ? ('Plano' + (f.area_sqft ? ' · ' + Math.round(f.area_sqft) + ' pies²' : '')) : ('Medidas · ' + (+f.cortes || 0) + ' medida' + (+f.cortes === 1 ? '' : 's'));
+      return `<div class="entryrow" ${pl ? 'data-mpplano' : 'data-mpmedidas'}="${esc(f.id)}" style="cursor:pointer;">
+        <span><span class="who">${esc(cli)}</span><br>
+          <span class="when">${esc(dir)}</span><br>
+          <span class="when"><b>${esc(que)}</b> &middot; de <b>${esc(f.author_name || 'Sin nombre')}</b></span><br>
+          ${mpFilaEdad(pl ? f.plan_id : f.job_id, f)}</span>
+        <span class="chev">&#9654;</span></div>`;
+    }).join('') || '<p class="clockhint">Nadie tiene un plano ni medidas con ese nombre.</p>';
+  }
   function mpPintarGente(){
     const box = $('#mpGenteRows'); if(!box) return;
+    if(mpBuscarTexto()){ mpPintarBusca(box, mpBuscarTexto()); return; }
     const gente = mpAgrupar(mpPlanos, mpMedidas);
     const totP = mpPlanos.length, totM = mpMedidas.length;
     const hint = $('#mpResumen');
@@ -29821,7 +29847,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     $('#mpSegMedidas').textContent = 'Medidas (' + (p ? p.medidas.length : 0) + ')';
     const box = $('#mpPersonaRows');
     if(!p){ box.innerHTML = '<p class="clockhint">Ya no tiene nada en la nube.</p>'; return; }
-    const orden = (l, idk) => l.slice().sort((a, b) => nubeNacioMs(a[idk], a.created_at) - nubeNacioMs(b[idk], b.created_at));
+    const orden = (l, idk) => l.slice().sort((a, b) => nubeNacioMs(b[idk], b.created_at) - nubeNacioMs(a[idk], a.created_at));   // (1-ene) los más nuevos arriba
     if(mpVista === 'planos'){
       box.innerHTML = orden(p.planos, 'plan_id').map(f => {
         const j = f.job || {};
@@ -29861,7 +29887,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // Una fila que la seguridad no dejo tocar vuelve como [] y 200: eso NO es borrado.
       if(!Array.isArray(r) || !r.length || !r[0].deleted_at) throw new Error('no se borro');
       if(t === 'planos') mpPlanos = mpPlanos.filter(x => x.id !== uuid); else mpMedidas = mpMedidas.filter(x => x.id !== uuid);
-      if(mpAbierto && mpAbierto.id === uuid){ mpAbierto = null; mpMostrar('persona'); }
+      if(mpAbierto && mpAbierto.id === uuid){ mpAbierto = null; if(mpDesdeBusca || !mpPersona){ mpDesdeBusca = false; mpMostrar('gente'); } else mpMostrar('persona'); }
       mpPintarGente(); mpPintarPersona();
     }catch(e){ alert('No se pudo borrar. Revise su internet.'); }
   }
@@ -30026,9 +30052,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     mpPersona = null; mpAbierto = null; mpMostrar('gente');
     mpCargar();
   });
-  $('#mpGenteRows').addEventListener('click', e => { const r = e.target.closest('[data-mp]'); if(r) mpAbrirPersona(r.dataset.mp); });
+  $('#mpGenteRows').addEventListener('click', e => {
+    const p = e.target.closest('[data-mpplano]'); if(p){ mpDesdeBusca = true; return mpVerPlano(p.dataset.mpplano); }
+    const m = e.target.closest('[data-mpmedidas]'); if(m){ mpDesdeBusca = true; return mpVerMedidas(m.dataset.mpmedidas); }
+    const r = e.target.closest('[data-mp]'); if(r) mpAbrirPersona(r.dataset.mp);
+  });
+  $('#mpBuscar').addEventListener('input', () => { mpPintarGente(); });
   function mpCerrarPersona(){ mpPersona = null; mpPintarGente(); mpMostrar('gente'); }
-  $('#mpVerAtras').addEventListener('click', () => { mpAbierto = null; mpPintarPersona(); mpMostrar('persona'); });
+  $('#mpVerAtras').addEventListener('click', () => {
+    mpAbierto = null;
+    if(mpDesdeBusca || !mpPersona){ mpDesdeBusca = false; mpPintarGente(); mpMostrar('gente'); return; }   // volvió a la búsqueda
+    mpPintarPersona(); mpMostrar('persona');
+  });
+  $('#mpPersonaRows').addEventListener('click', () => { mpDesdeBusca = false; }, true);
   $('#mpSegPlanos').addEventListener('click', () => { mpVista = 'planos'; mpPintarPersona(); });
   $('#mpSegMedidas').addEventListener('click', () => { mpVista = 'medidas'; mpPintarPersona(); });
   $('#mpPersonaRows').addEventListener('click', e => {
