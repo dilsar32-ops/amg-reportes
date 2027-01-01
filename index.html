@@ -26246,7 +26246,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R926';
+  const APP_BUILD = '2027-01-01-R928';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -38879,6 +38879,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(medPPMismaPared(lista[i], lista[j])) fuera.add(lista[i].largo >= lista[j].largo ? j : i);
     }
     const out = mepAlCuarto(lista.filter((x, i) => !fuera.has(i)), room, poly, enNivel);   // (25-nov) recortada a su cuarto, como Medir en plano
+    try{ medPPLadosDelNivel(out, room, poly, enNivel); }catch(e){}   // (1-ene-2027) de raíz: las del nivel que pasan por su contorno
     // En orden alrededor del cuarto: donde cae su punto medio a lo largo del contorno.
     if(poly.length >= 3){
       const acum = [0];
@@ -38906,6 +38907,39 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       x.restaQue = x.resta > 0 ? medPPTextoAberturas(x.aberturas) : '';
     });
     return out;
+  }
+
+  // (1-ene-2027) Los tramos del contorno del cuarto que ninguna pared de su lista cubre y por donde pasa una pared escaneada de
+  // cualquier cuarto del nivel (la guardó el cuarto de al lado, o quedó recortada o «ajena»): también son paredes de este cuarto.
+  // 1.5 ft o más; un paso abierto (el hueco cubre casi todo el tramo) no es pared. Llave: id de esa pared + ':oN' (como R925).
+  function medPPLadosDelNivel(out, room, poly, enNivel){
+    if(!poly || poly.length < 3) return;
+    const seg = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1; return { a, b, L, ux: dx / L, uy: dy / L }; };
+    const pt = (s, t) => ({ x: s.a.x + s.ux * t, y: s.a.y + s.uy * t });
+    const cerca = (m, s, e) => { if(Math.abs(e.ux * s.ux + e.uy * s.uy) < 0.95) return false; const t = (m.x - e.a.x) * e.ux + (m.y - e.a.y) * e.uy;
+      return t >= -0.05 && t <= e.L + 0.05 && Math.abs((m.x - e.a.x) * e.uy - (m.y - e.a.y) * e.ux) <= 0.4; };
+    const hay = out.map(x => seg(x.a, x.b));
+    const muros = []; (enNivel && enNivel.length ? enNivel : [room]).forEach(r => (r && !r.deleted ? (r.walls || []) : []).forEach(w => {
+      if(w && w.start && w.end && !w._invisible) muros.push({ w, s: seg(w.start, w.end) }); }));
+    let cand = null; try{ cand = medPPCandidatas(room, enNivel); }catch(e){}
+    const paso = 0.25, cuenta = {};
+    poly.forEach((q, i) => {
+      const e = seg(q, poly[(i + 1) % poly.length]); if(e.L < 1.5) return;
+      let ini = null, mu = null; const tramos = [];
+      for(let j = 0, k = Math.floor(e.L / paso); j <= k; j++){
+        const t = Math.min(e.L, j * paso), m = pt(e, t);
+        const o = hay.some(s => cerca(m, e, s)) ? null : muros.find(x => cerca(m, e, x.s));
+        if(o && ini === null){ ini = t; mu = o; }
+        if((!o || j === k) && ini !== null){ const fin = o ? t : t - paso; if(fin - ini >= 1.5) tramos.push([ini, fin, mu]); ini = null; }
+      }
+      tramos.forEach(([t0, t1, o]) => {
+        const id = String(o.w.id != null ? o.w.id : (o.w.identifier || '')), n = cuenta[id] = (cuenta[id] || 0) + 1;
+        const a = pt(e, t0), b = pt(e, t1), largo = t1 - t0;
+        if(cand){ try{ const r = medPPAberturasDeLaPared(a, b, cand), hueco = (r.con || []).filter(x => x.tipo === 'opening').reduce((s, x) => s + (+(x.enPared != null ? x.enPared : x.ancho) || 0), 0);
+          if(hueco >= 0.7 * largo) return; }catch(err){} }
+        out.push({ id: id + ':o' + (n - 1), a, b, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, largo, alto: +o.w.heightFt || 0, delNivel: true });
+      });
+    });
   }
 
   // ---- el techo de un cuarto ----
@@ -48185,6 +48219,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     A.items.forEach(it => { it.orden = ar ? mepPosArco(ar, { x: (it.a.x + it.b.x) / 2, y: (it.a.y + it.b.y) / 2 }) : 0; });
     A.items.sort((p, q) => p.orden - q.orden);
     try{ mepParedesDeAdentro(A, poly, enCloset, ar); }catch(e){}
+    try{ mepSinRepetidas(A); }catch(e){}   // (1-ene-2027)
     A.items.forEach((it, i) => { it.n = i + 1; });
     return A;
   }
@@ -48215,6 +48250,19 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         if(hueco < 0.7 * (t1 - t0)) A.items.push(it);
       });
     });
+  }
+  function mepSinRepetidas(A){
+    const nueva = it => /:(o|d)\d+$/.test(String(it.parte || ''));
+    const segs = A.items.map(it => mepSeg(it.a, it.b)), fuera = new Set();
+    A.items.forEach((it, i) => {
+      if(!nueva(it)) return;
+      const s = segs[i]; let cub = 0, n = 0;
+      for(let t = 0.1; t < s.L; t += 0.25){ n++; const m = mepPunto(s, t);
+        if(A.items.some((o, j) => { if(j === i || fuera.has(j)) return false; const e = segs[j]; if(e.ux * s.ux + e.uy * s.uy < 0.95) return false;
+          const u = (m.x - e.a.x) * e.ux + (m.y - e.a.y) * e.uy; return u >= -0.05 && u <= e.L + 0.05 && Math.abs((m.x - e.a.x) * e.uy - (m.y - e.a.y) * e.ux) <= 0.3; })) cub++; }
+      if(n && cub >= 0.7 * n) fuera.add(i);
+    });
+    if(fuera.size) A.items = A.items.filter((it, i) => !fuera.has(i));
   }
   // (1-ene-2027) LAS PAREDES DE ADENTRO. El muro en L de un baño y el pedacito que sale de la pared de arriba no tenían
   // número: «Pared del plano» solo da las paredes que van por la orilla del cuarto (mepAlCuarto tira el tramo que no va pegado
@@ -50044,7 +50092,47 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       };
       if(items.length && va(0)) return pos;
     }
-    return null;
+    return mepLugaresConRaya(items, f, cands, libreDe, poly, todas, orden);   // (1-ene-2027) sin acomodo junto a sus paredes
+  }
+  // (1-ene-2027, su pedido) Los que no caben junto a su pared sin tapar otro número: cada uno (primero los de paredes cortas) toma
+  // su lugar de siempre si está libre; si no, un lugar libre más adentro del cuarto, frente a su pared, con una rayita hasta ella.
+  function mepLugaresConRaya(items, f, cands, libreDe, poly, todas, orden){
+    const r = 11.5 * f, sep = 2 * r + 3 * f, pos = [];
+    const dSeg = (p, it) => { const s = mepSeg(it.a, it.b), t = Math.max(0, Math.min(s.L, (p.x - it.a.x) * s.ux + (p.y - it.a.y) * s.uy)), q = mepPunto(s, t); return Math.hypot(p.x - q.x, p.y - q.y); };
+    const dentro = p => { try{ return fpPointInPolygon(p, poly); }catch(e){ return true; } };
+    const lejosDeParedes = p => todas.every(o => !o.a || !o.b || dSeg(p, o) > r + 2 * f);
+    const libre = p => orden.every(j => !pos[j] || Math.hypot(pos[j].x - p.x, pos[j].y - p.y) >= sep);
+    for(const i of orden){
+      const it = items[i], s = mepSeg(it.a, it.b), sg = mepLadoAdentro(it, poly), d = (it.ext ? 0.33 : 0.22) + r + 5 * f, lo = Math.min(s.L / 2, r * 1.2);
+      let p = cands[i].slice(0, -1).find(libre);   // su lugar de siempre (sin el de encima de la pared)
+      // (1-ene-2027, pantalla bajita: el dibujo más chico) si adentro frente a su pared no hay lugar, se deja de cuidar primero lo
+      // que tiene el cuarto (muebles) y luego la orilla de las otras paredes; nunca encima de otro número
+      for(let modo = 0; modo < 3 && !p; modo++) for(let k = 0; k <= 12 && !p; k++) for(const fr of [0.5, 0.36, 0.64, 0.22, 0.78, 0.1, 0.9]){
+        const t = Math.max(lo, Math.min(s.L - lo, s.L * fr)), q = mepDentroDe(it, (d + k * sep * (modo ? 0.5 : 1)) * sg, t);
+        if(dentro(q) && (modo > 0 || libreDe(q)) && (modo > 1 ? todas.every(o => !o.a || !o.b || dSeg(q, o) > r * 0.9) : lejosDeParedes(q)) && libre(q)){ const a = mepDentroDe(it, 0.12 * sg, t); p = { x: q.x, y: q.y, linea: true, ax: a.x, ay: a.y }; break; }
+      }
+      if(!p){   // (1-ene-2027) ni así: el lugar libre del cuarto más cerca de su pared, donde sea, con su rayita
+        const xs = poly.map(q => q.x), ys = poly.map(q => q.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), pa = r / 2;
+        // (el cuarto angosto, como un pasillo: al final, junto a otra pared o afuera del cuarto, pero dentro del dibujo)
+        for(const [holg, suelto] of [[sep, 0], [2 * r + f, 0], [2 * r + f, 1]]){
+          let mejor = null, md = 1e9;
+          for(let x = x0 + r; x <= x1 - r; x += pa) for(let y = y0 + r; y <= y1 - r; y += pa){
+            const q = { x, y }; if((!suelto && !dentro(q)) || !orden.every(j => !pos[j] || Math.hypot(pos[j].x - x, pos[j].y - y) >= holg)) continue;
+            if(!suelto && !todas.every(o => !o.a || !o.b || dSeg(q, o) > r * 0.9)) continue;
+            const dd = dSeg(q, it) + (libreDe(q) ? 0 : 2 * r); if(dd < md){ md = dd; mejor = q; }
+          }
+          if(mejor){ const s2 = mepSeg(it.a, it.b), t = Math.max(0, Math.min(s2.L, (mejor.x - it.a.x) * s2.ux + (mejor.y - it.a.y) * s2.uy)), a = mepDentroDe(it, 0.12 * sg, t);
+            p = { x: mejor.x, y: mejor.y, linea: true, ax: a.x, ay: a.y }; break; }
+        }
+      }
+      if(!p){   // ni así: el lugar más separado de los otros (de los suyos)
+        let mejor = null, md = -1;
+        cands[i].forEach(q => { const m = Math.min(...orden.filter(j => pos[j]).map(j => Math.hypot(pos[j].x - q.x, pos[j].y - q.y)), 1e9); if(m > md){ md = m; mejor = q; } });
+        p = mejor || mepDentroDe(it, 0);
+      }
+      pos[i] = p;
+    }
+    return pos;
   }
   // En el clóset (angosto) los números se acomodan juntos: cada uno sin tocar a otro y más cerca de SU lado que de
   // cualquier otro lado (que el 3 no parezca de la pared 1); si adentro no cabe, encima de su misma pared. Primero los
@@ -50080,7 +50168,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // (28-nov, Q08) El número de la pared: escogida = rojo lleno; ya marcada = blanco con su palomita roja chiquita.
   function mepBadge(p, n, st, f, k){
     const r = 11.5 * f, sel = st === 'sel', on = st === 'on';
-    let s = '<g class="mep-bdg" data-cx="' + mepF(p.x) + '" data-cy="' + mepF(p.y) + '"' + (k ? ' data-mep-a="pared" data-k="' + mepE(k) + '"' : '') + '>';   // (1-ene-2027) su centro: girando, el número se queda derecho
+    let s = (p.linea ? '<line class="mep-bdg-l" x1="' + mepF(p.ax) + '" y1="' + mepF(p.ay) + '" x2="' + mepF(p.x) + '" y2="' + mepF(p.y) + '" stroke="' + (sel ? MEP_ROJO : MEP_MURO) + '" stroke-width="' + mepF(1.4 * f) + '" stroke-dasharray="' + mepF(3 * f) + ' ' + mepF(2.2 * f) + '" pointer-events="none"/><circle cx="' + mepF(p.ax) + '" cy="' + mepF(p.ay) + '" r="' + mepF(2.4 * f) + '" fill="' + (sel ? MEP_ROJO : MEP_MURO) + '" pointer-events="none"/>' : '')   // (1-ene-2027) el número lejos de su pared: su rayita
+      + '<g class="mep-bdg" data-cx="' + mepF(p.x) + '" data-cy="' + mepF(p.y) + '"' + (k ? ' data-mep-a="pared" data-k="' + mepE(k) + '"' : '') + '>';   // (1-ene-2027) su centro: girando, el número se queda derecho
     if(k) s += '<circle class="mep-toque" cx="' + mepF(p.x) + '" cy="' + mepF(p.y) + '" r="' + mepF(22 * f) + '"/>';
     if(sel) s += '<circle cx="' + mepF(p.x) + '" cy="' + mepF(p.y) + '" r="' + mepF(r + 5 * f) + '" fill="rgba(227,36,43,.22)"/>';
     s += '<circle cx="' + mepF(p.x) + '" cy="' + mepF(p.y) + '" r="' + mepF(r) + '" fill="' + (sel ? MEP_ROJO : '#fff') + '" stroke="' + (sel ? MEP_ROJO : MEP_MURO) + '" stroke-width="' + mepF(1.6 * f) + '"/>';
@@ -140566,7 +140655,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     "Casa {i} de {t}": "House {i} of {t}", "Cambiar cliente": "Change client", "Llegaste": "You arrived", "Saliste": "You left",
     "Llegaste a la hora que saliste de {c}.": "You arrived at the time you left {c}.",
     "Si cambias esta hora, también cambia la salida de {c}.": "If you change this time, the time you left {c} changes too.",
-    "Atajos": "Shortcuts", "llegada": "arrival", "Ahora": "Now", "No estuve en esta casa": "I was not at this house", "Cancelar": "Cancel", "Listo": "Done",
+    "Atajos": "Shortcuts", "Ahora": "Now", "No estuve en esta casa": "I was not at this house", "Cancelar": "Cancel", "Listo": "Done",
     "Agrega por lo menos una casa.": "Add at least one house.",
     "Falta la hora de salida de {c}.": "The time you left {c} is missing.", "Falta la hora de llegada a {c}.": "The time you arrived at {c} is missing.",
     "En {c} la salida tiene que ser después de la llegada.": "At {c} the time you left must be after the time you arrived.",
@@ -141189,7 +141278,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
         : diaF((yo ? '{n}, ' + cuaL : CuaL) + ' estuviste en ' + (n === 1 ? '1 casa' : '{c} casas'), { n: yo, c: n });
       h += '<div class="dia-card"><div class="dia-lbl">' + diaE(tit) + '</div><div class="dia-mut">' + diaE(diaFechaTxt()) + ' · ' + diaE(diaT(nSc ? 'Las de tu ruta están sin confirmar: pon sus horas o quítalas.' : n ? 'Revisa que esté bien. Toca una para corregirla.' : 'Agrega las casas en el orden en que fuiste.')) + '</div>';
       l.forEach(function(c, i){
-        h += '<button type="button" class="dia-fila" data-dia="casa" data-i="' + i + '"><span class="dia-n">' + (i + 1) + '</span><span class="dia-t"><b>' + diaE(c.ini ? diaBodegaTxt(c) : diaNombreCasa(c)) + '</b><span>' + (sinConf(c) ? '<i class="dia-sc">' + diaE(diaT('sin confirmar')) + '</i>' + (c.d ? ' · ' : '') : '') + diaE(diaDirCorta(c.d)) + '</span></span><span class="dia-hr">' + diaHorasHtml(c, i, n) + '</span></button>';
+        h += '<button type="button" class="dia-fila" data-dia="casa" data-i="' + i + '"><span class="dia-n">' + (i + 1) + '</span><span class="dia-t"><b>' + diaE(c.ini ? diaBodegaTxt(c) : diaNombreCasa(c)) + '</b><span>' + diaE(diaDirCorta(c.d)) + (sinConf(c) ? (c.d ? ' · ' : '') + '<i class="dia-sc">' + diaE(diaT('sin confirmar')) + '</i>' : '') + '</span></span><span class="dia-hr">' + diaHorasHtml(c, i, n) + '</span></button>';
       });
       h += '<button type="button" class="dia-sug" data-dia="falta">' + diaE(diaT('＋ Falta una casa')) + '</button></div>';
       p = '<button type="button" class="dia-b o" data-dia="mano">' + diaE(diaT('Llenar a mano')) + '</button><button type="button" class="dia-b r" data-dia="sig">' + diaE(diaT('Sí, está bien →')) + '</button>';
@@ -141267,10 +141356,11 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
       var c = l[H.i], ant = H.i > 0 ? l[H.i - 1] : null;
       h += '<div class="dia-mut">' + diaE(diaF('Casa {i} de {t}', { i: H.i + 1, t: l.length })) + '</div><div class="dia-lbl dia-lbl-g">' + diaE(diaNombreCasa(c)) + '</div>'
         + '<div class="dia-mut">' + (c.d ? diaE(diaDirCorta(c.d)) + ' · ' : '') + '<button type="button" class="dia-link" data-dia="cli">' + diaE(diaT('Cambiar cliente')) + '</button></div>'
-        + '<div class="dia-row2"><label><span class="dia-sl">' + diaE(diaT(c.ini ? 'Empezaron' : 'Llegaste')) + '</span><input type="time" class="dia-hora' + (H.f ? ' ok' : '') + (diaAtajoLlegada(H) ? ' falta' : '') + '" data-dia-h="f" value="' + diaE(H.f) + '"></label>'
-        + '<label><span class="dia-sl">' + diaE(diaT(c.ini ? 'Salieron' : 'Saliste')) + '</span><input type="time" class="dia-hora' + (H.o || diaAtajoLlegada(H) ? '' : ' falta') + '" data-dia-h="o" value="' + diaE(H.o) + '"></label></div>'
+        + '<div class="dia-row2"><label><span class="dia-sl">' + diaE(diaT(c.ini ? 'Empezaron' : 'Llegaste')) + '</span><input type="time" class="dia-hora' + (H.f ? ' ok' : '') + '" data-dia-h="f" value="' + diaE(H.f) + '"></label>'
+        + '<label><span class="dia-sl">' + diaE(diaT(c.ini ? 'Salieron' : 'Saliste')) + '</span><input type="time" class="dia-hora' + (H.o ? '' : ' falta') + '" data-dia-h="o" value="' + diaE(H.o) + '"></label></div>'
         + (ant ? '<div class="dia-mut dia-mt" data-dia-pista>' + diaE(diaPista(H, ant)) + '</div>' : '')
-        + '<div class="dia-sl" data-dia-atajos-t>' + diaE(diaAtajosTitulo(H)) + '</div><div class="dia-chips" data-dia-atajos>' + diaAtajosHtml(H) + '</div>'
+        + '<div class="dia-sl">' + diaE(diaT('Atajos')) + '</div><div class="dia-chips">' + diaAtajos(H).map(function(t){ return '<button type="button" class="dia-chip' + (H.o === t ? ' on' : '') + '" data-dia="atajo" data-t="' + t + '">' + diaE(diaHora12(t, true)) + '</button>'; }).join('')
+        + (diaEsHoy() ? '<button type="button" class="dia-chip" data-dia="atajo" data-t="ahora">' + diaE(diaT('Ahora')) + '</button>' : '') + '</div>'
         + '<div class="dia-aviso" data-hoja-aviso hidden></div>'
         + '<button type="button" class="dia-op dia-quitar" data-dia="quitar">' + diaE(diaT(c.ini ? 'No pasamos por la bodega' : 'No estuve en esta casa')) + '</button>';
       p = pieDos('Listo', 'casa-ok');
@@ -141319,28 +141409,13 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   // la hoja de una casa, sin volver a pintarla (no se le quita el teclado ni la rueda de la hora a quien está escribiendo)
   function diaHojaCasaAlDia(){
     var r = document.getElementById('diaRoot'), H = DIA.hoja; if(!r || !H || H.t !== 'casa') return;
-    var ch = r.querySelector('.dia-hoja [data-dia-atajos]'), ct = r.querySelector('.dia-hoja [data-dia-atajos-t]');   // (R928) llegada o salida, según lo que falte
-    if(ch) ch.innerHTML = diaAtajosHtml(H); if(ct) ct.textContent = diaAtajosTitulo(H);
+    Array.prototype.forEach.call(r.querySelectorAll('.dia-hoja [data-dia="atajo"]'), function(b){ b.classList.toggle('on', b.getAttribute('data-t') === H.o); });
     var l = diaEncadenar(DIA.casas), ant = H.i > 0 ? l[H.i - 1] : null, ps = r.querySelector('[data-dia-pista]'); if(ps && ant) ps.textContent = diaPista(H, ant);
     var o = r.querySelector('[data-dia-h="o"]'), f = r.querySelector('[data-dia-h="f"]');
-    if(o){ if(o.value !== (H.o || '')) o.value = H.o || ''; o.classList.toggle('falta', !H.o && !diaAtajoLlegada(H)); } if(f){ if(f.value !== (H.f || '')) f.value = H.f || ''; f.classList.toggle('ok', !!H.f); f.classList.toggle('falta', diaAtajoLlegada(H)); }
+    if(o){ if(o.value !== (H.o || '')) o.value = H.o || ''; o.classList.toggle('falta', !H.o); } if(f) f.classList.toggle('ok', !!H.f);
   }
   function diaHojaAviso(t){ var r = document.getElementById('diaRoot'), a = r && r.querySelector('[data-hoja-aviso]'); if(a){ a.textContent = t || ''; a.hidden = !t; if(t){ try{ a.scrollIntoView({ block: 'nearest' }); }catch(e){} } } }
   function diaPrecio(e){ try{ return String(EXTRA_PRICES[e] || ''); }catch(x){ return ''; } }
-  // (R928) En la primera casa sin hora de llegada los atajos son PARA LA LLEGADA: la hora de inicio del día que dijo en el Inicio
-  // (qvIniDe) y las dos medias horas siguientes; si no la dijo, 7:00 / 7:30 / 8:00. Puesta la llegada, pasan a la salida.
-  function diaAtajoLlegada(H){ return !!H && H.t === 'casa' && H.i === 0 && diaMin(H.f) == null; }
-  function diaAtajosLlegada(){
-    var ini = null; try{ ini = diaMin(typeof qvIniDe === 'function' ? qvIniDe(DIA.fecha) : ''); }catch(e){ ini = null; }
-    if(ini == null) ini = 420;
-    return [ini, ini + 30, ini + 60].filter(function(m){ return m >= 0 && m < 1440; }).map(function(m){ return diaHHMM(m); });
-  }
-  function diaAtajosHtml(H){
-    var lleg = diaAtajoLlegada(H), puesta = lleg ? H.f : H.o, l = lleg ? diaAtajosLlegada() : diaAtajos(H);
-    return l.map(function(t){ return '<button type="button" class="dia-chip' + (puesta === t ? ' on' : '') + '" data-dia="atajo" data-t="' + t + '">' + diaE(diaHora12(t, true)) + '</button>'; }).join('')
-      + (diaEsHoy() ? '<button type="button" class="dia-chip" data-dia="atajo" data-t="ahora">' + diaE(diaT('Ahora')) + '</button>' : '');
-  }
-  function diaAtajosTitulo(H){ return diaT('Atajos') + (diaAtajoLlegada(H) ? ' · ' + diaT('llegada') : ''); }
   // Atajos de la salida: medias horas alrededor de la hora puesta; sin hora, las tres medias horas hasta ahora (o después de llegar)
   function diaAtajos(H){
     var f = diaMin(H.f), o = diaMin(H.o), l = [];
@@ -141499,7 +141574,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
       try{ if(n && d && typeof clienteGuardar === 'function') clienteGuardar(n, d); }catch(x){}
       diaDespuesDeCasa(H); return;
     }
-    if(que === 'atajo' && H && H.t === 'casa'){ var t = b.getAttribute('data-t'), val = t === 'ahora' ? diaAhoraHHMM() : t; if(diaAtajoLlegada(H)) H.f = val; else H.o = val; diaHojaAviso(''); diaHojaCasaAlDia(); return; }   // (R928) primero la llegada que falta
+    if(que === 'atajo' && H && H.t === 'casa'){ var t = b.getAttribute('data-t'); H.o = t === 'ahora' ? diaAhoraHHMM() : t; diaHojaAviso(''); diaHojaCasaAlDia(); return; }
     if(que === 'quitar' && H && H.t === 'casa'){
       var id = DIA.casas[H.i] && DIA.casas[H.i].id;
       DIA.casas = diaQuitar(DIA.casas, H.i);
@@ -141562,7 +141637,6 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
       if(!v.ok){
         var c = l[v.i] ? diaNombreCasa(l[v.i]) : '';
         diaAviso(v.que === 'sin-casas' ? diaT('Agrega por lo menos una casa.') : v.que === 'entrada' ? (l[v.i] && l[v.i].ini ? diaT('Falta la hora en que empezaron en la bodega.') : diaF('Falta la hora de llegada a {c}.', { c: c })) : v.que === 'salida' ? diaF('Falta la hora de salida de {c}.', { c: c }) : diaF('En {c} la salida tiene que ser después de la llegada.', { c: c }) + ' ' + diaT('Si el turno pasó de la medianoche, usa «Llenar a mano».'));
-        if((v.que === 'entrada' || v.que === 'salida' || v.que === 'orden') && l[v.i]){ var msg = DIA.aviso; DIA.hoja = { t: 'casa', i: v.i, f: l[v.i].f, o: l[v.i].o }; diaHojaPintar(); diaHojaAviso(msg); return; }   // (R928) se abre la hoja de esa casa con el aviso: nada que buscar
         try{ var f = document.querySelector('#diaRoot .dia-fila[data-dia="casa"][data-i="' + v.i + '"]'); if(f) f.scrollIntoView({ block: 'center' }); }catch(e){}
         return;
       }
