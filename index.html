@@ -26246,7 +26246,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R923';
+  const APP_BUILD = '2027-01-01-R924';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -38407,7 +38407,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const porDir = equipo.some(p => p && p.casoPor === 'direccion');
       const mios = porDir ? propios.filter(p => p && p.casoPor !== 'sinNombre' && p.casoPor !== 'abierto') : propios;
       const ya = new Set(mios.map(p => p && p.id));
-      todos = mios.concat(equipo.filter(p => p && !ya.has(p.id)));
+      // (1-ene-2027) el mismo plano aquí y en la nube: si el de la nube es más nuevo (lo editó otro teléfono), ese
+      const atAqui = new Map(); try{ fpListLive().forEach(e => { if(e && e.id) atAqui.set(e.id, +e.at || 0); }); }catch(e){}
+      const nuevoEq = new Map(equipo.filter(p => p && ya.has(p.id) && +p.atMs > (atAqui.get(p.id) || 0) + 1000).map(p => [p.id, p]));
+      todos = mios.map(p => (p && nuevoEq.has(p.id)) ? Object.assign({}, nuevoEq.get(p.id), { casoPor: p.casoPor || nuevoEq.get(p.id).casoPor }) : p)
+        .concat(equipo.filter(p => p && !ya.has(p.id)));
     }
     // (20-oct, fase 3) Con un TRABAJO abierto en "Plano y Medidas" y Medidas escrita con su casa, no se adivina: solo los
     // planos que son de ESA casa (por la dirección, o por el nombre si ninguno trae dirección). Ni el sin nombre ni el
@@ -40336,12 +40340,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!Array.isArray(filas)) return false;
     MED_EQUIPO_RED = { clave, ok: true, at: Date.now() };
     // Los planos que este teléfono ya tiene (un teléfono compartido) no se repiten.
-    const aqui = new Set(fpListLive().map(e => e && e.id).filter(Boolean));
+    const aqui = new Map(); fpListLive().forEach(e => { if(e && e.id) aqui.set(e.id, +e.at || 0); });   // (1-ene-2027) con su hora
     // (revisión) MÁS ESTRICTO que con los planos de este teléfono: el de otro teléfono no se ve antes de usarlo.
     //   - con dirección en los dos lados: tiene que ser LA MISMA dirección (un nombre de pila igual no basta: "Maria"
     //     casaba con "Maria Lopez" de otra calle);
     //   - por nombre, solo si NINGUNO de los dos trae dirección y lo escrito tiene nombre y apellido (2 palabras o más).
-    const casan = filas.filter(f => f && f.plan_id && !aqui.has(f.plan_id)).map(f => {
+    const casan = filas.filter(f => f && f.plan_id && !(aqui.has(f.plan_id) && !(+f.at_ms > (aqui.get(f.plan_id) || 0) + 1000))).map(f => {
       const j = f.job || {};
       const dj = String(j.address || '').trim();
       let por = '';
@@ -40495,13 +40499,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(!r.ok) return false;
     const filas = await r.json();
     if(!Array.isArray(filas) || nubeYo() !== yo) return false;
-    const aqui = new Set(fpListLive().map(e => e && e.id).filter(Boolean));
+    const aqui = new Map(); fpListLive().forEach(e => { if(e && e.id) aqui.set(e.id, +e.at || 0); });   // (1-ene-2027) con su hora
     // la versión que ya está guardada de cada plano (no se baja otra vez)
     const yaGuardado = new Map(); medEqGuardaTodos().forEach(p => yaGuardado.set(p.id, p));
     let bajados = 0, algo = false;
     for(const c of casas){
       if(nubeYo() !== yo || (typeof navigator !== 'undefined' && navigator.onLine === false)) break;
-      const casan = filas.filter(f => f && f.plan_id && !aqui.has(f.plan_id)).map(f => {
+      const casan = filas.filter(f => f && f.plan_id && !(aqui.has(f.plan_id) && !(+f.at_ms > (aqui.get(f.plan_id) || 0) + 1000))).map(f => {
         const j = f.job || {}, dj = String(j.address || '').trim();
         let por = '';
         if(c.dir && dj) por = medMismaDireccion(c.dir, dj) ? 'direccion' : '';
@@ -48196,7 +48200,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const piso = p => fpPointInPolygon(p, poly) && !enCloset(p);
     const nuevas = [];
     (room.walls || []).forEach(w0 => {
-      if(!w0 || !w0.start || !w0.end || w0._invisible || w0._ajena) return;
+      if(!w0 || !w0.start || !w0.end || w0._invisible) return;   // (1-ene-2027) la «ajena» con piso de este cuarto de los dos lados sí es suya
       const id = String(w0.id || w0.identifier || ''); if(!id || ya.has(id)) return;
       let w = null; try{ w = fpRecorteVigente(w0); }catch(e){} w = w || w0;
       const s = mepSeg(w.start, w.end); if(!(s.L >= 1)) return;
@@ -48215,6 +48219,38 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       });
     });
     nuevas.sort((p, q) => p.orden - q.orden || p.j - q.j).forEach(x => { const it = mepItem(A, x.it); it.orden = 1e6 + A.items.length; A.items.push(it); });
+    try{ mepTramosSueltos(A, piso, ar); }catch(e){}
+  }
+  // (1-ene-2027) Los pedazos de pared (de cualquier cuarto del nivel, con su largo entero del escaneo) que corren por dentro de
+  // este cuarto, con su piso de los dos lados, y que ninguna pared de este cuarto ya cubre: dos caras cada uno, al final.
+  function mepTramosSueltos(A, piso, ar){
+    const hay = A.items.map(it => mepSeg(it.a, it.b)), mas = [], paso = 0.25;
+    const cubierto = (m, s) => hay.concat(mas).some(e => { if(Math.abs(e.ux * s.ux + e.uy * s.uy) < 0.9) return false;
+      const t = (m.x - e.a.x) * e.ux + (m.y - e.a.y) * e.uy; return t >= -0.1 && t <= e.L + 0.1 && Math.abs((m.x - e.a.x) * e.uy - (m.y - e.a.y) * e.ux) <= 0.35; });
+    const vistos = new Set();
+    (A.enNivel || [A.room]).forEach(r => (r && !r.deleted ? (r.walls || []) : []).forEach(w0 => {
+      if(!w0 || !w0.start || !w0.end || w0._invisible) return;
+      const id = String(w0.id || w0.identifier || ''); if(!id || vistos.has(id)) return; vistos.add(id);
+      const s = mepSeg(w0.start, w0.end); if(!(s.L >= 1)) return;
+      const bien = t => { const m = mepPunto(s, t);
+        return piso({ x: m.x - s.uy * 0.4, y: m.y + s.ux * 0.4 }) && piso({ x: m.x + s.uy * 0.4, y: m.y - s.ux * 0.4 }) && !cubierto(m, s); };
+      const tramos = []; let ini = null;
+      for(let i = 0, k = Math.floor(s.L / paso); i <= k; i++){
+        const t = Math.min(s.L, i * paso), ok = bien(t);
+        if(ok && ini === null) ini = t;
+        if((!ok || i === k) && ini !== null){ const fin = ok ? t : t - paso; if(fin - ini >= 2.5) tramos.push([ini, fin]); ini = null; }
+      }
+      tramos.forEach(([t0, t1], i) => {
+        const a = mepPunto(s, t0), b = mepPunto(s, t1), largo = t1 - t0, alto = +w0.heightFt || +w0.height || mepAltoDelCuarto(A.room);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        mas.push(mepSeg(a, b));
+        [['ia', a, b], ['ib', b, a]].forEach(([cara, p, q]) => {
+          const it = mepItem(A, { parte: 'w:' + id + ':d' + i, tipo: 'pared', a: { x: p.x, y: p.y }, b: { x: q.x, y: q.y }, largo, alto, dueno: A.key, cara, ext: false, adentro: true,
+            libreA: true, libreB: true, carta: { cuarto: A.cuarto, dueno: A.key } });
+          it.orden = 2e6 + (ar ? mepPosArco(ar, mid) : 0) + (cara === 'ib' ? 0.5 : 0); A.items.push(it);
+        });
+      });
+    }));
   }
   // Los otros cuartos del nivel: su contorno y sus paredes (para saber qué tramo de una pared es de ellos).
   function mepOtrosCuartos(room, enNivel){
