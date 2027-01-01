@@ -26216,7 +26216,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R919';
+  const APP_BUILD = '2027-01-01-R920';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -48145,8 +48145,39 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const ar = mepArco(poly);
     A.items.forEach(it => { it.orden = ar ? mepPosArco(ar, { x: (it.a.x + it.b.x) / 2, y: (it.a.y + it.b.y) / 2 }) : 0; });
     A.items.sort((p, q) => p.orden - q.orden);
+    try{ mepParedesDeAdentro(A, poly, enCloset, ar); }catch(e){}
     A.items.forEach((it, i) => { it.n = i + 1; });
     return A;
+  }
+  // (1-ene-2027) LAS PAREDES DE ADENTRO. El muro en L de un baño y el pedacito que sale de la pared de arriba no tenían
+  // número: «Pared del plano» solo da las paredes que van por la orilla del cuarto (mepAlCuarto tira el tramo que no va pegado
+  // al contorno), y a esas no se les podía tomar medida. Aquí entra cada pared del cuarto que quedó fuera, que va por dentro
+  // del cuarto (de los dos lados hay piso del cuarto, no de un clóset) y mide un pie o más. Cada una da DOS caras
+  // (cara 'ia' e 'ib', una por lado), que van después de las de la orilla, en el orden del contorno: las de la orilla no cambian
+  // de número ni de llave (lo que ya se marcó no se mueve). Cada cara va con su punta a→b de modo que su lado izquierdo es
+  // el suyo: así el número sale de su lado (mepLadoAdentro).
+  function mepParedesDeAdentro(A, poly, enCloset, ar){
+    const room = A.room; if(!room || !poly || poly.length < 3) return;
+    const ya = new Set(A.items.filter(it => it.tipo === 'pared').map(it => String(it.parte).replace(/^w:/, '').replace(/:\d+$/, '')));
+    const piso = p => fpPointInPolygon(p, poly) && !enCloset(p);
+    const nuevas = [];
+    (room.walls || []).forEach(w0 => {
+      if(!w0 || !w0.start || !w0.end || w0._invisible || w0._ajena) return;
+      const id = String(w0.id || w0.identifier || ''); if(!id || ya.has(id)) return;
+      let w = null; try{ w = fpRecorteVigente(w0); }catch(e){} w = w || w0;
+      const s = mepSeg(w.start, w.end); if(!(s.L >= 1)) return;
+      // de los dos lados, a lo largo de toda la pared, piso del cuarto
+      for(let i = 1; i <= 5; i++){ const m = mepPunto(s, s.L * i / 6);
+        if(!piso({ x: m.x - s.uy * 0.4, y: m.y + s.ux * 0.4 }) || !piso({ x: m.x + s.uy * 0.4, y: m.y - s.ux * 0.4 })) return; }
+      const alto = +w0.heightFt || +w0.height || mepAltoDelCuarto(room), largo = s.L;
+      const mid = { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 };
+      const orden = ar ? mepPosArco(ar, mid) : 0;
+      [['ia', w.start, w.end], ['ib', w.end, w.start]].forEach(([cara, a, b], j) => {
+        nuevas.push({ orden, j, it: { parte: 'w:' + id, tipo: 'pared', a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, largo, alto, dueno: A.key, cara, ext: false, adentro: true,
+          carta: { cuarto: A.cuarto, dueno: A.key } } });
+      });
+    });
+    nuevas.sort((p, q) => p.orden - q.orden || p.j - q.j).forEach(x => { const it = mepItem(A, x.it); it.orden = 1e6 + A.items.length; A.items.push(it); });
   }
   // Los otros cuartos del nivel: su contorno y sus paredes (para saber qué tramo de una pared es de ellos).
   function mepOtrosCuartos(room, enNivel){
@@ -49844,7 +49875,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   function mepEsDeSuPared(p, it, todas, poly){
     if(poly && poly.length >= 3 && !fpPointInPolygon(p, poly)) return false;
     const mio = mepDistPared(p, it);
-    return (todas || []).every(o => o === it || o.k === it.k || mepDistPared(p, o) > mio + 0.05);
+    return (todas || []).every(o => o === it || o.k === it.k || (it.adentro && o.adentro && o.parte === it.parte) || mepDistPared(p, o) > mio + 0.05);
   }
   // El número de la pared, cerca de su pared y sin tapar los rótulos de Plano ni otro número.
   // Primero con sus 44 px de toque sin pisar el de otro número; si no cabe así, solo sin que se toquen los círculos.
