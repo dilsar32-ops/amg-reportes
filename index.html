@@ -20895,6 +20895,7 @@ body.tur-mgr #turVelo, body.tur-mgr #turLista{--tur-c:#106efa;}
     try{ if(window.__rdms && window.__rdms.sync) window.__rdms.sync(); }catch(e){}   // (12-nov) el vestido de Manager, ya: sin el destello de la pantalla vieja
     try{ if(typeof fpLugarApuntar === 'function') fpLugarApuntar(); }catch(e){}   // (R505) dónde va, por si la app se cierra de golpe
     try{ turAlMostrar(name); }catch(e){}   // (R877) el tutorial de la pantalla, la primera vez
+    try{ if(typeof diaAlMostrar === 'function') diaAlMostrar(name); }catch(e){}   // (31-dic-2026) «Tu día ya está armado»: el labor log nuevo de la cuadrilla de RD
   }
 
   // ======================================================================================================================
@@ -26047,7 +26048,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R908';
+  const APP_BUILD = '2027-01-01-R909';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -138167,6 +138168,1050 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   });
   window.__sirena = { estado: () => SIRENA, guardar: sirenaGuardar, tocar: sirenaTocar, parar: sirenaParar, esAviso: sirenaEsAviso, wav: sirenaBytes };
   /*SIRENA-TRABAJO:FIN*/
+  /*DIA:INICIO*/
+  // ===================== (31-dic-2026) «TU DÍA YA ESTÁ ARMADO»: EL LABOR LOG EN 4 PASOS (diseño A, aprobado en imágenes) =====================
+  // Su pedido: la cuadrilla encuentra complicado el labor log; que la app sepa en qué casas estuvieron y en qué orden, cree los turnos
+  // de un solo y ellos solo confirmen y pongan los nombres. Diseños: notas/disenos_laborlog_31dic/paso_1..5.png.
+  //  · QUIÉN LA VE: solo Restauración, la cuadrilla, al abrir un labor log NUEVO y vacío, cuando la app sabe de alguna casa de ese día.
+  //    Nunca en mudanza (AMG), nunca en un log abierto de la bandeja (openLogId) o devuelto para corregir, nunca con un borrador a medias,
+  //    nunca al manager. Sin casas conocidas el formulario sale como siempre, con un botón chico «Armar mi día» que la abre vacía.
+  //    «Llenar a mano» (o la flecha de arriba en el paso 1) la cierra y deja el formulario EXACTAMENTE como estaba; ese día ya no sale sola.
+  //  · PASO 1, LAS CASAS: de la ruta del día del teléfono (rutaLeer), las hojas que guardó (visLeer), las paradas de la RUTA DE HOY que le
+  //    mandó el manager y sus «Llegué»/«Terminé» (rcxMiRutaMsg, MSG.lista). Las horas van PEGADAS: la entrada de una casa es la salida de
+  //    la anterior (el manejo va en el turno siguiente; la comida ni se descuenta ni se menciona). Lo que no se sabe se pregunta en rojo
+  //    («¿salida?») y no deja seguir. La bodega es una parada más. Las fotos de CompanyCam NO ponen horas; aquí no hay red ni Lumi.
+  //  · PASO 2, LA GENTE: todos «Todo el día»; por persona: llegó más tarde / se fue antes / solo en una casa. La app parte los turnos sola
+  //    (diaPartir): si alguien llegó o se fue a media estancia, esa casa se vuelve dos turnos.
+  //  · PASO 3, QUÉ SE HIZO: palabras para tocar, dictar o escribir, ya sugerido sin costo (lo que llenó hoy en esa casa; si no, lo que
+  //    más pone en sus labor logs de antes). «＋ Extras del turno» en cada casa con los precios de siempre; la renta del vehículo, una por día.
+  //  · PASO 4, REVISAR: «Así queda tu día» y «Horas de cada uno». «Enviar al manager» NO manda por su cuenta: escribe los turnos en las
+  //    tarjetas de siempre (#shiftsContainer, como loadPayload), guarda el borrador y toca el «Continuar» de siempre: todas las revisiones
+  //    del formulario (lo que falta, la renta, las ausencias entre turnos) corren igual y se manda con el botón de siempre.
+  //  · LA VENTANA (#diaRoot, todo con el prefijo dia): una columna (cabecera · lo que corre · la barra de abajo con Atrás), las hojas
+  //    encima DENTRO de ella; con el teclado del iPhone se acomoda a lo que se ve (visualViewport). Sus estilos van aquí mismo (#diaCss).
+  //  · Gancho único: showTab llama a diaAlMostrar. Para probar: __dia.abrir(), __dia.estado().
+  /*DIA-PURO:INICIO*/
+  // Sin pantalla, sin red y sin la hora del teléfono: la prueba ll-tests/dia_puro_test.cjs corre este pedazo solo.
+  // casa = { id, k, n, d, f, o, bod, chips:[], txt, extras:[{e,x,eo}] }  (f solo cuenta en la PRIMERA: las demás entran a la hora
+  // en que se salió de la anterior). persona = { n, on, modo:'todo'|'tarde'|'antes'|'una', t:'HH:MM', casa: id }.
+  var DIA_RENTAS = ['Truck rental', 'Van rental'];
+  var DIA_TAREAS = ['Pick up', 'Demo', 'Equipo', 'Monitoreo'];
+  function diaMin(t){ var m = /^(\d{1,2}):(\d{2})$/.exec(String(t == null ? '' : t)); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+  function diaHHMM(min){
+    if(min == null || !isFinite(min)) return '';
+    var x = Math.max(0, Math.min(1439, Math.round(min)));
+    return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
+  }
+  function diaRedondear(min, paso){ paso = paso || 15; return Math.max(0, Math.min(1440 - paso, Math.round(min / paso) * paso)); }
+  function diaMsAMin(ms){ var d = new Date(+ms); return d.getHours() * 60 + d.getMinutes(); }
+  // "13:30" -> "1:30" (con am: "1:30 PM")
+  function diaHora12(t, am){
+    var m = diaMin(t); if(m == null) return '';
+    var h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0'), s = (h % 12 === 0 ? 12 : h % 12) + ':' + mm;
+    return am ? s + (h >= 12 ? ' PM' : ' AM') : s;
+  }
+  // "8:15 – 10:15" · con am: "8:15 – 10:15 AM" / "10:15 AM – 1:30 PM"
+  function diaRango(f, o, am){
+    var a = diaMin(f), b = diaMin(o);
+    if(!am) return diaHora12(f) + ' – ' + diaHora12(o);
+    if(a != null && b != null && (a >= 720) === (b >= 720)) return diaHora12(f) + ' – ' + diaHora12(o, true);
+    return diaHora12(f, true) + ' – ' + diaHora12(o, true);
+  }
+  // 525 -> "8 h 45 min"
+  function diaDur(min){
+    var m = Math.max(0, Math.round(+min || 0)), h = Math.floor(m / 60), r = m % 60;
+    return h && r ? h + ' h ' + r + ' min' : h ? h + ' h' : r + ' min';
+  }
+  // LAS HORAS VAN PEGADAS: la entrada de la casa N+1 es SIEMPRE la salida de la casa N (el manejo va en el turno siguiente).
+  function diaEncadenar(casas){
+    var out = [], ant = null;
+    (casas || []).forEach(function(c, i){ var x = Object.assign({}, c); x.f = i === 0 ? String(c.f || '') : String((ant && ant.o) || ''); x.o = String(c.o || ''); out.push(x); ant = x; });
+    return out;
+  }
+  // ¿Se puede seguir? -> { ok:true } | { ok:false, i, que:'sin-casas'|'entrada'|'salida'|'orden' }
+  function diaValidar(casas){
+    var l = diaEncadenar(casas);
+    if(!l.length) return { ok: false, i: -1, que: 'sin-casas' };
+    for(var i = 0; i < l.length; i++){
+      var a = diaMin(l[i].f), b = diaMin(l[i].o);
+      if(a == null) return i === 0 ? { ok: false, i: 0, que: 'entrada' } : { ok: false, i: i - 1, que: 'salida' };
+      if(b == null) return { ok: false, i: i, que: 'salida' };
+      if(b <= a) return { ok: false, i: i, que: 'orden' };
+    }
+    return { ok: true };
+  }
+  // Quitar una casa: las demás se vuelven a pegar solas. Si era la primera, la que sigue conserva la hora a la que ya entraba.
+  function diaQuitar(casas, i){
+    var l = diaEncadenar(casas);
+    if(i < 0 || i >= l.length) return l;
+    var q = l.splice(i, 1)[0];
+    if(i === 0 && l.length) l[0].f = q.o || q.f || '';
+    return diaEncadenar(l);
+  }
+  // La hora de llegada: en la primera es suya; en las demás es la salida de la anterior.
+  function diaPonerEntrada(casas, i, t){
+    var l = diaEncadenar(casas); if(i < 0 || i >= l.length) return l;
+    if(i === 0) l[0].f = String(t || ''); else l[i - 1].o = String(t || '');
+    return diaEncadenar(l);
+  }
+  function diaPonerSalida(casas, i, t){
+    var l = diaEncadenar(casas); if(i < 0 || i >= l.length) return l;
+    l[i].o = String(t || '');
+    return diaEncadenar(l);
+  }
+  // LAS CASAS DEL DÍA. evid = [{ k, n, d, t0 (ms o null), fin (ms: tocó «Terminé»), peso (2 = la app lo vio ahí o tocó «Llegué»;
+  // 1 = guardó una hoja; 0 = solo está en la ruta que le mandaron), orden (lugar en la ruta mandada), tipo }].
+  // Una casa sale UNA vez (misma(a, b)), en el orden de su primera señal; las de la ruta sin señal van en su lugar de la ruta.
+  // Horas: la primera entrada = la primera señal del día; cada salida = la primera señal de la casa siguiente (o su «Terminé» si lo
+  // tocó antes); todo a 15 minutos. Lo que no se sabe queda VACÍO (la última salida casi siempre): se pregunta, nunca se inventa.
+  function diaProponer(evid, misma, aMin){
+    var min = aMin || diaMsAMin, gs = [];
+    (evid || []).forEach(function(e){
+      if(!e || !(e.k || e.n || e.d)) return;
+      var g = null;
+      for(var j = 0; j < gs.length; j++){ if(misma(gs[j], e)){ g = gs[j]; break; } }
+      if(!g){ g = { k: e.k || '', n: '', d: '', fuerte: null, debil: null, fin: null, orden: null, tipos: [], bod: false }; gs.push(g); }
+      if(!g.n && e.n) g.n = String(e.n); if(!g.d && e.d) g.d = String(e.d); if(!g.k && e.k) g.k = e.k;
+      if(e.bod) g.bod = true;
+      var t = (e.t0 != null && isFinite(+e.t0) && +e.t0 > 0) ? +e.t0 : null;
+      if(t != null && +e.peso >= 2) g.fuerte = g.fuerte == null ? t : Math.min(g.fuerte, t);
+      else if(t != null && +e.peso === 1) g.debil = g.debil == null ? t : Math.min(g.debil, t);
+      if(e.fin != null && isFinite(+e.fin) && +e.fin > 0) g.fin = g.fin == null ? +e.fin : Math.max(g.fin, +e.fin);
+      if(e.orden != null && isFinite(+e.orden)) g.orden = g.orden == null ? +e.orden : Math.min(g.orden, +e.orden);
+      if(e.tipo && g.tipos.indexOf(e.tipo) < 0) g.tipos.push(e.tipo);
+    });
+    gs.forEach(function(g){ g.t = g.fuerte != null ? g.fuerte : g.debil; });
+    var lista = gs.filter(function(g){ return g.t != null; }).sort(function(a, b){ return a.t - b.t; });
+    gs.filter(function(g){ return g.t == null; }).sort(function(a, b){ return (a.orden == null ? 1e9 : a.orden) - (b.orden == null ? 1e9 : b.orden); }).forEach(function(u){
+      var pos = -1, j;
+      if(u.orden != null){
+        for(j = 0; j < lista.length; j++){ if(lista[j].orden != null && lista[j].orden < u.orden) pos = j + 1; }
+        if(pos < 0){ for(j = 0; j < lista.length; j++){ if(lista[j].orden != null && lista[j].orden > u.orden){ pos = j; break; } } }
+      }
+      if(pos < 0) pos = lista.length;
+      lista.splice(pos, 0, u);
+    });
+    var out = lista.map(function(g, i){ return { id: 'c' + (i + 1), k: g.k, n: g.n, d: g.d, bod: !!g.bod, f: '', o: '', tipos: g.tipos.slice(), visto: g.t != null }; });
+    var ent = null;                                   // la entrada (en minutos) de la casa que se está mirando; null = no se sabe
+    lista.forEach(function(g, i){
+      if(i === 0){ ent = g.t != null ? diaRedondear(min(g.t)) : null; out[0].f = ent == null ? '' : diaHHMM(ent); }
+      var sig = lista[i + 1], sal = null;
+      if(sig && sig.t != null) sal = diaRedondear(min(sig.t));
+      if(g.fin != null && g.t != null && g.fin > g.t && (!sig || sig.t == null || g.fin <= sig.t)) sal = diaRedondear(min(g.fin));
+      if(sal != null && ent != null && sal <= ent) sal = null;       // quedaron en el mismo cuarto de hora: mejor preguntar
+      out[i].o = sal == null ? '' : diaHHMM(sal);
+      ent = sal;
+    });
+    return out;
+  }
+  // ¿En qué rato estuvo esta persona en esta casa? (a, b en minutos) -> [desde, hasta] | null
+  function diaPresencia(p, casa, a, b){
+    var modo = (p && p.modo) || 'todo', t = diaMin(p && p.t);
+    if(modo === 'una') return (p.casa != null && p.casa === casa.id) ? [a, b] : null;
+    if(modo === 'tarde'){ if(t == null) return [a, b]; return t >= b ? null : [Math.max(a, t), b]; }
+    if(modo === 'antes'){ if(t == null) return [a, b]; return t <= a ? null : [a, Math.min(b, t)]; }
+    return [a, b];
+  }
+  // PARTIR EL DÍA EN TURNOS: cada casa es un turno; si alguien llegó o se fue a MEDIA estancia, esa casa se vuelve dos (o más)
+  // turnos con la misma dirección y tarea y distinta gente, para que a cada quien le salgan sus horas exactas.
+  // -> [{ a, f, o, n, k, extras, ci (lugar de la casa), cn (nombre de la casa) }]. Los extras van UNA vez: en el primer turno de la casa.
+  function diaPartir(casas, gente){
+    var l = diaEncadenar(casas), ps = (gente || []).filter(function(p){ return p && p.on && String(p.n || '').trim(); }), out = [];
+    l.forEach(function(c, ci){
+      var a = diaMin(c.f), b = diaMin(c.o);
+      var base = { a: String(c.d || c.n || ''), k: diaTareaTexto(c), ci: ci, cn: String(c.n || c.d || '') };
+      var ext = (c.extras || []).map(function(x){ return Object.assign({}, x); });
+      if(a == null || b == null || b <= a){
+        out.push(Object.assign({}, base, { f: c.f || '', o: c.o || '', n: ps.filter(function(p){ return (p.modo || 'todo') !== 'una' || p.casa === c.id; }).map(function(p){ return String(p.n).trim(); }).join(', '), extras: ext }));
+        return;
+      }
+      var pr = ps.map(function(p){ return { n: String(p.n).trim(), r: diaPresencia(p, c, a, b) }; }).filter(function(x){ return x.r && x.r[1] > x.r[0]; });
+      var cortes = [a, b];
+      pr.forEach(function(x){ x.r.forEach(function(t){ if(t > a && t < b && cortes.indexOf(t) < 0) cortes.push(t); }); });
+      cortes.sort(function(x, y){ return x - y; });
+      var tramos = [];
+      for(var j = 0; j < cortes.length - 1; j++){
+        var x0 = cortes[j], x1 = cortes[j + 1];
+        var nombres = pr.filter(function(x){ return x.r[0] <= x0 && x.r[1] >= x1; }).map(function(x){ return x.n; });
+        if(!nombres.length) continue;
+        var u = tramos[tramos.length - 1];
+        if(u && u.x1 === x0 && u.nombres.join('|') === nombres.join('|')) u.x1 = x1; else tramos.push({ x0: x0, x1: x1, nombres: nombres });
+      }
+      if(!tramos.length){ out.push(Object.assign({}, base, { f: c.f, o: c.o, n: '', extras: ext })); return; }   // nadie: el formulario lo reclama
+      tramos.forEach(function(t, k){ out.push(Object.assign({}, base, { f: diaHHMM(t.x0), o: diaHHMM(t.x1), n: t.nombres.join(', '), extras: k === 0 ? ext : [] })); });
+    });
+    return out;
+  }
+  // Las horas de cada uno, en el orden en que aparecen -> [{ n, min }]
+  function diaTotales(turnos){
+    var out = [], ix = {};
+    (turnos || []).forEach(function(s){
+      var a = diaMin(s.f), b = diaMin(s.o), m = (a != null && b != null && b > a) ? b - a : 0;
+      String(s.n || '').split(',').forEach(function(x){ var n = x.trim(), k = n.toLowerCase(); if(!n) return;
+        if(ix[k] == null){ ix[k] = out.length; out.push({ n: n, min: 0 }); } out[ix[k]].min += m; });
+    });
+    return out;
+  }
+  // Lo que se escribe en «Trabajo realizado»: las palabras tocadas y lo dictado o escrito.
+  function diaTareaTexto(c){
+    var ch = ((c && c.chips) || []).filter(Boolean), t = String((c && c.txt) || '').trim();
+    return ch.concat(t ? [t] : []).join(', ');
+  }
+  // QUÉ SE HIZO, sin costo: primero lo que esta persona llenó HOY en esa casa (tipos); si no, lo que más ha puesto en sus labor
+  // logs de antes para esa misma casa; si no, lo que más pone en general. historial = [{ a, k }] (lo más nuevo primero).
+  function diaTareaSugerir(casa, historial, misma){
+    var tp = (casa && casa.tipos) || [], tiene = function(x){ return tp.indexOf(x) >= 0; };
+    if(tiene('pickup')) return 'Pick up';
+    if(tiene('readings')) return 'Monitoreo';
+    if(tiene('equipment')) return 'Equipo';
+    if(tiene('materials')) return 'Demo';
+    if(tiene('foto')) return 'Pack out';
+    var h = (historial || []).filter(function(x){ return x && String(x.k || '').trim(); });
+    var mas = function(l){
+      var n = {}, como = {}, mejor = '', tope = 0;
+      l.forEach(function(x){ var k = String(x.k).trim(), q = k.toLowerCase(); n[q] = (n[q] || 0) + 1; if(!como[q]) como[q] = k; if(n[q] > tope){ tope = n[q]; mejor = como[q]; } });
+      return mejor;
+    };
+    var suyas = h.filter(function(x){ try{ return !!misma({ k: '', n: '', d: String(x.a || '') }, casa); }catch(e){ return false; } });
+    return mas(suyas) || mas(h) || '';
+  }
+  // Una tarea sugerida -> las palabras de los botones y lo demás como texto
+  function diaTareaPartes(texto){
+    var t = String(texto || '').trim(); if(!t) return { chips: [], txt: '' };
+    var hit = DIA_TAREAS.filter(function(x){ return x.toLowerCase() === t.toLowerCase(); })[0];
+    return hit ? { chips: [hit], txt: '' } : { chips: [], txt: t };
+  }
+  // La renta del vehículo va UNA vez por día: ¿en qué casa ya está? (-1 = en ninguna)
+  function diaRentaEn(casas){
+    var l = casas || [];
+    for(var i = 0; i < l.length; i++){ if(((l[i] && l[i].extras) || []).some(function(x){ return x && DIA_RENTAS.indexOf(x.e) >= 0; })) return i; }
+    return -1;
+  }
+  // "Llegó a las 10:15 AM" / "Llegó a la 1:30 PM"
+  function diaALas(t){ var m = diaMin(t); if(m == null) return ''; var h = Math.floor(m / 60) % 12; return (h === 1 ? 'a la ' : 'a las ') + diaHora12(t, true); }
+  // Lo que dice el renglón de una persona -> { es, en } ('' = todo el día)
+  function diaPersonaTxt(p, casas){
+    var l = diaEncadenar(casas), modo = (p && p.modo) || 'todo', t = diaMin(p && p.t), i, k;
+    if(modo === 'una'){ for(i = 0; i < l.length; i++){ if(l[i].id === p.casa) return { que: 'una', casa: i + 1, nombre: l[i].n || l[i].d || '' }; } return { que: 'una', casa: 0, nombre: '' }; }
+    if(modo === 'tarde' && t != null){ k = 0; for(i = 0; i < l.length; i++){ var b = diaMin(l[i].o); if(b != null && b > t){ k = i + 1; break; } } return { que: 'tarde', hora: diaALas(p.t), casa: k > 1 ? k : 0 }; }
+    if(modo === 'antes' && t != null){ var no = []; for(i = 0; i < l.length; i++){ var a = diaMin(l[i].f); if(a != null && a >= t) no.push(i + 1); } return { que: 'antes', hora: diaALas(p.t), no: no }; }
+    return { que: modo === 'todo' ? 'todo' : 'falta' };
+  }
+  /*DIA-PURO:FIN*/
+  // ---- los textos en inglés (el idioma de cada usuario; aquí se pintan ya traducidos: la capa lleva data-no-idioma) ----
+  var DIA_EN = {
+    "MANO DE OBRA": "LABOR LOG", "Armar mi día": "Build my day", "Cerrar": "Close",
+    "{n}, hoy estuviste en 1 casa": "{n}, today you were at 1 house", "{n}, hoy estuviste en {c} casas": "{n}, today you were at {c} houses",
+    "Hoy estuviste en 1 casa": "Today you were at 1 house", "Hoy estuviste en {c} casas": "Today you were at {c} houses",
+    "{n}, ese día estuviste en 1 casa": "{n}, that day you were at 1 house", "{n}, ese día estuviste en {c} casas": "{n}, that day you were at {c} houses",
+    "Ese día estuviste en 1 casa": "That day you were at 1 house", "Ese día estuviste en {c} casas": "That day you were at {c} houses",
+    "{n}, ¿en qué casas estuviste hoy?": "{n}, which houses were you at today?", "¿En qué casas estuviste hoy?": "Which houses were you at today?",
+    "Revisa que esté bien. Toca una para corregirla.": "Check that it is right. Tap one to fix it.",
+    "Agrega las casas en el orden en que fuiste.": "Add the houses in the order you went.",
+    "Cambiar": "Change", "Poner hora": "Set time", "¿salida?": "left at?", "¿entrada?": "arrived at?",
+    "＋ Falta una casa": "＋ A house is missing", "Llenar a mano": "Fill in by hand", "Sí, está bien →": "Yes, it's right →",
+    "Casa {i} de {t}": "House {i} of {t}", "Cambiar cliente": "Change client", "Llegaste": "You arrived", "Saliste": "You left",
+    "Llegaste a la hora que saliste de {c}.": "You arrived at the time you left {c}.",
+    "Si cambias esta hora, también cambia la salida de {c}.": "If you change this time, the time you left {c} changes too.",
+    "Atajos": "Shortcuts", "Ahora": "Now", "No estuve en esta casa": "I was not at this house", "Cancelar": "Cancel", "Listo": "Done",
+    "Agrega por lo menos una casa.": "Add at least one house.",
+    "Falta la hora de salida de {c}.": "The time you left {c} is missing.", "Falta la hora de llegada a {c}.": "The time you arrived at {c} is missing.",
+    "En {c} la salida tiene que ser después de la llegada.": "At {c} the time you left must be after the time you arrived.",
+    "La salida tiene que ser después de la llegada.": "The time you left must be after the time you arrived.",
+    "¿Quiénes trabajaron hoy?": "Who worked today?", "¿Quiénes trabajaron ese día?": "Who worked that day?",
+    "Día completo: {r} · 1 casa": "Full day: {r} · 1 house", "Día completo: {r} · {c} casas": "Full day: {r} · {c} houses",
+    "Todo el día": "All day", "No trabajó hoy": "Did not work today", "No trabajó": "Did not work",
+    "Llegó {h}": "Arrived {h}", "Llegó {h} · desde la casa {c}": "Arrived {h} · from house {c} on",
+    "Se fue {h}": "Left {h}", "Se fue {h} · no fue a la casa {c}": "Left {h} · did not go to house {c}", "Se fue {h} · no fue a las casas {c}": "Left {h} · did not go to houses {c}",
+    "Solo en la casa {c} · {n}": "Only at house {c} · {n}", "Falta la hora": "Time is missing", "Falta escoger la casa": "Choose the house",
+    "＋ Otro trabajador": "＋ Another worker", "Otro trabajador": "Another worker", "Nombre del trabajador": "Worker's name", "Agregar": "Add",
+    "Llegó más tarde": "Arrived later", "Se fue antes": "Left early", "Solo en una casa": "Only at one house", "poner hora": "set time",
+    "← Atrás": "← Back", "Continuar →": "Continue →",
+    "Marca por lo menos a una persona.": "Check at least one person.", "{n}: falta la hora.": "{n}: the time is missing.", "{n}: escoge la casa.": "{n}: choose the house.",
+    "{n}: con esa hora no trabajó en ninguna casa. Revísala.": "{n}: with that time they did not work at any house. Check it.",
+    "En {c} no quedó nadie trabajando. Revisa las horas de la gente.": "Nobody is left working at {c}. Check the people's times.",
+    "Pick up": "Pick up", "Demo": "Demo", "Equipo": "Equipment", "Monitoreo": "Monitoring",
+    "Dictar": "Dictate", "Parar": "Stop", "Escuchando…": "Listening…", "Escribir qué se hizo": "Type what was done",
+    "Toque el micrófono del teclado y dicte.": "Tap the keyboard microphone and dictate.",
+    "＋ Extras del turno": "＋ Shift extras", "Extras del turno": "Shift extras", "Opcional": "Optional",
+    "Falta qué se hizo en {c}.": "What was done at {c} is missing.",
+    "Plomería": "Plumbing", "Roto martillo": "Jack hammer", "Renta de troca": "Truck rental", "Renta de van": "Van rental", "Eléctrico": "Electrical", "Otro": "Other",
+    "¿Qué fue ese extra?": "What was that extra?", "Escríbalo aquí": "Write it here", "Escribe qué fue el extra «Otro».": "Write what the «Other» extra was.",
+    "ya se cobró hoy en {c}": "already charged today at {c}", "una renta por día": "one rental per day",
+    "Así queda tu día": "This is your day", "Horas de cada uno": "Hours for each one", "Enviar al manager": "Send to manager",
+    "¿Qué casa falta?": "Which house is missing?", "¿Qué casa es?": "Which house is it?", "Buscar cliente…": "Search client…", "Bodega": "Warehouse",
+    "Tus casas de hoy": "Your houses today", "Otros trabajos activos": "Other active jobs", "Clientes": "Clients", "Resultados": "Results",
+    "Cliente nuevo": "New client", "＋ Cliente nuevo": "＋ New client", "Nombre": "Name", "Dirección": "Address", "Usar este cliente": "Use this client",
+    "Sin resultados.": "No results.", "Escribe el nombre o la dirección.": "Type the name or the address.", "Esa casa ya está en la lista.": "That house is already on the list.",
+    "Las horas son aproximadas: revísalas.": "The times are approximate: check them.", "Sin nombres": "No names"
+  };
+  // al diccionario de la app solo entra lo que no estaba (nada de lo que ya se traduce en otras pantallas cambia)
+  try{ Object.keys(DIA_EN).forEach(function(k){ if(!(k in IDI_DICC)) IDI_DICC[k] = DIA_EN[k]; }); }catch(e){}
+  var DIA = { abierto: false, paso: 1, fecha: '', casas: [], gente: [], hoja: null, aviso: '', sec: 0, altoSin: 0, oye: null, oyeN: 0, hist: null };
+  var DIA_EXTRAS = [['Plumbing', 'Plomería'], ['Jack hammer rental', 'Roto martillo'], ['Truck rental', 'Renta de troca'], ['Van rental', 'Renta de van'], ['Electrical', 'Eléctrico'], ['Other', 'Otro']];
+  function diaEn(){ try{ return !!idiEn(); }catch(e){ return false; } }
+  function diaT(s){ return (diaEn() && DIA_EN[s]) || s; }
+  function diaF(s, o){ return diaT(s).replace(/\{(\w+)\}/g, function(m, k){ return (o && o[k] != null) ? String(o[k]) : ''; }); }
+  function diaE(s){ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function diaUid(){ try{ return (SES && SES.user_id) || 'x'; }catch(e){ return 'x'; } }
+  function diaHoyStr(){ try{ return todayStr(); }catch(e){ var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); } }
+  function diaFechaForm(){ var v = ''; try{ v = String((document.getElementById('l-date') || {}).value || '').trim(); }catch(e){} return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : diaHoyStr(); }
+  function diaEsHoy(){ return DIA.fecha === diaHoyStr(); }
+  function diaAhoraHHMM(){ var d = new Date(); return diaHHMM(d.getHours() * 60 + d.getMinutes()); }
+  function diaMiNombre(){
+    var l = ''; try{ l = String((document.getElementById('l-leader') || {}).value || '').trim(); }catch(e){}
+    if(!l){ try{ l = String((SES && SES.full_name) || '').trim(); }catch(e){} }
+    return l;
+  }
+  function diaBodega(){ try{ return scBodegaFila(); }catch(e){ return null; } }
+  function diaNormTxt(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function diaEsBodega(c){ var b = diaBodega(); if(!b || !c) return false; return (!!c.d && diaNormTxt(c.d) === diaNormTxt(b.direccion)) || (!c.d && diaNormTxt(c.n) === diaNormTxt(b.nombre)); }
+  function diaNombreCasa(c){ if(!c) return ''; if(c.bod) return diaT('Bodega'); return String(c.n || String(c.d || '').split(',')[0] || ''); }
+  function diaDirCorta(d){ return String(d || '').split(',').slice(0, 2).join(',').trim(); }
+  // ¿La misma casa? Las mismas reglas de la app: la llave, visMismaCasa (dirección) y rutaEsLaCasa (nombre o primera línea).
+  function diaMismaCasa(a, b){
+    if(!a || !b) return false;
+    var ka = String(a.k || '').replace(/^c:/, ''), kb = String(b.k || '').replace(/^c:/, '');
+    if(ka && kb && ka === kb) return true;
+    try{ if(a.d && b.d && visMismaCasa({ dir_key: '', direccion: String(a.d) }, { dir_key: '', direccion: String(b.d) })) return true; }catch(e){}
+    try{ if(a.d && b.d && rutaEsLaCasa({ n: '', d: String(a.d) }, String(b.d))) return true; }catch(e){}
+    try{ if(ka && b.d && !/^n:/.test(ka) && visMismaCasa({ dir_key: ka, direccion: String(a.d || '') }, { dir_key: kb, direccion: String(b.d) })) return true; }catch(e){}
+    if((!a.d || !b.d) && a.n && b.n && diaNormTxt(a.n) === diaNormTxt(b.n)) return true;
+    return false;
+  }
+  // LAS SEÑALES DEL DÍA (todo lo que ya está en el teléfono; nada de CompanyCam, nada de red):
+  //  a) la ruta del día del teléfono (rutaLeer: dónde lo vio la app y a qué hora; un paso del GPS de menos de 10 min no cuenta);
+  //  b) las hojas que esta persona guardó ese día (visLeer: Equipo, Secado, Materiales, Novedades);
+  //  c) las paradas de la RUTA DE HOY que le mandó el manager (rcxMiRutaMsg) y sus «Llegué» / «Terminé» de Mensajes.
+  function diaSenales(fecha){
+    var ev = [], hoy = fecha === diaHoyStr();
+    try{ (rutaLeer() || []).forEach(function(e){
+      if(!e || e.f !== fecha || !e.k) return;
+      if(e.o === 'gps' && (+e.t1 - +e.t0) < 10 * 60000) return;
+      ev.push({ k: e.k, n: e.n || '', d: e.d || '', t0: +e.t0, peso: 2, tipo: e.o === 'foto' ? 'foto' : 'gps' });
+    }); }catch(e){}
+    try{
+      var uid = ''; try{ uid = nubeYo() || ''; }catch(e){}
+      var yo = []; try{ yo = rdMisNombres().map(rdNormNombre).filter(Boolean); }catch(e){}
+      (visLeer() || []).forEach(function(v){
+        if(!v || v.borrado || v.fecha !== fecha) return;
+        var mia = (uid && v.creado === uid) || (!!v.por && yo.indexOf(rdNormNombre(v.por)) >= 0);
+        if(!mia) return;
+        var tipo = v.kind;
+        if(v.kind === 'equipment'){ try{ var its = (v.data && Array.isArray(v.data.items)) ? v.data.items : []; if(its.length && its.reduce(function(s, it){ return s + (+visEnSitio(it) || 0); }, 0) <= 0) tipo = 'pickup'; }catch(e){} }
+        var t = +v.at || 0, dia = ''; try{ dia = t ? rutaFechaDe(t) : ''; }catch(e){}
+        ev.push({ k: v.dir_key, n: v.cliente || '', d: v.direccion || '', t0: dia === fecha ? t : null, peso: 1, tipo: tipo });
+        if(tipo === 'pickup') ev.push({ k: v.dir_key, n: v.cliente || '', d: v.direccion || '', t0: null, peso: 1, tipo: 'equipment' });
+      });
+    }catch(e){}
+    if(hoy){
+      try{
+        var R = (typeof rcxMiRutaMsg === 'function') ? rcxMiRutaMsg() : null, ps = (R && R.a && Array.isArray(R.a.paradas)) ? R.a.paradas : [];
+        ps.forEach(function(p, i){ if(p && (p.cliente || p.direccion)) ev.push({ k: String(p.k || ''), n: String(p.cliente || ''), d: String(p.direccion || ''), t0: null, peso: 0, orden: i, tipo: 'ruta' }); });
+        var g = (R && R.m && R.m.para_grupo_id) ? String(R.m.para_grupo_id) : '';
+        ((MSG && MSG.lista) || []).forEach(function(m){
+          var a = rcxAdj(m, 'voy'); if(!a || !(a.cliente || a.direccion) || (a.f !== 'llegue' && a.f !== 'termine')) return;
+          var t = Date.parse(m.created_at); if(!isFinite(t) || rutaFechaDe(t) !== fecha) return;
+          var mio = (MSG.yo && msgKeyDe(m) === MSG.yo) || (g && String(m.para_grupo_id || '') === g);
+          if(!mio) return;
+          ev.push({ k: String(a.k || ''), n: String(a.cliente || ''), d: String(a.direccion || ''), t0: a.f === 'llegue' ? t : null, fin: a.f === 'termine' ? t : null, peso: 2, tipo: 'voy' });
+        });
+      }catch(e){}
+    }
+    ev.forEach(function(e){ if(diaEsBodega(e)) e.bod = true; });
+    return ev;
+  }
+  // Los labor logs de antes de ESTA persona que ya están en el teléfono (lo mandado, lo que espera señal y lo que armó aquí):
+  // -> [{ d, s:[{ a, k, n }] }], lo más nuevo primero. Sin red.
+  function diaMemLlave(){ return 'frDiaMem:v1:' + diaUid(); }
+  function diaMemLeer(){ try{ var l = JSON.parse(localStorage.getItem(diaMemLlave()) || '[]'); return Array.isArray(l) ? l : []; }catch(e){ return []; } }
+  function diaMemGuardar(fecha, turnos){
+    try{
+      var l = diaMemLeer().filter(function(x){ return x && x.d !== fecha; });
+      l.unshift({ d: fecha, at: Date.now(), s: (turnos || []).map(function(s){ return { a: String(s.a || '').slice(0, 160), k: String(s.k || '').slice(0, 200), n: String(s.n || '').slice(0, 300) }; }) });
+      localStorage.setItem(diaMemLlave(), JSON.stringify(l.slice(0, 30)));
+    }catch(e){}
+  }
+  function diaHistorial(){
+    var out = [];
+    var poner = function(d, at, p, kind){
+      if(!p || !Array.isArray(p.s) || (kind && kind !== 'restauracion')) return;
+      out.push({ d: String(d || p.d || ''), at: +at || 0, s: p.s.map(function(s){ return { a: String((s && s.a) || ''), k: String((s && s.k) || ''), n: String((s && s.n) || '') }; }) });
+    };
+    try{ (SENT_ROWS || []).forEach(function(x){ if(x) poner(x.log_date, Date.parse(x.created_at), x.payload, x.work_kind); }); }catch(e){}
+    try{ outbox.all().forEach(function(x){ if(x && !x._rejected) poner(x.log_date, Date.now(), x.payload, x.work_kind); }); }catch(e){}
+    diaMemLeer().forEach(function(x){ if(x && Array.isArray(x.s)) out.push({ d: String(x.d || ''), at: +x.at || 0, s: x.s }); });
+    out.sort(function(a, b){ return String(b.d).localeCompare(String(a.d)) || (b.at - a.at); });
+    return out;
+  }
+  // LA GENTE: el líder y los del último labor log, ya marcados; después, sin marcar, los de sus otros labor logs y los nombres que la
+  // app ya le sugiere en cada turno (sugStore 'person', solo del equipo cuando la lista existe; nunca un nombre dudoso).
+  function diaCandidatos(hist){
+    var out = [], vistos = {};
+    var poner = function(n, on){
+      var t = String(n || '').trim(), k = diaNormTxt(t); if(!t || !k) return;
+      if(vistos[k] != null){ if(on) out[vistos[k]].on = true; return; }
+      if(out.length >= 14 && !on) return;
+      vistos[k] = out.length; out.push({ n: t, on: !!on, modo: 'todo', t: '', casa: null });
+    };
+    var nombres = function(log){ var l = []; (log.s || []).forEach(function(s){ String(s.n || '').split(/[,;\n]/).forEach(function(x){ if(x.trim()) l.push(x.trim()); }); }); return l; };
+    var dudoso = function(n){ try{ return !!nombreDudoso(n); }catch(e){ return false; } };
+    poner(diaMiNombre(), true);
+    var previos = (hist || []).filter(function(h){ return h.d !== DIA.fecha; });
+    if(previos[0]) nombres(previos[0]).forEach(function(n){ poner(n, true); });
+    previos.slice(1, 8).forEach(function(h){ nombres(h).forEach(function(n){ if(!dudoso(n)) poner(n, false); }); });
+    try{
+      var hayEquipo = Array.isArray(FIN_PEOPLE) && FIN_PEOPLE.length && typeof finPersonFor === 'function';
+      (sugStore.get('person') || []).forEach(function(n){ if(dudoso(n)) return; if(hayEquipo && !finPersonFor(n)) return; poner(n, false); });
+    }catch(e){}
+    return out;
+  }
+  function diaCasaNueva(c){
+    DIA.sec++;
+    return { id: 'n' + DIA.sec + '_' + Date.now().toString(36), k: c.k || '', n: String(c.n || ''), d: String(c.d || ''), bod: !!c.bod, f: '', o: '', tipos: c.tipos || [], chips: [], txt: '', extras: [] };
+  }
+  // Arma el día: casas con horas pegadas, gente y qué se hizo. Nunca truena: sin datos, todo vacío.
+  function diaArmar(){
+    DIA.fecha = diaFechaForm(); DIA.paso = 1; DIA.hoja = null; DIA.aviso = '';
+    var casas = [];
+    try{ casas = diaProponer(diaSenales(DIA.fecha), diaMismaCasa); }catch(e){ casas = []; }
+    var hist = []; try{ hist = diaHistorial(); }catch(e){}
+    DIA.hist = hist;
+    var planos = [];
+    hist.forEach(function(h){ if(h.d !== DIA.fecha) (h.s || []).forEach(function(s){ planos.push({ a: s.a, k: s.k }); }); });
+    DIA.planos = planos;
+    DIA.casas = casas.map(function(c){
+      var x = { id: c.id, k: c.k, n: c.n, d: c.d, bod: !!c.bod || diaEsBodega(c), f: c.f, o: c.o, tipos: c.tipos || [], chips: [], txt: '', extras: [] };
+      try{ if(!x.n && x.d){ var hit = (clientesLeer() || []).filter(function(q){ return q && diaMismaCasa({ k: '', n: q.nombre, d: q.direccion }, x); })[0]; if(hit) x.n = String(hit.nombre || ''); } }catch(e){}
+      diaTareaPoner(x);
+      return x;
+    });
+    try{ DIA.gente = diaCandidatos(hist); }catch(e){ DIA.gente = []; var yo = diaMiNombre(); if(yo) DIA.gente.push({ n: yo, on: true, modo: 'todo', t: '', casa: null }); }
+    return DIA.casas.length;
+  }
+  function diaTareaPoner(x){
+    if(x.bod && !(x.tipos || []).length){ return; }
+    try{ var p = diaTareaPartes(diaTareaSugerir(x, DIA.planos || [], diaMismaCasa)); x.chips = p.chips; x.txt = p.txt; }catch(e){}
+  }
+  // ---- ¿cuándo sale sola? Restauración, la cuadrilla, un labor log NUEVO y vacío, y la app sabe de alguna casa del día ----
+  function diaFormVacio(){
+    try{
+      if(typeof shiftsContainer === 'undefined' || !shiftsContainer) return false;
+      return !Array.prototype.some.call(shiftsContainer.querySelectorAll('.shift-card'), function(c){
+        var v = function(s){ var el = c.querySelector(s); return String((el && el.value) || '').trim(); };
+        return v('.s-names') || v('.s-from') || v('.s-to') || v('.s-address') || v('.s-task') || v('.s-extra') || c.querySelector('.nametag');
+      });
+    }catch(e){ return false; }
+  }
+  function diaPuede(){
+    try{
+      var p = document.querySelector('.tab-panel[data-tab="labor"]'); if(!p || !p.classList.contains('active')) return false;
+      if(document.body.classList.contains('menu')) return false;
+      if(typeof formKind === 'function' && formKind() === 'mudanza') return false;
+      if(typeof openLogId !== 'undefined' && openLogId) return false;
+      if(typeof fixingLogId !== 'undefined' && fixingLogId) return false;
+      if(!(typeof rdEsRd === 'function' && rdEsRd())) return false;
+      if(typeof laborIsManagerView === 'function' && laborIsManagerView()) return false;
+      var job = p.querySelector(':scope > .card[data-step="job"]'); if(!job || job.hidden) return false;
+      return true;
+    }catch(e){ return false; }
+  }
+  function diaNoLlave(){ return 'frDiaNo:v1:' + diaUid(); }
+  function diaYaDijoNo(fecha){ try{ return localStorage.getItem(diaNoLlave()) === fecha; }catch(e){ return false; } }
+  function diaDecirNo(fecha){ try{ localStorage.setItem(diaNoLlave(), fecha); }catch(e){} }
+  // El botón chico arriba del formulario («Armar mi día»): sale mientras el labor log nuevo sigue vacío.
+  function diaEntradaPintar(){
+    try{
+      var p = document.querySelector('.tab-panel[data-tab="labor"]'); if(!p) return;
+      var b = document.getElementById('diaEntrada'), ver = !DIA.abierto && diaPuede() && diaFormVacio();
+      if(!b){
+        if(!ver) return;
+        var job = p.querySelector(':scope > .card[data-step="job"]'); if(!job) return;
+        b = document.createElement('button'); b.type = 'button'; b.id = 'diaEntrada'; b.className = 'dia-entrada'; b.setAttribute('data-no-idioma', '');
+        b.addEventListener('click', function(){ diaAbrir(true); });
+        job.appendChild(b);
+      }
+      var t = diaT('Armar mi día'); if(b.dataset.t !== t){ b.dataset.t = t; b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg><span>' + diaE(t) + '</span>'; }
+      if(b.hidden === ver) b.hidden = !ver;
+    }catch(e){}
+  }
+  // Al entrar a Mano de obra (gancho de showTab). Espera un momento: el borrador, Lumi o «Estás aquí» pueden llenar el formulario.
+  function diaAlMostrar(tab){
+    if(tab !== 'labor'){ if(DIA.abierto) diaCerrar(); return; }
+    setTimeout(function(){
+      try{
+        diaEntradaPintar();
+        if(DIA.abierto || !diaPuede() || !diaFormVacio()) return;
+        var f = diaFechaForm(); if(diaYaDijoNo(f)) return;
+        if(diaArmar() > 0) diaAbrir(false, true);
+      }catch(e){}
+    }, 350);
+  }
+  setInterval(function(){ try{ var p = document.querySelector('.tab-panel[data-tab="labor"]'); if(p && p.classList.contains('active')) diaEntradaPintar(); }catch(e){} }, 900);
+  // ---- la ventana ----
+  function diaRaiz(){
+    var r = document.getElementById('diaRoot'); if(r) return r;
+    r = document.createElement('div'); r.id = 'diaRoot'; r.className = 'dia'; r.hidden = true; r.setAttribute('data-no-idioma', ''); r.setAttribute('role', 'dialog'); r.setAttribute('aria-modal', 'true');
+    r.innerHTML = '<div class="dia-in"><div class="dia-cab"><button type="button" class="dia-cab-x" data-dia="atras" aria-label="Atrás"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b class="dia-cab-t"><i aria-hidden="true"></i><span></span></b></div>'
+      + '<div class="dia-pasos"><span></span><span></span><span></span><span></span></div>'
+      + '<div class="dia-cuerpo"></div><div class="dia-aviso" role="alert" hidden></div><div class="dia-pie"></div></div>'
+      + '<div class="dia-velo" hidden><div class="dia-hoja-caja"><div class="dia-hoja"></div><div class="dia-pie dia-hoja-pie"></div></div></div>';
+    document.body.appendChild(r);
+    r.addEventListener('click', diaClic);
+    r.addEventListener('input', diaEscribe);
+    r.addEventListener('change', diaCambia);
+    r.addEventListener('keydown', function(e){ if(e.key === 'Enter' && e.target && e.target.matches && e.target.matches('input[type=text]')){ e.preventDefault(); try{ e.target.blur(); }catch(x){} var b = r.querySelector('.dia-velo:not([hidden]) [data-dia="otro-ok"], .dia-velo:not([hidden]) [data-dia="nuevo-ok"]'); if(b) b.click(); } });
+    r.addEventListener('focusin', diaTeclado); r.addEventListener('focusout', function(){ setTimeout(diaTeclado, 120); });
+    try{ if(window.visualViewport){ window.visualViewport.addEventListener('resize', diaTeclado); window.visualViewport.addEventListener('scroll', diaTeclado); } }catch(e){}
+    return r;
+  }
+  // (teclado del iPhone) innerHeight también se achica y la página se corre: la capa se pone donde está lo que se ve
+  // (top = offsetTop, height = lo visible), detectando el teclado por el alto SIN escribir. Igual que msgTeclado.
+  function diaTeclado(){
+    try{
+      var r = document.getElementById('diaRoot'); if(!r || r.hidden) return;
+      var vv = window.visualViewport; if(!vv) return;
+      var a = document.activeElement, conFoco = !!(a && r.contains(a) && a.matches && a.matches('input, textarea'));
+      if(!conFoco) DIA.altoSin = Math.max(DIA.altoSin || 0, vv.height);
+      var abierto = conFoco && ((DIA.altoSin && vv.height < DIA.altoSin - 100) || vv.offsetTop > 20);
+      if(abierto){ r.style.top = Math.round(vv.offsetTop) + 'px'; r.style.height = Math.round(vv.height) + 'px'; r.style.bottom = 'auto'; r.classList.add('teclado'); }
+      else if(r.classList.contains('teclado')){ r.style.top = ''; r.style.height = ''; r.style.bottom = ''; r.classList.remove('teclado'); try{ window.scrollTo(0, 0); }catch(e){} }
+    }catch(e){}
+  }
+  function diaAbrir(aMano, yaArmado){
+    try{ if(typeof commitPending === 'function') commitPending(); }catch(e){}
+    if(!yaArmado) diaArmar();
+    var r = diaRaiz();
+    DIA.abierto = true; DIA.altoSin = 0; r.hidden = false;
+    document.documentElement.classList.add('dia-abierto');
+    try{ DIA.altoSin = window.visualViewport ? window.visualViewport.height : 0; }catch(e){}
+    diaPintar(true);
+    diaEntradaPintar();
+  }
+  function diaCerrar(){
+    diaDictarParar();
+    var r = document.getElementById('diaRoot'); if(r){ r.hidden = true; r.style.top = ''; r.style.height = ''; r.style.bottom = ''; r.classList.remove('teclado'); }
+    DIA.abierto = false; DIA.hoja = null;
+    document.documentElement.classList.remove('dia-abierto');
+    diaEntradaPintar();
+  }
+  function diaAviso(t){ DIA.aviso = t || ''; var r = document.getElementById('diaRoot'), a = r && r.querySelector('.dia-in > .dia-aviso'); if(a){ a.textContent = DIA.aviso; a.hidden = !DIA.aviso; } }
+  function diaFechaTxt(){ try{ var t = lFechaCorta(DIA.fecha, diaEn()); return String(t || '').replace(/,? ?\d{4}$/, ''); }catch(e){ return DIA.fecha; } }
+  function diaHorasHtml(c, i, n){
+    var f = c.f ? diaHora12(c.f) : '<span class="dia-red">' + diaE(diaT('¿entrada?')) + '</span>';
+    var o = c.o ? diaHora12(c.o) : '<span class="dia-red">' + diaE(diaT('¿salida?')) + '</span>';
+    return f + ' – ' + o + '<small>' + diaE(diaT(c.f && c.o ? 'Cambiar' : 'Poner hora')) + '</small>';
+  }
+  function diaPintar(arriba){
+    var r = document.getElementById('diaRoot'); if(!r) return;
+    var cu = r.querySelector('.dia-cuerpo'), pie = r.querySelector('.dia-in > .dia-pie'), l = diaEncadenar(DIA.casas), h = '', p = '';
+    r.querySelector('.dia-cab-t span').textContent = diaT('MANO DE OBRA');
+    Array.prototype.forEach.call(r.querySelectorAll('.dia-pasos span'), function(s, i){ s.classList.toggle('on', i < DIA.paso); });
+    var hoy = diaEsHoy();
+    if(DIA.paso === 1){
+      var yo = diaMiNombre().split(' ')[0], n = l.length;
+      var tit = n === 0 ? (yo ? diaF('{n}, ¿en qué casas estuviste hoy?', { n: yo }) : diaT('¿En qué casas estuviste hoy?'))
+        : diaF((yo ? '{n}, ' : '') + (hoy ? (yo ? 'hoy' : 'Hoy') : (yo ? 'ese día' : 'Ese día')) + ' estuviste en ' + (n === 1 ? '1 casa' : '{c} casas'), { n: yo, c: n });
+      h += '<div class="dia-card"><div class="dia-lbl">' + diaE(tit) + '</div><div class="dia-mut">' + diaE(diaFechaTxt()) + ' · ' + diaE(diaT(n ? 'Revisa que esté bien. Toca una para corregirla.' : 'Agrega las casas en el orden en que fuiste.')) + '</div>';
+      l.forEach(function(c, i){
+        h += '<button type="button" class="dia-fila" data-dia="casa" data-i="' + i + '"><span class="dia-n">' + (i + 1) + '</span><span class="dia-t"><b>' + diaE(diaNombreCasa(c)) + '</b><span>' + diaE(diaDirCorta(c.d)) + '</span></span><span class="dia-hr">' + diaHorasHtml(c, i, n) + '</span></button>';
+      });
+      h += '<button type="button" class="dia-sug" data-dia="falta">' + diaE(diaT('＋ Falta una casa')) + '</button></div>';
+      p = '<button type="button" class="dia-b o" data-dia="mano">' + diaE(diaT('Llenar a mano')) + '</button><button type="button" class="dia-b r" data-dia="sig">' + diaE(diaT('Sí, está bien →')) + '</button>';
+    } else if(DIA.paso === 2){
+      var dia = l.length ? diaRango(l[0].f, l[l.length - 1].o, true) : '';
+      h += '<div class="dia-card"><div class="dia-lbl">' + diaE(diaT(hoy ? '¿Quiénes trabajaron hoy?' : '¿Quiénes trabajaron ese día?')) + '</div><div class="dia-mut">' + diaE(diaF(l.length === 1 ? 'Día completo: {r} · 1 casa' : 'Día completo: {r} · {c} casas', { r: dia, c: l.length })) + '</div>';
+      DIA.gente.forEach(function(g, i){
+        var x = diaGenteTxt(g);
+        h += '<div class="dia-fila dia-per' + (g.on ? '' : ' no') + '"><button type="button" class="dia-per-b" data-dia="per" data-i="' + i + '" aria-pressed="' + (g.on ? 'true' : 'false') + '"><span class="dia-n' + (g.on ? '' : ' no') + '">' + (g.on ? '✓' : '') + '</span><span class="dia-t"><b>' + diaE(g.n) + '</b><span' + (x.r ? ' class="r"' : '') + '>' + diaE(x.t) + '</span></span></button>'
+          + (g.on ? '<button type="button" class="dia-cam" data-dia="per-cam" data-i="' + i + '">' + diaE(diaT('Cambiar')) + '</button>' : '') + '</div>';
+      });
+      h += '<button type="button" class="dia-sug" data-dia="otro">' + diaE(diaT('＋ Otro trabajador')) + '</button></div>';
+      p = '<button type="button" class="dia-b o" data-dia="atras">' + diaE(diaT('← Atrás')) + '</button><button type="button" class="dia-b r" data-dia="sig">' + diaE(diaT('Continuar →')) + '</button>';
+    } else if(DIA.paso === 3){
+      l.forEach(function(c, i){
+        var ex = (DIA.casas[i].extras || []).map(diaExtraTxt).join(' · ');
+        h += '<div class="dia-card"><div class="dia-lbl">' + (i + 1) + ' · ' + diaE(diaNombreCasa(c)) + '</div><div class="dia-mut dia-mb">' + diaE(diaRango(c.f, c.o, true)) + '</div><div class="dia-chips">'
+          + DIA_TAREAS.map(function(t){ var on = (c.chips || []).indexOf(t) >= 0; return '<button type="button" class="dia-chip' + (on ? ' on' : '') + '" data-dia="chip" data-i="' + i + '" data-t="' + diaE(t) + '" aria-pressed="' + on + '">' + (on ? '✓ ' : '') + diaE(diaT(t)) + '</button>'; }).join('')
+          + '<button type="button" class="dia-chip mas' + (DIA.oye === i ? ' oye' : '') + '" data-dia="dictar" data-i="' + i + '"><span aria-hidden="true">🎤</span>' + diaE(diaT(DIA.oye === i ? 'Parar' : 'Dictar')) + '</button></div>'
+          + '<input type="text" class="dia-in-txt" data-dia-txt="' + i + '" value="' + diaE(c.txt || '') + '" placeholder="' + diaE(diaT(DIA.oye === i ? 'Escuchando…' : 'Escribir qué se hizo')) + '" autocomplete="off" autocapitalize="sentences" enterkeyhint="done">'
+          + '<button type="button" class="dia-ext" data-dia="extras" data-i="' + i + '"><span>' + diaE(diaT('＋ Extras del turno')) + '</span><span class="dia-mut' + (ex ? ' hay' : '') + '">' + diaE(ex || diaT('Opcional')) + '</span></button></div>';
+      });
+      p = '<button type="button" class="dia-b o" data-dia="atras">' + diaE(diaT('← Atrás')) + '</button><button type="button" class="dia-b r" data-dia="sig">' + diaE(diaT('Continuar →')) + '</button>';
+    } else {
+      var ts = diaPartir(DIA.casas, DIA.gente), tot = diaTotales(ts);
+      h += '<div class="dia-card"><div class="dia-lbl">' + diaE(diaT('Así queda tu día')) + '</div>';
+      ts.forEach(function(s, i){
+        var ex = (s.extras || []).map(diaExtraTxt).join(' · ');
+        h += '<div class="dia-fila dia-rev"><span class="dia-n">' + (i + 1) + '</span><span class="dia-t"><b>' + diaE(diaNombreCasa(l[s.ci])) + (s.k ? ' · ' + diaE(diaTareaVer(s.k)) : '') + '</b><span>' + diaE(s.n || diaT('Sin nombres')) + '</span>' + (ex ? '<span class="r">' + diaE(ex) + '</span>' : '') + '</span><span class="dia-hr">' + diaE(diaRango(s.f, s.o)) + '</span></div>';
+      });
+      h += '</div><div class="dia-card"><div class="dia-lbl">' + diaE(diaT('Horas de cada uno')) + '</div>';
+      tot.forEach(function(x){ h += '<div class="dia-tot"><span>' + diaE(x.n) + '</span><b>' + diaE(diaDur(x.min)) + '</b></div>'; });
+      h += '</div>';
+      p = '<button type="button" class="dia-b o" data-dia="atras">' + diaE(diaT('← Atrás')) + '</button><button type="button" class="dia-b r" data-dia="enviar">' + diaE(diaT('Enviar al manager')) + '</button>';
+    }
+    cu.innerHTML = h; pie.innerHTML = p;
+    if(arriba) cu.scrollTop = 0;
+    diaAviso(DIA.aviso);
+    diaHojaPintar();
+  }
+  // Lo tocado se ve en su idioma; lo escrito, como se escribió
+  function diaTareaVer(k){ return String(k || '').split(', ').map(function(x){ return DIA_TAREAS.indexOf(x) >= 0 ? diaT(x) : x; }).join(', '); }
+  function diaExtraTxt(x){
+    if(!x) return '';
+    var par = DIA_EXTRAS.filter(function(p){ return p[0] === x.e; })[0], n = x.e === 'Other' && String(x.eo || '').trim() ? String(x.eo).trim() : diaT(par ? par[1] : (x.e || 'Extra'));
+    return n + (x.x !== '' && x.x != null ? ' $' + x.x : '');
+  }
+  function diaGenteTxt(g){
+    if(!g.on) return { t: diaT(diaEsHoy() ? 'No trabajó hoy' : 'No trabajó'), r: false };
+    var x = diaPersonaTxt(g, DIA.casas);
+    var hora = function(h){ return diaEn() ? String(h || '').replace(/^a las? /, 'at ') : String(h || ''); };
+    if(x.que === 'todo') return { t: diaT('Todo el día'), r: false };
+    if(x.que === 'tarde') return { t: x.casa ? diaF('Llegó {h} · desde la casa {c}', { h: hora(x.hora), c: x.casa }) : diaF('Llegó {h}', { h: hora(x.hora) }), r: true };
+    if(x.que === 'antes') return { t: x.no.length === 1 ? diaF('Se fue {h} · no fue a la casa {c}', { h: hora(x.hora), c: x.no[0] }) : x.no.length ? diaF('Se fue {h} · no fue a las casas {c}', { h: hora(x.hora), c: x.no.slice(0, -1).join(', ') + (diaEn() ? ' and ' : ' y ') + x.no[x.no.length - 1] }) : diaF('Se fue {h}', { h: hora(x.hora) }), r: true };
+    if(x.que === 'una') return x.casa ? { t: diaF('Solo en la casa {c} · {n}', { c: x.casa, n: x.nombre }), r: true } : { t: diaT('Falta escoger la casa'), r: true };
+    return { t: diaT('Falta la hora'), r: true };
+  }
+  // ---- las hojas (encima de la ventana; nunca otra capa fija) ----
+  function diaHojaPintar(){
+    var r = document.getElementById('diaRoot'); if(!r) return;
+    var v = r.querySelector('.dia-velo'), box = v.querySelector('.dia-hoja'), pie = v.querySelector('.dia-hoja-pie'), H = DIA.hoja;
+    if(!H){ v.hidden = true; box.innerHTML = ''; pie.innerHTML = ''; return; }
+    var l = diaEncadenar(DIA.casas), h = '', p = '', foco = null;
+    var pieDos = function(ok, accion){ return '<button type="button" class="dia-b o" data-dia="hoja-no">' + diaE(diaT('Cancelar')) + '</button>' + (accion ? '<button type="button" class="dia-b r" data-dia="' + accion + '">' + diaE(diaT(ok)) + '</button>' : ''); };
+    if(H.t === 'casa'){
+      var c = l[H.i], ant = H.i > 0 ? l[H.i - 1] : null;
+      h += '<div class="dia-mut">' + diaE(diaF('Casa {i} de {t}', { i: H.i + 1, t: l.length })) + '</div><div class="dia-lbl dia-lbl-g">' + diaE(diaNombreCasa(c)) + '</div>'
+        + '<div class="dia-mut">' + (c.d ? diaE(diaDirCorta(c.d)) + ' · ' : '') + '<button type="button" class="dia-link" data-dia="cli">' + diaE(diaT('Cambiar cliente')) + '</button></div>'
+        + '<div class="dia-row2"><label><span class="dia-sl">' + diaE(diaT('Llegaste')) + '</span><input type="time" class="dia-hora' + (H.f ? ' ok' : '') + '" data-dia-h="f" value="' + diaE(H.f) + '"></label>'
+        + '<label><span class="dia-sl">' + diaE(diaT('Saliste')) + '</span><input type="time" class="dia-hora' + (H.o ? '' : ' falta') + '" data-dia-h="o" value="' + diaE(H.o) + '"></label></div>'
+        + (ant ? '<div class="dia-mut dia-mt" data-dia-pista>' + diaE(diaPista(H, ant)) + '</div>' : '')
+        + '<div class="dia-sl">' + diaE(diaT('Atajos')) + '</div><div class="dia-chips">' + diaAtajos(H).map(function(t){ return '<button type="button" class="dia-chip' + (H.o === t ? ' on' : '') + '" data-dia="atajo" data-t="' + t + '">' + diaE(diaHora12(t, true)) + '</button>'; }).join('')
+        + (diaEsHoy() ? '<button type="button" class="dia-chip" data-dia="atajo" data-t="ahora">' + diaE(diaT('Ahora')) + '</button>' : '') + '</div>'
+        + '<div class="dia-aviso" data-hoja-aviso hidden></div>'
+        + '<button type="button" class="dia-op dia-quitar" data-dia="quitar">' + diaE(diaT('No estuve en esta casa')) + '</button>';
+      p = pieDos('Listo', 'casa-ok');
+    } else if(H.t === 'buscar'){
+      h += '<div class="dia-lbl dia-lbl-g">' + diaE(diaT(H.i == null ? '¿Qué casa falta?' : '¿Qué casa es?')) + '</div>'
+        + '<label class="dia-busca"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4 4"/></svg><input type="text" data-dia-q value="' + diaE(H.q || '') + '" placeholder="' + diaE(diaT('Buscar cliente…')) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>'
+        + '<div class="dia-lista" data-dia-lista>' + diaListaHtml(H) + '</div><div class="dia-aviso" data-hoja-aviso hidden></div>';
+      p = pieDos('', '');
+    } else if(H.t === 'nuevo'){
+      h += '<div class="dia-lbl dia-lbl-g">' + diaE(diaT('Cliente nuevo')) + '</div>'
+        + '<label><span class="dia-sl">' + diaE(diaT('Nombre')) + '</span><input type="text" class="dia-in-txt" data-dia-nv="n" value="' + diaE(H.n || '') + '" autocomplete="off" autocapitalize="words"></label>'
+        + '<label><span class="dia-sl">' + diaE(diaT('Dirección')) + '</span><input type="text" class="dia-in-txt" data-dia-nv="d" value="' + diaE(H.d || '') + '" autocomplete="off" placeholder="Calle, Ciudad, Estado"></label>'
+        + '<div class="dia-aviso" data-hoja-aviso hidden></div>';
+      p = pieDos('Usar este cliente', 'nuevo-ok'); foco = '[data-dia-nv="n"]';
+    } else if(H.t === 'per'){
+      var g = DIA.gente[H.i];
+      var op = function(m, txt, extra){ return '<button type="button" class="dia-op' + (H.modo === m ? ' on' : '') + '" data-dia="modo" data-m="' + m + '" aria-pressed="' + (H.modo === m) + '"><span>' + diaE(diaT(txt)) + '</span>' + (extra || '') + '</button>'; };
+      var hora = function(m){ return H.modo === m ? '<input type="time" class="dia-hora dia-hora-ch' + (H.hora ? '' : ' falta') + '" data-dia-ph value="' + diaE(H.hora || '') + '">' : ''; };
+      h += '<div class="dia-lbl dia-lbl-g">' + diaE(g.n) + '</div>'
+        + op('todo', 'Todo el día') + op('tarde', 'Llegó más tarde') + hora('tarde') + op('antes', 'Se fue antes') + hora('antes') + op('una', 'Solo en una casa')
+        + (H.modo === 'una' ? '<div class="dia-casas">' + l.map(function(c, i){ return '<button type="button" class="dia-chip' + (H.casa === c.id ? ' on' : '') + '" data-dia="per-casa" data-c="' + diaE(c.id) + '">' + (i + 1) + ' · ' + diaE(diaNombreCasa(c)) + '</button>'; }).join('') + '</div>' : '')
+        + '<div class="dia-aviso" data-hoja-aviso hidden></div>';
+      p = pieDos('Listo', 'per-ok');
+    } else if(H.t === 'otro'){
+      h += '<div class="dia-lbl dia-lbl-g">' + diaE(diaT('Otro trabajador')) + '</div><input type="text" class="dia-in-txt" data-dia-otro value="' + diaE(H.n || '') + '" placeholder="' + diaE(diaT('Nombre del trabajador')) + '" autocomplete="off" autocorrect="off" autocapitalize="words" enterkeyhint="done">'
+        + '<div class="dia-aviso" data-hoja-aviso hidden></div>';
+      p = pieDos('Agregar', 'otro-ok'); foco = '[data-dia-otro]';
+    } else if(H.t === 'extras'){
+      var rentaEn = diaRentaEn(DIA.casas.map(function(c, i){ return i === H.i ? { extras: [] } : c; }));
+      h += '<div class="dia-mut">' + (H.i + 1) + ' · ' + diaE(diaNombreCasa(l[H.i])) + '</div><div class="dia-lbl dia-lbl-g">' + diaE(diaT('Extras del turno')) + '</div>';
+      DIA_EXTRAS.forEach(function(par){
+        var e = par[0], on = H.xs.some(function(x){ return x.e === e; }), renta = DIA_RENTAS.indexOf(e) >= 0;
+        var otraRenta = renta && !on && H.xs.some(function(x){ return DIA_RENTAS.indexOf(x.e) >= 0; });
+        var apagada = renta && !on && (rentaEn >= 0 || otraRenta);
+        var razon = !apagada ? '' : rentaEn >= 0 ? diaF('ya se cobró hoy en {c}', { c: diaNombreCasa(l[rentaEn]) }) : diaT('una renta por día');
+        h += '<button type="button" class="dia-op dia-xop' + (on ? ' on' : '') + '" data-dia="extra" data-e="' + diaE(e) + '"' + (apagada ? ' disabled' : '') + ' aria-pressed="' + on + '"><span><i class="dia-caja">' + (on ? '✓' : '') + '</i>' + diaE(diaT(par[1])) + (razon ? '<small>' + diaE(razon) + '</small>' : '') + '</span><b>$' + diaE(diaPrecio(e)) + '</b></button>';
+        if(e === 'Other' && on) h += '<label><span class="dia-sl">' + diaE(diaT('¿Qué fue ese extra?')) + '</span><input type="text" class="dia-in-txt" data-dia-eo value="' + diaE((H.xs.filter(function(x){ return x.e === 'Other'; })[0] || {}).eo || '') + '" placeholder="' + diaE(diaT('Escríbalo aquí')) + '" autocomplete="off"></label>';
+      });
+      h += '<div class="dia-aviso" data-hoja-aviso hidden></div>';
+      p = pieDos('Listo', 'extras-ok');
+    }
+    box.innerHTML = h; pie.innerHTML = p; v.hidden = false;
+    if(H.foco !== false && foco){ H.foco = false; setTimeout(function(){ try{ var el = box.querySelector(foco); if(el) el.focus(); }catch(e){} }, 60); }
+  }
+  function diaPista(H, ant){ return diaF(H.f && H.f === ant.o ? 'Llegaste a la hora que saliste de {c}.' : 'Si cambias esta hora, también cambia la salida de {c}.', { c: diaNombreCasa(ant) }); }
+  // la hoja de una casa, sin volver a pintarla (no se le quita el teclado ni la rueda de la hora a quien está escribiendo)
+  function diaHojaCasaAlDia(){
+    var r = document.getElementById('diaRoot'), H = DIA.hoja; if(!r || !H || H.t !== 'casa') return;
+    Array.prototype.forEach.call(r.querySelectorAll('.dia-hoja [data-dia="atajo"]'), function(b){ b.classList.toggle('on', b.getAttribute('data-t') === H.o); });
+    var l = diaEncadenar(DIA.casas), ant = H.i > 0 ? l[H.i - 1] : null, ps = r.querySelector('[data-dia-pista]'); if(ps && ant) ps.textContent = diaPista(H, ant);
+    var o = r.querySelector('[data-dia-h="o"]'), f = r.querySelector('[data-dia-h="f"]');
+    if(o){ if(o.value !== (H.o || '')) o.value = H.o || ''; o.classList.toggle('falta', !H.o); } if(f) f.classList.toggle('ok', !!H.f);
+  }
+  function diaHojaAviso(t){ var r = document.getElementById('diaRoot'), a = r && r.querySelector('[data-hoja-aviso]'); if(a){ a.textContent = t || ''; a.hidden = !t; if(t){ try{ a.scrollIntoView({ block: 'nearest' }); }catch(e){} } } }
+  function diaPrecio(e){ try{ return String(EXTRA_PRICES[e] || ''); }catch(x){ return ''; } }
+  // Atajos de la salida: medias horas alrededor de la hora puesta; sin hora, las tres medias horas hasta ahora (o después de llegar)
+  function diaAtajos(H){
+    var f = diaMin(H.f), o = diaMin(H.o), l = [];
+    if(o != null) l = [o - 30, o, o + 30];
+    else if(diaEsHoy()){ var d = new Date(), r = Math.round((d.getHours() * 60 + d.getMinutes()) / 30) * 30; l = [r - 60, r - 30, r]; if(f != null && r <= f) l = [f + 60, f + 90, f + 120]; }
+    else if(f != null) l = [f + 60, f + 120, f + 180];
+    return l.filter(function(m, i, a){ return m > (f == null ? -1 : f) && m >= 0 && m < 1440 && a.indexOf(m) === i; }).map(function(m){ return diaHHMM(m); });
+  }
+  // La lista para escoger casa: la bodega, las casas de Hoy de la app (las suyas y los otros trabajos activos) y Clientes
+  // (los mismos datos y el mismo buscador del selector de cliente del turno: scSugeridos, scParaBuscar, scFiltrar).
+  function diaListaDatos(q){
+    var grupos = [], bod = diaBodega();
+    var fila = function(c){ return { n: String(c.nombre || c.cliente || ''), d: String(c.direccion || ''), bod: !!c.bodega }; };
+    if(String(q || '').trim()){
+      var todos = []; try{ todos = (bod ? [bod] : []).concat(scParaBuscar()); }catch(e){}
+      var r = []; try{ r = scFiltrar(todos, q, 12); }catch(e){}
+      grupos.push({ t: 'Resultados', l: r.map(fila) });
+      return grupos;
+    }
+    if(bod) grupos.push({ t: 'Bodega', l: [fila(bod)] });
+    var s = { mios: [], activos: [] }; try{ s = scSugeridos(); }catch(e){}
+    if(s.mios.length) grupos.push({ t: 'Tus casas de hoy', l: s.mios.map(fila) });
+    if(s.activos.length) grupos.push({ t: 'Otros trabajos activos', l: s.activos.map(fila) });
+    var cs = []; try{ cs = (clientesLeer() || []).filter(function(c){ return c && (c.nombre || c.direccion); }).sort(function(a, b){ return String(a.nombre || a.direccion).localeCompare(String(b.nombre || b.direccion), 'es', { sensitivity: 'base' }); }).slice(0, 200); }catch(e){}
+    if(cs.length) grupos.push({ t: 'Clientes', l: cs.map(fila) });
+    return grupos;
+  }
+  function diaListaHtml(H){
+    var gs = diaListaDatos(H.q), h = '', k = 0; H.lista = [];
+    gs.forEach(function(g){
+      if(!g.l.length) return;
+      h += '<div class="dia-eti">' + diaE(diaT(g.t)) + '</div>';
+      g.l.forEach(function(c){ H.lista.push(c); h += '<button type="button" class="dia-fila dia-cli" data-dia="pick" data-k="' + (k++) + '"><span class="dia-t"><b>' + diaE(c.bod ? diaT('Bodega') : (c.n || diaDirCorta(c.d))) + '</b>' + ((c.n || c.bod) && c.d ? '<span>' + diaE(diaDirCorta(c.d)) + '</span>' : '') + '</span></button>'; });
+    });
+    if(!H.lista.length) h += '<div class="dia-mut dia-mt">' + diaE(diaT('Sin resultados.')) + '</div>';
+    h += '<button type="button" class="dia-sug" data-dia="nuevo">' + diaE(diaT('＋ Cliente nuevo')) + '</button>';
+    return h;
+  }
+  // La casa escogida: nueva al final (entra a la hora que salió de la anterior) o en lugar de la que se está corrigiendo
+  function diaPonerCasa(c, i){
+    var nueva = { k: '', n: c.bod ? '' : String(c.n || ''), d: String(c.d || ''), bod: !!c.bod };
+    try{ nueva.k = clienteClave({ nombre: nueva.n, direccion: nueva.d }) || ''; }catch(e){}
+    if(!nueva.bod && diaEsBodega(nueva)) nueva.bod = true;
+    var ya = DIA.casas.findIndex(function(x, j){ return j !== i && diaMismaCasa(x, nueva) && !!x.bod === !!nueva.bod; });
+    if(ya >= 0) return false;
+    if(i == null){ var x = diaCasaNueva(nueva); diaTareaPoner(x); DIA.casas.push(x); }
+    else { var v = DIA.casas[i]; v.k = nueva.k; v.n = nueva.n; v.d = nueva.d; v.bod = nueva.bod; v.tipos = []; if(!v.chips.length && !v.txt) diaTareaPoner(v); }
+    return true;
+  }
+  // ---- dictar (el mismo reconocimiento de voz de Novedades: el del aparato o el del navegador; si no hay, el micrófono del teclado) ----
+  function diaDictarParar(){
+    var o = DIA.oye; DIA.oye = null; DIA.oyeN++;
+    try{ clearTimeout(DIA.oyeT); }catch(e){}
+    try{ var S = rdnvPlugin(); if(S && o != null) S.stop().catch(function(){}); }catch(e){}
+    (DIA.oyeH || []).splice(0).forEach(function(x){ try{ x && x.remove && x.remove(); }catch(e){} });
+    if(DIA.sr){ var sr = DIA.sr; DIA.sr = null; try{ sr.onresult = null; sr.onend = null; sr.stop(); }catch(e){} }
+    return o != null;
+  }
+  function diaDictar(i){
+    if(DIA.oye === i){ diaDictarParar(); diaPintar(); return; }
+    diaDictarParar();
+    var c = DIA.casas[i]; if(!c) return;
+    var base = String(c.txt || '').trim() ? String(c.txt).trim() + ' ' : '', yo = ++DIA.oyeN;
+    var poner = function(t){ if(DIA.oyeN !== yo) return; c.txt = (base + String(t || '')).replace(/^\s+/, ''); var inp = document.querySelector('#diaRoot [data-dia-txt="' + i + '"]'); if(inp) inp.value = c.txt; };
+    var fin = function(){ if(DIA.oyeN === yo && DIA.oye === i){ diaDictarParar(); diaPintar(); } };
+    var teclado = function(){ if(DIA.oyeN !== yo) return; diaDictarParar(); diaPintar(); var inp = document.querySelector('#diaRoot [data-dia-txt="' + i + '"]'); if(inp){ inp.placeholder = diaT('Toque el micrófono del teclado y dicte.'); try{ inp.focus(); }catch(e){} } };
+    var S = null, W = null;
+    try{ S = rdnvPlugin(); }catch(e){ S = null; }
+    if(!S) W = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    if(!S && !W){ teclado(); return; }
+    DIA.oye = i; diaPintar();
+    DIA.oyeT = setTimeout(fin, 60000);
+    if(S){
+      var hs = DIA.oyeH = [];
+      (async function(){
+        try{
+          var p = await S.checkPermissions();
+          if(!p || p.speechRecognition !== 'granted') p = await S.requestPermissions();
+          if(!p || p.speechRecognition !== 'granted'){ teclado(); return; }
+          if(DIA.oyeN !== yo) return;
+          hs.push(await S.addListener('partialResults', function(x){ poner((x && x.matches && x.matches[0]) || ''); }));
+          hs.push(await S.addListener('listeningState', function(x){ if(x && x.status === 'stopped') fin(); }));
+          if(DIA.oyeN !== yo){ hs.splice(0).forEach(function(x){ try{ x.remove(); }catch(e){} }); return; }
+          var r = await S.start({ language: 'es-MX', maxResults: 1, partialResults: true, popup: false });
+          if(r && r.matches && r.matches[0]) poner(r.matches[0]);
+        }catch(e){ teclado(); }
+      })();
+      return;
+    }
+    try{
+      var sr = new W(); DIA.sr = sr;
+      sr.lang = 'es-MX'; sr.interimResults = true; sr.continuous = true; sr.maxAlternatives = 1;
+      sr.onresult = function(ev){ var t = ''; for(var j = 0; j < ev.results.length; j++) t += ev.results[j][0].transcript; poner(t.trim()); };
+      sr.onerror = function(ev){ var er = ev && ev.error; if(er !== 'no-speech' && er !== 'aborted') teclado(); };
+      sr.onend = fin;
+      sr.start();
+    }catch(e){ teclado(); }
+  }
+  // ---- lo que se escribe ----
+  function diaEscribe(e){
+    var t = e.target; if(!t || !t.hasAttribute) return; var H = DIA.hoja;
+    if(t.hasAttribute('data-dia-txt')){ var c = DIA.casas[+t.getAttribute('data-dia-txt')]; if(c) c.txt = t.value; if(DIA.aviso) diaAviso(''); return; }
+    if(!H) return;
+    if(t.hasAttribute('data-dia-q')){ H.q = t.value; var box = document.querySelector('#diaRoot [data-dia-lista]'); if(box) box.innerHTML = diaListaHtml(H); return; }
+    if(t.hasAttribute('data-dia-nv')){ H[t.getAttribute('data-dia-nv')] = t.value; return; }
+    if(t.hasAttribute('data-dia-otro')){ H.n = t.value; return; }
+    if(t.hasAttribute('data-dia-eo')){ var x = H.xs.filter(function(q){ return q.e === 'Other'; })[0]; if(x) x.eo = t.value; diaHojaAviso(''); return; }
+    diaCambia(e);
+  }
+  function diaCambia(e){
+    var t = e.target, H = DIA.hoja; if(!t || !t.hasAttribute || !H) return;
+    if(t.hasAttribute('data-dia-h')){
+      H[t.getAttribute('data-dia-h')] = t.value || '';
+      t.classList.toggle('falta', t.getAttribute('data-dia-h') === 'o' && !t.value); t.classList.toggle('ok', t.getAttribute('data-dia-h') === 'f' && !!t.value);
+      diaHojaAviso(''); diaHojaCasaAlDia();
+      return;
+    }
+    if(t.hasAttribute('data-dia-ph')){ H.hora = t.value || ''; t.classList.toggle('falta', !t.value); diaHojaAviso(''); }
+  }
+  // ---- los toques ----
+  function diaClic(e){
+    var b = e.target && e.target.closest ? e.target.closest('[data-dia]') : null; if(!b || b.disabled) return;
+    var que = b.getAttribute('data-dia'), i = b.hasAttribute('data-i') ? +b.getAttribute('data-i') : null, H = DIA.hoja, l;
+    if(que === 'hoja-no'){ if(H && H.t === 'nuevo'){ DIA.hoja = { t: 'buscar', i: H.i, q: '', vuelve: H.vuelve }; } else if(H && H.t === 'buscar' && H.vuelve){ DIA.hoja = H.vuelve; } else DIA.hoja = null; diaHojaPintar(); return; }
+    if(que === 'atras'){ if(DIA.hoja){ DIA.hoja = null; diaHojaPintar(); return; } diaDictarParar(); if(DIA.paso <= 1){ diaDecirNo(DIA.fecha); diaCerrar(); return; } DIA.paso--; DIA.aviso = ''; diaPintar(true); return; }
+    if(que === 'mano'){ diaDecirNo(DIA.fecha); diaCerrar(); return; }
+    if(que === 'sig'){ diaSiguiente(); return; }
+    if(que === 'enviar'){ diaEnviar(); return; }
+    if(que === 'casa'){ l = diaEncadenar(DIA.casas); DIA.hoja = { t: 'casa', i: i, f: l[i].f, o: l[i].o }; diaAviso(''); diaHojaPintar(); return; }
+    if(que === 'falta'){ DIA.hoja = { t: 'buscar', i: null, q: '' }; diaAviso(''); diaHojaPintar(); return; }
+    if(que === 'cli' && H && H.t === 'casa'){ DIA.hoja = { t: 'buscar', i: H.i, q: '', vuelve: H }; diaHojaPintar(); return; }
+    if(que === 'nuevo' && H){ DIA.hoja = { t: 'nuevo', i: H.i, n: '', d: '', vuelve: H.vuelve }; diaHojaPintar(); return; }
+    if(que === 'pick' && H && H.t === 'buscar'){
+      var c = (H.lista || [])[+b.getAttribute('data-k')]; if(!c) return;
+      if(!diaPonerCasa(c, H.i)){ diaHojaAviso(diaT('Esa casa ya está en la lista.')); return; }
+      diaDespuesDeCasa(H); return;
+    }
+    if(que === 'nuevo-ok' && H && H.t === 'nuevo'){
+      var n = String(H.n || '').trim(), d = String(H.d || '').trim();
+      if(!n && !d){ diaHojaAviso(diaT('Escribe el nombre o la dirección.')); return; }
+      if(!diaPonerCasa({ n: n, d: d }, H.i)){ diaHojaAviso(diaT('Esa casa ya está en la lista.')); return; }
+      try{ if(n && d && typeof clienteGuardar === 'function') clienteGuardar(n, d); }catch(x){}
+      diaDespuesDeCasa(H); return;
+    }
+    if(que === 'atajo' && H && H.t === 'casa'){ var t = b.getAttribute('data-t'); H.o = t === 'ahora' ? diaAhoraHHMM() : t; diaHojaAviso(''); diaHojaCasaAlDia(); return; }
+    if(que === 'quitar' && H && H.t === 'casa'){
+      var id = DIA.casas[H.i] && DIA.casas[H.i].id;
+      DIA.casas = diaQuitar(DIA.casas, H.i);
+      DIA.gente.forEach(function(g){ if(g.modo === 'una' && g.casa === id){ g.modo = 'todo'; g.casa = null; } });
+      DIA.hoja = null; DIA.aviso = ''; diaPintar(); return;
+    }
+    if(que === 'casa-ok' && H && H.t === 'casa'){
+      var a = diaMin(H.f), z = diaMin(H.o);
+      if(a != null && z != null && z <= a){ diaHojaAviso(diaT('La salida tiene que ser después de la llegada.')); return; }
+      DIA.casas = diaPonerSalida(diaPonerEntrada(DIA.casas, H.i, H.f), H.i, H.o);
+      DIA.hoja = null; DIA.aviso = ''; diaPintar(); return;
+    }
+    if(que === 'per'){ var g = DIA.gente[i]; if(g){ g.on = !g.on; DIA.aviso = ''; diaPintar(); } return; }
+    if(que === 'per-cam'){ var g2 = DIA.gente[i]; if(g2){ DIA.hoja = { t: 'per', i: i, modo: g2.modo || 'todo', hora: g2.t || '', casa: g2.casa }; diaAviso(''); diaHojaPintar(); } return; }
+    if(que === 'modo' && H && H.t === 'per'){ var m = b.getAttribute('data-m'); if(H.modo !== m){ H.modo = m; if(m === 'tarde' || m === 'antes'){ if(!H.hora) H.hora = ''; } } diaHojaPintar(); if(m === 'tarde' || m === 'antes') setTimeout(function(){ try{ var el = document.querySelector('#diaRoot [data-dia-ph]'); if(el && !el.value) el.focus(); }catch(x){} }, 60); return; }
+    if(que === 'per-casa' && H && H.t === 'per'){ H.casa = b.getAttribute('data-c'); diaHojaPintar(); return; }
+    if(que === 'per-ok' && H && H.t === 'per'){
+      var p = DIA.gente[H.i]; if(!p) return;
+      if((H.modo === 'tarde' || H.modo === 'antes') && !H.hora){ diaHojaAviso(diaF('{n}: falta la hora.', { n: p.n })); return; }
+      if(H.modo === 'una' && !H.casa){ diaHojaAviso(diaF('{n}: escoge la casa.', { n: p.n })); return; }
+      var prueba = { n: p.n, on: true, modo: H.modo, t: H.hora, casa: H.casa };
+      if(!diaTotales(diaPartir(DIA.casas, [prueba])).some(function(x){ return x.min > 0; })){ diaHojaAviso(diaF('{n}: con esa hora no trabajó en ninguna casa. Revísala.', { n: p.n })); return; }
+      p.modo = H.modo; p.t = (H.modo === 'tarde' || H.modo === 'antes') ? H.hora : ''; p.casa = H.modo === 'una' ? H.casa : null;
+      DIA.hoja = null; DIA.aviso = ''; diaPintar(); return;
+    }
+    if(que === 'otro'){ DIA.hoja = { t: 'otro', n: '' }; diaAviso(''); diaHojaPintar(); return; }
+    if(que === 'otro-ok' && H && H.t === 'otro'){
+      var nombres = String(H.n || '').split(/[,;\n]/).map(function(x){ return x.trim(); }).filter(Boolean);
+      if(!nombres.length){ DIA.hoja = null; diaHojaPintar(); return; }
+      nombres.forEach(function(nm){ var ya = DIA.gente.filter(function(g){ return diaNormTxt(g.n) === diaNormTxt(nm); })[0]; if(ya) ya.on = true; else DIA.gente.push({ n: nm, on: true, modo: 'todo', t: '', casa: null }); });
+      DIA.hoja = null; DIA.aviso = ''; diaPintar(); return;
+    }
+    if(que === 'chip'){ var cc = DIA.casas[i], tx = b.getAttribute('data-t'); if(cc){ var k = cc.chips.indexOf(tx); if(k >= 0) cc.chips.splice(k, 1); else cc.chips.push(tx); DIA.aviso = ''; diaPintar(); } return; }
+    if(que === 'dictar'){ diaDictar(i); return; }
+    if(que === 'extras'){ DIA.hoja = { t: 'extras', i: i, xs: (DIA.casas[i].extras || []).map(function(x){ return Object.assign({}, x); }) }; diaHojaPintar(); return; }
+    if(que === 'extra' && H && H.t === 'extras'){
+      var ex = b.getAttribute('data-e'), j = H.xs.findIndex(function(x){ return x.e === ex; });
+      if(j >= 0) H.xs.splice(j, 1); else H.xs.push({ e: ex, x: diaPrecio(ex), eo: '' });
+      diaHojaPintar(); if(ex === 'Other' && j < 0) setTimeout(function(){ try{ var el = document.querySelector('#diaRoot [data-dia-eo]'); if(el) el.focus(); }catch(x){} }, 60);
+      return;
+    }
+    if(que === 'extras-ok' && H && H.t === 'extras'){
+      if(H.xs.some(function(x){ return x.e === 'Other' && !String(x.eo || '').trim(); })){ diaHojaAviso(diaT('Escribe qué fue el extra «Otro».')); return; }
+      var orden = DIA_EXTRAS.map(function(p2){ return p2[0]; });
+      DIA.casas[H.i].extras = H.xs.slice().sort(function(x, y){ return orden.indexOf(x.e) - orden.indexOf(y.e); }).map(function(x){ return { e: x.e, x: x.x, eo: String(x.eo || '').trim() }; });
+      DIA.hoja = null; diaPintar(); return;
+    }
+  }
+  function diaDespuesDeCasa(H){
+    if(H.vuelve){ DIA.hoja = Object.assign({}, H.vuelve); DIA.aviso = ''; diaPintar(); return; }
+    // una casa nueva: se abre su hoja para poner la salida (la entrada ya es la salida de la anterior)
+    var i = DIA.casas.length - 1, l2 = diaEncadenar(DIA.casas);
+    DIA.hoja = { t: 'casa', i: i, f: l2[i].f, o: l2[i].o }; DIA.aviso = ''; diaPintar();
+    setTimeout(function(){ try{ var cu = document.querySelector('#diaRoot .dia-cuerpo'); if(cu) cu.scrollTop = cu.scrollHeight; }catch(e){} }, 0);
+  }
+  function diaSiguiente(){
+    var l = diaEncadenar(DIA.casas);
+    if(DIA.paso === 1){
+      var v = diaValidar(DIA.casas);
+      if(!v.ok){
+        var c = l[v.i] ? diaNombreCasa(l[v.i]) : '';
+        diaAviso(v.que === 'sin-casas' ? diaT('Agrega por lo menos una casa.') : v.que === 'entrada' ? diaF('Falta la hora de llegada a {c}.', { c: c }) : v.que === 'salida' ? diaF('Falta la hora de salida de {c}.', { c: c }) : diaF('En {c} la salida tiene que ser después de la llegada.', { c: c }));
+        try{ var f = document.querySelector('#diaRoot .dia-fila[data-dia="casa"][data-i="' + v.i + '"]'); if(f) f.scrollIntoView({ block: 'center' }); }catch(e){}
+        return;
+      }
+    } else if(DIA.paso === 2){
+      var ps = DIA.gente.filter(function(g){ return g.on; });
+      if(!ps.length){ diaAviso(diaT('Marca por lo menos a una persona.')); return; }
+      for(var i = 0; i < ps.length; i++){
+        var g = ps[i];
+        if((g.modo === 'tarde' || g.modo === 'antes') && !g.t){ diaAviso(diaF('{n}: falta la hora.', { n: g.n })); return; }
+        if(g.modo === 'una' && !l.some(function(c){ return c.id === g.casa; })){ diaAviso(diaF('{n}: escoge la casa.', { n: g.n })); return; }
+        if(!diaTotales(diaPartir(DIA.casas, [g])).some(function(x){ return x.min > 0; })){ diaAviso(diaF('{n}: con esa hora no trabajó en ninguna casa. Revísala.', { n: g.n })); return; }
+      }
+      var vacia = diaPartir(DIA.casas, DIA.gente).filter(function(s){ return !String(s.n || '').trim(); })[0];
+      if(vacia){ diaAviso(diaF('En {c} no quedó nadie trabajando. Revisa las horas de la gente.', { c: diaNombreCasa(l[vacia.ci]) })); return; }
+    } else if(DIA.paso === 3){
+      diaDictarParar();
+      for(var j = 0; j < l.length; j++){ if(!diaTareaTexto(DIA.casas[j])){ diaAviso(diaF('Falta qué se hizo en {c}.', { c: diaNombreCasa(l[j]) })); try{ var el = document.querySelector('#diaRoot [data-dia-txt="' + j + '"]'); if(el) el.closest('.dia-card').scrollIntoView({ block: 'center' }); }catch(e){} return; } }
+    }
+    DIA.paso = Math.min(4, DIA.paso + 1); DIA.aviso = ''; diaPintar(true);
+  }
+  // ---- ENVIAR: los turnos van a las tarjetas de SIEMPRE (como loadPayload) y de ahí al paso «Revisar y enviar» de siempre ----
+  function diaEscribirForm(turnos){
+    if(typeof shiftsContainer === 'undefined' || !shiftsContainer) return false;
+    try{ var fd = document.getElementById('l-date'); if(fd && fd.value !== DIA.fecha && !String(fd.value || '').trim()){ fd.value = DIA.fecha; fd.dispatchEvent(new Event('input', { bubbles: true })); } }catch(e){}
+    shiftsContainer.innerHTML = '';
+    turnos.forEach(function(sh){
+      addShift();
+      var c = shiftsContainer.lastElementChild;
+      c.querySelector('.s-from').value = sh.f || ''; c.querySelector('.s-to').value = sh.o || '';
+      setNames(c, sh.n || '');
+      c.querySelector('.s-task').value = sh.k || ''; c.querySelector('.s-address').value = sh.a || '';
+      var xs = sh.extras || [], b0 = c.querySelector('.s-extra-first');
+      c.querySelector('.s-extra').value = (xs[0] && xs[0].e) || '';
+      c.querySelector('.s-extra-amt').value = (xs[0] && xs[0].x != null) ? String(xs[0].x) : '';
+      var o0 = b0 && b0.querySelector('.s-extra-other'); if(o0) o0.value = (xs[0] && xs[0].eo) || '';
+      syncExtraOther(b0);
+      xs.slice(1).forEach(function(it){ var row = addExtraRow(c); if(!row) return;
+        row.querySelector('.s-extra').value = it.e || ''; row.querySelector('.s-extra-amt').value = it.x != null ? String(it.x) : '';
+        var o = row.querySelector('.s-extra-other'); if(o) o.value = it.eo || ''; syncExtraOther(row); });
+    });
+    if(!turnos.length) addShift();
+    renumberShifts();
+    try{ lGrupoDeTurnos(); }catch(e){}
+    recalcGrandTotal();
+    try{ rentaPintar(); if(rentaHay()) rentaDiaCargar(false); }catch(e){}
+    // el cliente de cada turno queda como al escogerlo en «Seleccionar cliente»: la dirección en su casilla (el selector la pinta con su
+    // nombre) y la casa anotada entre las que esta persona usa (mcVisto); la bodega no es un cliente
+    try{ turnos.forEach(function(sh){ if(sh.a && !sh.bod && typeof mcVisto === 'function') mcVisto({ nombre: sh.cn && sh.cn !== sh.a ? sh.cn : '', direccion: sh.a, telefono: '' }, 'lumi'); }); }catch(e){}
+    try{ if(window.__selectorCliente && window.__selectorCliente.refrescar) window.__selectorCliente.refrescar(); }catch(e){}
+    try{ if(typeof rdlTodo === 'function') rdlTodo(); }catch(e){}
+    try{ if(typeof saveDraft === 'function') saveDraft(); }catch(e){}
+    return true;
+  }
+  function diaEnviar(){
+    var v = diaValidar(DIA.casas); if(!v.ok){ DIA.paso = 1; diaPintar(true); diaSiguiente(); return; }
+    var l = diaEncadenar(DIA.casas), turnos = diaPartir(DIA.casas, DIA.gente).map(function(s){ return Object.assign({}, s, { bod: !!(l[s.ci] && l[s.ci].bod), cn: l[s.ci] ? String(l[s.ci].n || '') : '' }); });
+    if(!diaEscribirForm(turnos)) return;
+    diaMemGuardar(DIA.fecha, turnos);
+    diaDecirNo(DIA.fecha);
+    diaCerrar();
+    // al paso de siempre («Vista previa · Enviar al manager»), por el «Continuar» de siempre (tryNext): sus revisiones corren igual
+    setTimeout(function(){
+      try{
+        if(typeof tryNext === 'function'){ tryNext('labor'); return; }
+        var p = document.querySelector('.tab-panel[data-tab="labor"]'), d = (typeof dockDe === 'function') ? dockDe(p) : null;
+        var nx = (d && d.querySelector('[data-step-next]')) || (p && p.querySelector('[data-step-next]'));
+        if(nx) nx.click();
+      }catch(e){}
+    }, 80);
+  }
+  (function diaCssPoner(){
+    var css = 'html.dia-abierto, html.dia-abierto body{overflow:hidden !important;}'
+      + '#diaRoot{position:fixed; left:0; right:0; top:0; bottom:0; z-index:10020; background:#f3f3f4; color:#141414; font:500 15px/1.3 "Avenir Next", var(--sf, -apple-system, "SF Pro Text", Helvetica, Arial, sans-serif); -webkit-text-size-adjust:100%; overflow:hidden;}'
+      + '#diaRoot[hidden]{display:none !important;}'
+      + '#diaRoot [hidden]{display:none !important;}'
+      + '#diaRoot *{box-sizing:border-box;}'
+      + '#diaRoot .dia-in{position:absolute; left:0; right:0; top:0; bottom:0; display:flex; flex-direction:column; width:100%; max-width:560px; margin:0 auto; padding:calc(10px + env(safe-area-inset-top, 0px)) 14px calc(10px + env(safe-area-inset-bottom, 0px));}'
+      + '#diaRoot.teclado .dia-in{padding-bottom:8px;}'
+      + '#diaRoot button{-webkit-appearance:none; appearance:none; margin:0; min-height:0; min-width:0; width:auto; height:auto; border:0; border-radius:0; background:none; box-shadow:none; color:inherit; font:inherit; text-align:left; text-transform:none; letter-spacing:0; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation;}'
+      + '#diaRoot input{-webkit-appearance:none; appearance:none; margin:0; min-height:0; box-shadow:none; font:inherit; color:#141414;}'
+      + '#diaRoot label{display:block; margin:0; padding:0; font:inherit; color:inherit; text-transform:none; letter-spacing:0;}'
+      + '#diaRoot .dia-cab{flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; background:#fff; border:2px solid #d9453f; border-radius:16px; padding:6px 14px 6px 4px; margin-bottom:10px;}'
+      + '#diaRoot .dia-cab-x{flex:0 0 48px; width:48px; height:44px; display:flex; align-items:center; justify-content:center;}'
+      + '#diaRoot .dia-cab-x svg{width:24px; height:24px; fill:none; stroke:#141414; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round;}'
+      + '#diaRoot .dia-cab-t{display:flex; align-items:center; min-width:0; font-weight:800; font-size:19px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}'
+      + '#diaRoot .dia-cab-t i{flex:0 0 auto; display:inline-block; width:20px; height:22px; background:#e5322d; border-radius:5px 5px 10px 10px; margin-right:8px;}'
+      + '#diaRoot .dia-pasos{flex:0 0 auto; display:flex; gap:6px; margin:0 2px 10px;}'
+      + '#diaRoot .dia-pasos span{flex:1; height:6px; border-radius:3px; background:#d7d7dc;}'
+      + '#diaRoot .dia-pasos span.on{background:#e5322d;}'
+      + '#diaRoot .dia-cuerpo{flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain;}'
+      + '#diaRoot .dia-card{background:#fff; border:2px solid #d9453f; border-radius:18px; padding:14px 14px; margin-bottom:10px;}'
+      + '#diaRoot .dia-lbl{font-weight:700; font-size:16.5px; line-height:1.25; margin:0 0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}'
+      + '#diaRoot .dia-lbl-g{font-size:19px;}'
+      + '#diaRoot .dia-mut{color:#6b6b72; font-size:13.5px; font-weight:500;}'
+      + '#diaRoot .dia-mut.hay{color:#b45309; font-weight:700;}'
+      + '#diaRoot .dia-mb{margin-bottom:8px;} #diaRoot .dia-mt{margin-top:8px;}'
+      + '#diaRoot .dia-red{color:#e5322d; font-weight:700;}'
+      + '#diaRoot .dia-fila{display:flex; align-items:center; gap:11px; width:100%; min-height:56px; padding:10px 0; border-top:1px solid #e6e6ea;}'
+      + '#diaRoot .dia-card > .dia-mut + .dia-fila{margin-top:8px;}'
+      + '#diaRoot .dia-n{flex:0 0 30px; width:30px; height:30px; border-radius:50%; background:#e5322d; color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center;}'
+      + '#diaRoot .dia-n.no{background:#fff; border:2px solid #c9c9cf;}'
+      + '#diaRoot .dia-t{flex:1 1 auto; min-width:0; display:block;}'
+      + '#diaRoot .dia-t b{display:block; font-size:15.5px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}'
+      + '#diaRoot .dia-t span{display:block; font-size:13px; color:#555; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}'
+      + '#diaRoot .dia-t span.r{color:#b45309; font-weight:700; white-space:normal;}'
+      + '#diaRoot .dia-rev .dia-t b, #diaRoot .dia-rev .dia-t span{white-space:normal;}'
+      + '#diaRoot .dia-hr{flex:0 0 auto; font-weight:700; font-size:14.5px; text-align:right; white-space:nowrap;}'
+      + '#diaRoot .dia-hr small{display:block; font-weight:700; color:#e5322d; font-size:12.5px;}'
+      + '#diaRoot .dia-per{padding:0;} #diaRoot .dia-per-b{flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:11px; min-height:56px; padding:10px 0;}'
+      + '#diaRoot .dia-per.no .dia-t b{color:#555;}'
+      + '#diaRoot .dia-cam{flex:0 0 auto; min-height:44px; padding:0 2px 0 12px; font-weight:700; color:#e5322d; font-size:13.5px;}'
+      + '#diaRoot .dia-sug{display:block; width:100%; min-height:46px; background:#fff7e6; border:1.5px solid #e9b949; border-radius:11px; padding:10px 12px; font-size:14.5px; margin-top:8px; color:#5a4300; font-weight:700;}'
+      + '#diaRoot .dia-chips{display:flex; flex-wrap:wrap; gap:7px 6px;}'
+      + '#diaRoot .dia-chip{display:inline-flex; align-items:center; min-height:40px; border:1.5px solid #c9c9cf; background:#f4f4f6; border-radius:999px; padding:7px 13px; font-size:14.5px; font-weight:600;}'
+      + '#diaRoot .dia-chip.on{background:#e5322d; border-color:#e5322d; color:#fff;}'
+      + '#diaRoot .dia-chip.mas{border-style:dashed; color:#555; gap:5px;} #diaRoot .dia-chip.mas.oye{border-style:solid; border-color:#e5322d; color:#e5322d; background:#fdecea;}'
+      + '#diaRoot .dia-in-txt{display:block; width:100%; height:46px; background:#f4f4f6; border:1.5px solid #c9c9cf; border-radius:11px; padding:0 13px; font-size:16px; font-weight:500; margin-top:8px;}'
+      + '#diaRoot .dia-in-txt:focus, #diaRoot .dia-hora:focus, #diaRoot .dia-busca:focus-within{outline:none; border-color:#e5322d;}'
+      + '#diaRoot .dia-ext{display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-height:46px; background:#f4f4f6; border:1.5px solid #c9c9cf; border-radius:11px; padding:8px 13px; font-size:14.5px; font-weight:600; margin-top:8px;}'
+      + '#diaRoot .dia-ext > span:first-child{flex:0 0 auto; white-space:nowrap;}'
+      + '#diaRoot .dia-ext .dia-mut{min-width:0; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}'
+      + '#diaRoot .dia-tot{display:flex; justify-content:space-between; gap:10px; padding:9px 0; border-top:1px solid #e6e6ea; font-size:15px;}'
+      + '#diaRoot .dia-lbl + .dia-tot{border-top:0;} #diaRoot .dia-tot b{font-weight:700; white-space:nowrap;}'
+      + '#diaRoot .dia-aviso{flex:0 0 auto; margin:0 2px 8px; padding:9px 12px; border-radius:11px; background:#fdecea; border:1.5px solid #e5322d; color:#b91c1c; font-size:14px; font-weight:700;}'
+      + '#diaRoot .dia-hoja .dia-aviso{margin:10px 0 0;}'
+      + '#diaRoot .dia-pie{flex:0 0 auto; display:flex; gap:10px; background:#fff; border:2px solid #d9453f; border-radius:22px; padding:10px; margin-top:2px;}'
+      + '#diaRoot .dia-b{flex:1 1 0; min-width:0; min-height:50px; border-radius:11px; padding:6px 6px; text-align:center; font-weight:700; font-size:15.5px; line-height:1.15; display:flex; align-items:center; justify-content:center;}'
+      + '#diaRoot .dia-b.o{flex:.8 1 0; border:1.5px solid #c9c9cf; background:#f4f4f6; color:#141414;}'
+      + '#diaRoot .dia-b.r{flex:1.2 1 0;}'
+      + '#diaRoot .dia-b.r{background:#e5322d; color:#fff;} #diaRoot .dia-b.r:active{background:#c92823;} #diaRoot .dia-b.o:active{background:#e9e9ee;}'
+      + '#diaRoot .dia-velo{position:absolute; left:0; right:0; top:0; bottom:0; z-index:2; background:rgba(20,20,20,.45); display:flex; flex-direction:column; justify-content:flex-end;}'
+      + '#diaRoot .dia-hoja-caja{display:flex; flex-direction:column; width:100%; max-width:560px; max-height:100%; margin:0 auto; padding:calc(10px + env(safe-area-inset-top, 0px)) 14px calc(10px + env(safe-area-inset-bottom, 0px));}'
+      + '#diaRoot.teclado .dia-hoja-caja{padding-bottom:8px;}'
+      + '#diaRoot .dia-hoja{flex:0 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; background:#fff; border:2px solid #141414; border-radius:18px; padding:14px 14px; margin-bottom:10px; box-shadow:0 6px 18px rgba(0,0,0,.18);}'
+      + '#diaRoot .dia-hoja-pie{margin-top:0;}'
+      + '#diaRoot .dia-link{color:#e5322d; font-weight:700; font-size:13.5px; min-height:32px; padding:4px 0;}'
+      + '#diaRoot .dia-row2{display:flex; gap:12px;} #diaRoot .dia-row2 > label{flex:1 1 0; min-width:0;}'
+      + '#diaRoot .dia-sl{display:block; font-weight:700; font-size:14.5px; margin:10px 0 6px; color:#141414;}'
+      + '#diaRoot .dia-hora{display:block; width:100%; min-width:0; height:48px; background:#f4f4f6; border:1.5px solid #c9c9cf; border-radius:11px; padding:0 10px; font-size:16px; font-weight:600; text-align:left;}'
+      + '#diaRoot .dia-hora.ok{background:#eaf7ee; border-color:#3aa55d;} #diaRoot .dia-hora.falta{border-color:#e5322d;}'
+      + '#diaRoot .dia-hora-ch{margin-top:8px;}'
+      + '#diaRoot .dia-op{display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-height:48px; border:1.5px solid #c9c9cf; background:#f4f4f6; border-radius:11px; padding:10px 13px; font-size:15.5px; font-weight:600; margin-top:8px;}'
+      + '#diaRoot .dia-op.on{border-color:#e5322d; background:#fdecea;} #diaRoot .dia-op b{color:#e5322d; font-weight:700; white-space:nowrap;}'
+      + '#diaRoot .dia-op[disabled]{opacity:.55;} #diaRoot .dia-op small{display:block; font-size:12.5px; font-weight:600; color:#6b6b72;}'
+      + '#diaRoot .dia-op > span{min-width:0;} #diaRoot .dia-xop > span{display:block; padding-left:34px; position:relative;}'
+      + '#diaRoot .dia-caja{position:absolute; left:0; top:50%; width:24px; height:24px; margin-top:-12px; border-radius:7px; border:2px solid #c9c9cf; background:#fff; color:#fff; font-style:normal; font-weight:700; font-size:14px; display:flex; align-items:center; justify-content:center;}'
+      + '#diaRoot .dia-xop.on .dia-caja{background:#e5322d; border-color:#e5322d;}'
+      + '#diaRoot .dia-quitar{justify-content:center; color:#b91c1c; margin-top:12px;}'
+      + '#diaRoot .dia-casas{display:flex; flex-wrap:wrap; gap:7px 6px; margin-top:8px;}'
+      + '#diaRoot .dia-busca{display:flex; align-items:center; gap:8px; height:46px; background:#f4f4f6; border:1.5px solid #c9c9cf; border-radius:11px; padding:0 12px; margin-top:8px;}'
+      + '#diaRoot .dia-busca svg{flex:0 0 auto; width:17px; height:17px; fill:none; stroke:#6b6b72; stroke-width:2; stroke-linecap:round;}'
+      + '#diaRoot .dia-busca input{flex:1 1 auto; min-width:0; height:100%; border:0; background:transparent; padding:0; font-size:16px; outline:none;}'
+      + '#diaRoot .dia-eti{margin:12px 0 2px; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#6b6b72;}'
+      + '#diaRoot .dia-cli{min-height:50px; padding:8px 0;} #diaRoot .dia-eti + .dia-cli{border-top:0;}'
+      + 'html body #diaEntrada.dia-entrada{-webkit-appearance:none; appearance:none; height:auto; text-transform:none; letter-spacing:0; display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px; margin:12px 0 0; padding:8px 12px; border:1.5px solid #e9b949; border-radius:11px; background:#fff7e6; color:#5a4300; font:700 15px/1.2 "Avenir Next", var(--sf, -apple-system, Helvetica, Arial, sans-serif); box-shadow:none;}'
+      + 'html body #diaEntrada.dia-entrada[hidden]{display:none !important;}'
+      + 'html body #diaEntrada.dia-entrada svg{flex:0 0 auto; width:18px; height:18px; fill:none; stroke:#5a4300; stroke-width:2; stroke-linecap:round; stroke-linejoin:round;}';
+    try{ var st = document.createElement('style'); st.id = 'diaCss'; st.textContent = css; (document.head || document.documentElement).appendChild(st); }catch(e){}
+  })();
+  // para las pruebas y para abrirla a mano: __dia.abrir() (con lo que sepa del día) · __dia.estado()
+  window.__dia = { abrir: function(){ diaAbrir(true); }, cerrar: diaCerrar, estado: function(){ return DIA; }, armar: diaArmar, senales: diaSenales, puede: diaPuede, formVacio: diaFormVacio, alMostrar: diaAlMostrar, partir: diaPartir, totales: diaTotales, proponer: diaProponer, encadenar: diaEncadenar, escribir: diaEscribirForm, historial: diaHistorial, candidatos: diaCandidatos };
+  /*DIA:FIN*/
   window.__as = { abrir: asAbrir, hojaReal: asHojaRealHtml, cerrar: asCerrar, enviar: asEnviar, galeria: asGaleriaMostrar, galeriaQuitar: asGaleriaQuitar, hojaLabor: asHojaLaborHtml, galeriaVoz: asGalPorVoz, galeriaGrande: asGalGrandeMostrar, reporte: asReporte, confirmar: asConfirmar, cancelar: asCancelar, estado: function(){ return AS; }, medir: asMedirAqui, esMedir: asEsMedir, nivelDicho: asNivelDicho, mandarHojas: laborMandarHojas, tarjeta: asMostrarTarjeta, hablar: asHablar, frases: asFrasesCompletas, escuchar: asEscuchar, reposar: asReposar, esAdios: asEsAdios, relleno: asRelleno, nombre: asNombreDePila };
   Object.assign(window.__as, { area: asAreaActual, puerta: { toque: asPuertaToque, pintar: asPuertaPintar, abrirPanel: asPuertaAbrirPanel }, estadoPoner: asEstado, respuesta: asMostrarRespuesta, tarjeta: asMostrarTarjeta, reposar: asReposar });
   Object.assign(window.__as, { voz: lumiMacVoz, macGrande: lumiMacGrande, macChica: lumiMacChicaVolver, macTarjeta: lumiMacTarjetaTocada, macTarjetaVista: lumiMacTarjetaVista, macPausa: lumiMacPausa, macBandejaSi: lumiMacBandejaSi, macAProposito: lumiMacAPropositoMac });   // (r23) Lumi chica por voz (app de la Mac)
