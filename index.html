@@ -26246,7 +26246,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R924';
+  const APP_BUILD = '2027-01-01-R925';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -48180,12 +48180,41 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
         carta: { cuarto: A.cuarto, dueno: key } });
       A.items.push(l.fueraIt);
     }));
+    try{ mepLadosConPared(A, dentroCuarto); }catch(e){}   // (1-ene-2027)
     const ar = mepArco(poly);
     A.items.forEach(it => { it.orden = ar ? mepPosArco(ar, { x: (it.a.x + it.b.x) / 2, y: (it.a.y + it.b.y) / 2 }) : 0; });
     A.items.sort((p, q) => p.orden - q.orden);
     try{ mepParedesDeAdentro(A, poly, enCloset, ar); }catch(e){}
     A.items.forEach((it, i) => { it.n = i + 1; });
     return A;
+  }
+  // (1-ene-2027) Los lados del contorno sin pared del cuarto, por donde pasa una pared escaneada (de este cuarto o de otro): su cara de este lado.
+  function mepLadosConPared(A, dentroCuarto){
+    const poly = A.poly; if(!poly || poly.length < 3) return;
+    const cerca = (m, s, e) => { if(Math.abs(e.ux * s.ux + e.uy * s.uy) < 0.95) return false; const t = (m.x - e.a.x) * e.ux + (m.y - e.a.y) * e.uy;
+      return t >= -0.05 && t <= e.L + 0.05 && Math.abs((m.x - e.a.x) * e.uy - (m.y - e.a.y) * e.ux) <= 0.4; };
+    const hay = A.items.map(it => mepSeg(it.a, it.b)).concat((A.closets || []).reduce((l, cl) => l.concat(cl.lados.map(x => mepSeg(x.a0, x.b0))), []));
+    const muros = []; (A.enNivel || [A.room]).forEach(r => (r && !r.deleted ? (r.walls || []) : []).forEach(w => { if(w && w.start && w.end && !w._invisible) muros.push({ w, s: mepSeg(w.start, w.end) }); }));
+    const paso = 0.25, nuevos = {};
+    poly.forEach((q, i) => {
+      const e = mepSeg(q, poly[(i + 1) % poly.length]); if(e.L < 1.5) return;
+      let ini = null, mu = null; const tramos = [];
+      for(let j = 0, k = Math.floor(e.L / paso); j <= k; j++){
+        const t = Math.min(e.L, j * paso), m = mepPunto(e, t);
+        const o = hay.some(s => cerca(m, e, s)) ? null : muros.find(x => cerca(m, e, x.s));
+        if(o && ini === null){ ini = t; mu = o; }
+        if((!o || j === k) && ini !== null){ const fin = o ? t : t - paso; if(fin - ini >= 1.5) tramos.push([ini, fin, mu]); ini = null; }
+      }
+      tramos.forEach(([t0, t1, o]) => {
+        const id = String(o.w.id || o.w.identifier || ''), n = nuevos[id] = (nuevos[id] || 0) + 1;
+        const [a, b] = mepHaciaDentro(mepPunto(e, t0), mepPunto(e, t1), dentroCuarto);
+        const it = mepItem(A, { parte: 'w:' + id + ':o' + (n - 1), tipo: 'pared', a, b, largo: t1 - t0,
+          alto: +o.w.heightFt || mepAltoDelCuarto(A.room), dueno: A.key, cara: 'in', carta: { cuarto: A.cuarto, dueno: A.key } });
+        // un paso abierto (el hueco cubre casi todo el tramo) no es pared de este lado
+        const hueco = (it.aberturas || []).filter(x => x.tipo === 'opening').reduce((s, x) => s + (+(x.enPared != null ? x.enPared : x.ancho) || 0), 0);
+        if(hueco < 0.7 * (t1 - t0)) A.items.push(it);
+      });
+    });
   }
   // (1-ene-2027) LAS PAREDES DE ADENTRO. El muro en L de un baño y el pedacito que sale de la pared de arriba no tenían
   // número: «Pared del plano» solo da las paredes que van por la orilla del cuarto (mepAlCuarto tira el tramo que no va pegado
