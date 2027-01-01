@@ -21146,7 +21146,8 @@ body.tur-mgr #turVelo, body.tur-mgr #turLista{--tur-c:#106efa;}
   }
   function turExiste(sel){ return !!turNodo(sel); }
   function turDialogoAbierto(){
-    try{ const v = document.querySelector('.vh-velo'); if(v && getComputedStyle(v).display !== 'none') return true;
+    try{ const g = document.getElementById('authGate'); if(g && !g.classList.contains('done')) return true;   // (R911) la puerta está enfrente («Guarde su código», cambiar de empresa)
+      const v = document.querySelector('.vh-velo'); if(v && getComputedStyle(v).display !== 'none') return true;
       const a = document.getElementById('ajustes'); if(a && !a.hidden && getComputedStyle(a).display !== 'none') return true;
       const l = document.getElementById('turLista'); if(l && !l.hidden) return true;
       if(document.querySelector('.mpl, .mcw')) return true; }catch(e){}
@@ -26048,7 +26049,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-01-R910';
+  const APP_BUILD = '2027-01-01-R911';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -32847,7 +32848,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
           method:'PATCH', headers: Object.assign(cloudHeaders(), {'Prefer':'return=representation'}),
           body: JSON.stringify({ personal_code: nuevo }) });
         if(res.status === 409) { listo(); return errorCodigo('Ese código ya lo tiene otra persona. Escriba otro.'); }
-        if(!res.ok) throw new Error('HTTP ' + res.status);
+        if(!res.ok){
+          let t = ''; try{ t = await res.text(); }catch(z){}
+          // (R911, 1-ene-2027) fr-84: el código del perfil tiene que ser el mismo con el que entra; otro no le abriría su cuenta
+          if(/no abre la cuenta/i.test(t)){ listo(); return errorCodigo('Ese código no le abriría su cuenta: el código personal de un trabajador se queda como está.'); }
+          throw new Error('HTTP ' + res.status);
+        }
         const filas = await res.json();
         if(!filas.length) throw new Error('sin permiso');
       }
@@ -73212,6 +73218,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       }
     }catch(e){}
     try{ localStorage.removeItem('ses'); }catch(e){}
+    try{ clearCasualSes(); }catch(e){}   // (R911) y su PIN guardado, igual que «Cerrar sesión» de la puerta: cerrar es cerrar
     try{ if(typeof msgCacheBorrarTodo === 'function') msgCacheBorrarTodo(); }catch(e){}   // (R103) los mensajes guardados en el teléfono
     location.reload();
   }
@@ -82738,20 +82745,52 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // an old crew account that predates this feature - to have its own email
   // and password. Retries with a new code on the rare chance one collides.
   async function attachPersonalCode(){
-    for(let tries=0; tries<5; tries++){
-      const code = genPersonalCode();
+    // (R911, 1-ene-2027, caso Rodrigo) antes: se ponía el código de entrada y, si el del perfil fallaba (sin señal a la mitad), se
+    // probaba OTRO código; la entrada cambiaba otra vez y al final nadie sabía con qué entrar (su teléfono perdió la sesión y quedó
+    // atorado). Ahora: el mismo código hasta que el perfil lo tenga (guardado en el teléfono mientras tanto; la nube, fr-84, también lo
+    // copia sola). Uno nuevo solo si el de entrada no se pudo poner.
+    const uid = SES && SES.user_id; if(!uid) return null;
+    let pend = null; try{ const p = JSON.parse(localStorage.getItem('codigo_pendiente') || 'null'); if(p && p.uid === uid && p.code) pend = String(p.code); }catch(e){}
+    const perfilTiene = async code => {
       try{
-        await authPut('/auth/v1/user', { email: codeEmail(code), password: code }, SES.access_token);
-        const res = await authFetch('/rest/v1/profiles?id=eq.' + encodeURIComponent(SES.user_id), {
+        const r = await authFetch('/rest/v1/profiles?select=personal_code&id=eq.' + encodeURIComponent(uid) + '&limit=1', { headers: cloudHeaders() });
+        if(!r.ok) return false; const f = await r.json();
+        return !!(f && f[0] && String(f[0].personal_code || '').toUpperCase() === code);
+      }catch(e){ return false; }
+    };
+    const listo = () => { try{ localStorage.removeItem('codigo_pendiente'); }catch(e){} };
+    const sinSenal = e => !!(e && (e.name === 'AbortError' || e instanceof TypeError || /Load failed|Failed to fetch|NetworkError/i.test(String(e.message || ''))));
+    let code = pend, puesto = false;
+    if(code && await perfilTiene(code)){ listo(); return code; }   // ya quedó (la nube, fr-84, lo copió)
+    for(let tries=0; tries<5; tries++){
+      if(!code){
+        code = genPersonalCode();
+        try{ localStorage.setItem('codigo_pendiente', JSON.stringify({ uid, code })); }catch(e){}   // antes de mandarlo: si llega y se pierde la respuesta, no se pierde
+      }
+      if(!puesto){
+        try{ await authPut('/auth/v1/user', { email: codeEmail(code), password: code }, SES.access_token); puesto = true; }
+        catch(e){
+          if(/same.?password|different from the old/i.test(String(e && e.message || ''))) puesto = true;   // ya estaba puesto (la vez de antes sí llegó)
+          else {
+            if(await perfilTiene(code)){ listo(); return code; }   // sí llegó (la nube, fr-84, ya lo copió al perfil)
+            if(sinSenal(e)) return null;   // sin señal: el MISMO código se vuelve a mandar al abrir la app (no uno nuevo que cambie la entrada otra vez)
+            try{ localStorage.removeItem('codigo_pendiente'); }catch(z){}
+            code = null; continue;   // código repetido: se prueba otro
+          }
+        }
+      }
+      if(await perfilTiene(code)){ listo(); return code; }   // la nube (fr-84) ya lo copió
+      try{
+        await authFetch('/rest/v1/profiles?id=eq.' + encodeURIComponent(uid), {
           method:'PATCH', headers: Object.assign(cloudHeaders(), {'Prefer':'return=minimal'}),
           body: JSON.stringify({ personal_code: code })
         });
-        if(!res.ok) throw new Error('no se guardó el código');
-        return code;
-      }catch(e){ /* código repetido - probar con otro */ }
+      }catch(e){}
+      if(await perfilTiene(code)){ listo(); return code; }   // un PATCH que contesta bien pero no toca la fila no cuenta
     }
-    return null;
+    return null;   // se vuelve a intentar al abrir la app, con el MISMO código pendiente
   }
+
 
   // Shows the reveal screen over whatever's on screen - the auth gate for a
   // fresh join, or reopened over the main app for someone migrating in.
@@ -83215,7 +83254,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const cred = { p_join_code: ses.joinCode, p_name: ses.name, p_pin: ses.pin };
     let toca = false;
     try{ toca = (await authPost('/rest/v1/rpc/casual_subir_pendiente', cred)) === true; }catch(e){ return false; }   // sin la función (404) o sin señal: temporal
-    if(!toca) return false;
+    if(!toca) return await casualAbrirSuCuenta(ses, side);   // (R911) ¿ya subió y perdió su cuenta en este teléfono? su PIN se la abre
     const antes = SES;
     try{
       // (R855) si lo habían bajado a temporal, su cuenta de antes sigue guardada en este teléfono: vuelve esa misma (sin código personal nuevo)
@@ -83240,6 +83279,38 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }catch(e){ return false; }
   }
   window.__casualSubirACuenta = casualSubirACuenta;
+  // (R911, 1-ene-2027, caso Rodrigo) quien ya subió a trabajador y entra con su nombre y PIN (perdió la sesión de su cuenta: otro
+  // teléfono, borró la app, cerró sesión, el código nunca se guardó) caía a temporal, donde la nube ya no le deja apuntar horas
+  // (fr-78): sin salida. Ahora su PIN le abre SU cuenta: la nube (fr-84, casual_codigo_de_cuenta) da el código de entrada de su
+  // cuenta, solo si es cuadrilla activa de la misma empresa (nunca manager, nunca si el dueño lo bajó a temporal).
+  async function casualAbrirSuCuenta(ses, side){
+    if(!ses || !ses.pin || !ses.joinCode || side === 'mudanza') return false;
+    let code = '';
+    try{ code = String((await authPost('/rest/v1/rpc/casual_codigo_de_cuenta', { p_join_code: ses.joinCode, p_name: ses.name, p_pin: ses.pin })) || '').trim().toUpperCase(); }
+    catch(e){ return false; }   // sin fr-84 (404), sin señal o PIN malo: temporal como antes
+    if(!/^[A-Z0-9]{4,12}$/.test(code)) return false;
+    const antes = SES;
+    try{
+      const d = await authPost('/auth/v1/token?grant_type=password', { email: codeEmail(code), password: code });
+      if(!d || !d.access_token || !d.user || !d.user.id) throw new Error('sin token');
+      SES = { access_token: d.access_token, refresh_token: d.refresh_token, user_id: d.user.id }; saveSes();
+      const prof = await loadProfile();
+      if(!prof || !prof.company_id || prof.role === 'manager' || (prof.status && prof.status !== 'active')) throw new Error('cuenta no lista');
+      try{ rdTemporalOlvidar(); }catch(e){}   // su PIN se queda guardado (por si un día lo bajan); ya no entra solo como temporal
+      SIDE = 'restauracion'; applySide();
+    }catch(e){
+      try{ localStorage.removeItem('ses'); }catch(z){} SES = antes;   // igual que casualSubirACuenta: la sesión a medias no se queda
+      return false;
+    }
+    // ya está dentro de su cuenta (la sesión quedó guardada)
+    let enTemporal = false; try{ enTemporal = document.body.classList.contains('casual-home'); }catch(e){}
+    if(enTemporal){ try{ sessionStorage.setItem('sideOnce', 'restauracion'); }catch(e){} try{ location.reload(); }catch(e){} return true; }   // estaba en la pantalla del temporal: la app arranca limpia, derecho en su cuenta
+    // como al subir: se le enseña su código (para entrar en otro teléfono) y con «Listo» entra
+    try{ $('#authCrewCodeShow').textContent = code; gate.classList.remove('done'); showStep('authCrewCode2'); }
+    catch(e){ enterApp(); }
+    return true;
+  }
+  window.__casualAbrirSuCuenta = casualAbrirSuCuenta;
   function enterCasualHome(ses, history, side){
     casualSubirACuenta(ses, side).then(ok => { if(!ok) enterCasualHomeTemporal(ses, history, side); });
   }
@@ -83357,6 +83428,15 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }catch(e){
       msg.textContent = casualSinSenal(e) ? 'No se pudo guardar: no hay señal. Sus horas siguen escritas; toque Agregar turno otra vez.' : (e.message || 'No se pudo guardar. Revise su internet.');   // (7-dic-2026, trabajadores con PIN)
       msg.style.color = 'var(--danger)';
+      // (R911, 1-ene-2027, caso Rodrigo) ya tiene cuenta (fr-78): antes el aviso lo dejaba sin salida. Ahora se le abre su cuenta con su PIN;
+      // si no se puede, se le dice cómo entrar.
+      if(!casualSinSenal(e) && /ya tiene cuenta de trabajador/i.test(String((e && e.message) || ''))){
+        msg.textContent = 'Usted ya tiene cuenta de trabajador. Abriendo su cuenta…'; msg.style.color = '';
+        let ok = false; try{ ok = await casualAbrirSuCuenta(ses, SIDE || 'restauracion'); }catch(z){ ok = false; }
+        if(ok){ btn.disabled = false; btn.textContent = old; return; }
+        msg.textContent = 'Usted ya tiene cuenta de trabajador: sus horas van en su cuenta. Toque «Salir» y entre con su código personal (su manager lo ve en Códigos).';
+        msg.style.color = 'var(--danger)';
+      }
     }
     btn.disabled = false; btn.textContent = old;
   });
