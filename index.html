@@ -25613,7 +25613,9 @@ const LaborContinuity = (() => {
     // (1-dic-2026) Un turno que empieza antes que el turno de la noche va al día siguiente si arranca a más tardar 3 h después
     // de lo último que ya llegó al día siguiente. Se repite hasta que nada se mueva: así sigue la CADENA (Aroldo 9:30-4, 4-8, 8-10
     // del día siguiente; antes el de 8-10 se quedaba en el primer día y salía "¿Dónde estuvo?" de 10 PM a 9:30 AM).
-    const night=out.filter(p => p.start<1440 && p.end>1440);
+    // (R906, 31-dic) el que termina JUSTO a las 12:00 AM (end === 1440) también pasa la noche: «6 PM–12 AM» y luego «12 AM–4 AM» es
+    // seguido (antes el segundo se quedaba en la mañana y salía un hueco falso de 14 h). Igual que el mapa (rdmtTurnosMin, r19d).
+    const night=out.filter(p => p.start<1440 && p.end>=1440);
     for(let moved=true; moved;){
       moved=false;
       const reach=Math.max(-Infinity,...out.filter(p => p.end>=1440).map(p => p.end-1440));
@@ -26045,7 +26047,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2026-12-31-R905';
+  const APP_BUILD = '2026-12-31-R906';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -30900,6 +30902,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const clash = span ? sameDay.find(r => { const o = shiftSpan(r.clock_in, r.clock_out); return o && o.start < span.end - 1 && span.start < o.end - 1; }) : null;
     if(clash) return alert('Ese día ya tiene un turno a esa misma hora:\n\n' + fmtTime12(clash.clock_in) + ' - ' + fmtTime12(clash.clock_out)
       + (clash.work_kind === 'mudanza' ? ' (AMG)' : '') + '\n\nNadie trabaja dos turnos a la vez.');
+    // (R906, 31-dic) y contra la víspera y el día siguiente: un turno de noche (10 PM–6 AM) cubre la madrugada del otro día. Esas no
+    // las quita la base al guardar esta (ta_reemplazo_ch solo toca este día): todas cuentan
+    const vecino = span ? casualRowsFor(casualPersonKey).find(r => r.work_date !== date && r.clock_in && r.clock_out
+      && (o => !!o && o.start < span.end - 1 && span.start < o.end - 1)(shiftSpanVecino(date, r.work_date, r.clock_in, r.clock_out))) : null;
+    if(vecino) return alert('Esa hora ya está en el turno del ' + String(vecino.work_date).slice(0, 10) + ':\n\n' + fmtTime12(vecino.clock_in) + ' - ' + fmtTime12(vecino.clock_out)
+      + (vecino.work_kind === 'mudanza' ? ' (AMG)' : '') + '\n\nUn turno que pasa la medianoche cubre también las primeras horas del día siguiente. Nadie trabaja dos turnos a la vez.');
     const btn = $('#casualEntrySave'); btn.disabled = true; const old = btn.textContent;
     btn.textContent = 'Guardando…';
     try{
@@ -31170,6 +31178,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(clash) return alert('Ese día ya tiene un turno a esa misma hora:\n\n'
       + fmtTime12(clash.clock_in) + ' - ' + fmtTime12(clash.clock_out)
       + (clash.work_kind === 'mudanza' ? ' (AMG)' : '') + '\n\nNadie trabaja dos turnos a la vez.');
+    // (R906, 31-dic) misma regla que al agregar: también contra la víspera y el día siguiente (sin contar el mismo turno)
+    const vecinoF = span ? casualRowsFor(casualPersonKey).find(x => String(x.id) !== String(id) && x.work_date !== date && x.clock_in && x.clock_out
+      && (o => !!o && o.start < span.end - 1 && span.start < o.end - 1)(shiftSpanVecino(date, x.work_date, x.clock_in, x.clock_out))) : null;
+    if(vecinoF) return alert('Esa hora ya está en el turno del ' + String(vecinoF.work_date).slice(0, 10) + ':\n\n' + fmtTime12(vecinoF.clock_in) + ' - ' + fmtTime12(vecinoF.clock_out)
+      + (vecinoF.work_kind === 'mudanza' ? ' (AMG)' : '') + '\n\nUn turno que pasa la medianoche cubre también las primeras horas del día siguiente. Nadie trabaja dos turnos a la vez.');
 
     const btn = document.querySelector('[data-cfsave="' + id + '"]');
     if(btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
@@ -40286,7 +40299,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       if(result.aviso) alert(result.aviso);
       const medidas = Array.isArray(result.measurements) ? result.measurements : [];
       if(!medidas.length){ if(extra && result.sesion) medSoltarBorradorNativo(extra.llave, [result.sesion]); return; }
-      volcarRecorrido(medidas);
+      volcarRecorrido(medidas, { ventana: !!banoCocina });   // (R906, 31-dic) cámara sin la ventana: todo entra como renglón nuevo
       showTab('measurements');
       // SE GUARDA SOLO. Su pedido: "cada vez que hacen alguna medida y le dan
       // terminar, que se guarde automáticamente y aparezca en esa sección".
@@ -40353,13 +40366,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     return { base, dr: m.accion === 'dr' || m.detachReset === true || medEsDR(m.material) };
   }
   // El corte que ya tiene ese renglón en la pantalla (o null). La tarjeta de Cocina no tiene cuarto: ahí basta el nivel.
-  function medCorteDeLaVentana(seccion, nivel, cuarto, ll){
+  // (R906, 31-dic) `tocados`: los renglones que ESTA vuelta de la cámara ya creó o cambió no se vuelven a usar. Sin esto el
+  // 2.º pedazo (Countertop 8×2 y luego 5×2) pisaba al 1.º y solo quedaba el último; y el «quitar» de la ventana borraba el
+  // renglón que ella misma acababa de juntar (Vanity 3 + Vanity 4: la ventana manda Vanity 7 y «quitar Vanity»; el 7 caía en el
+  // 3 y el «quitar» volvía a encontrar ese mismo renglón y lo borraba: quedaba Vanity 4).
+  function medCorteDeLaVentana(seccion, nivel, cuarto, ll, tocados){
     const cont = CONTENEDOR_DE[seccion]; if(!cont) return null;
     for(const card of $$('.measure-card', cont)){
       const lu = medPPLugar(card);
       if(String(lu.nivel || '').toLowerCase() !== String(nivel || '').toLowerCase()) continue;
       if($('.meas-room', card) && String(lu.cuarto || '').toLowerCase() !== String(cuarto || '').toLowerCase()) continue;
       for(const cut of $$('.meas-cut', card)){
+        if(tocados && tocados.has(cut)) continue;
         const sel = $('.meas-material', cut); if(!sel) continue;
         const v = sel.value === 'Other' ? String((($('.meas-material-other', cut) || {}).value) || '').trim() : sel.value;
         if(!v) continue;
@@ -40368,21 +40386,46 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     }
     return null;
   }
-  function volcarRecorrido(medidas){
+  // (R906, 31-dic) ¿ESTA MEDIDA PUEDE VENIR DE LA VENTANA «Electrodomésticos y gabinetes»? Solo entonces cambia el renglón que el
+  // cuarto ya tenía (R580); si no, entra como renglón nuevo, igual que cualquier otro material (nada medido se pierde).
+  // La app (b53–b63) NO manda ninguna marca de «esto viene de la ventana». Lo que sí se sabe con lo que manda hoy:
+  //   - la cámara se abrió sin la ventana (app anterior a 2026-11-29-1, o sin sesión: `banoCocina` falso): todo es medida suelta;
+  //   - la ventana manda SIEMPRE la cantidad de una pieza (EA) y la acción «dr»: una pieza sin cantidad ni acción es un conteo de
+  //     la cámara normal (otro inodoro) y se agrega;
+  //   - lo de pie lineal o cuadrado sin acción (Countertop, Backsplash, gabinetes, Vanity, Mirror…) llega IGUAL de las dos: la
+  //     ventana manda el total nuevo de lo que el cuarto ya tenía (para que la página lo cambie en su renglón) y la cámara normal,
+  //     un pedazo más. Ahí se queda lo de R580 (cambia el renglón de ANTES de esta vuelta) para no cobrar doble lo que la ventana
+  //     corrige. LÍMITE: un pedazo de eso medido con la cámara normal en OTRA vuelta (otro día) todavía cambia el de antes,
+  //     hasta que la app marque lo que sale de la ventana.
+  function medPuedeSerDeLaVentana(m, ll, seccion, conVentana){
+    if(!conVentana) return false;
+    if(m.accion || m.detachReset === true || typeof m.cantidad === 'number') return true;
+    return medUnidad(ll.base, seccion) !== 'EA';
+  }
+  function volcarRecorrido(medidas, op){
     // Una tarjeta por (seccion + nivel + cuarto). Si dos medidas caen en el
     // mismo trio, van a la MISMA tarjeta: el PDF no junta tarjetas repetidas y
     // saldrian dos bloques del mismo cuarto.
     const tarjetas = new Map();
+    // (R906, 31-dic) Lo que esta vuelta ya creó o cambió (no se reusa), y si la cámara traía la ventana: `op.ventana` lo dice quien
+    // la abrió (medirRecorridoAbierto: banoCocina). Sin `op` (Recuperar lo que quedó en el teléfono): como antes, con la ventana,
+    // salvo que se sepa que la app instalada no la tiene.
+    const tocados = new Set();
+    const conVentana = (op && typeof op.ventana === 'boolean') ? op.ventana
+      : !(typeof MED_NATIVO === 'string' && /^\d{4}-\d{2}-\d{2}/.test(MED_NATIVO.trim()) && !medBanoCocinaCamara(MED_NATIVO));
     medidas.forEach(m => {
       const seccion = m.seccion || 'floor';
       const nivel = m.nivel || '';
       // (20-oct) Lo de TODO EL NIVEL va sin cuarto aunque la cámara se haya abierto desde un cuarto (igual que Scanova).
       const cuarto = m.todoNivel ? '' : (m.cuarto || '');
       // (29-nov, Tamiz R580) el renglón de la ventana que el cuarto ya tiene: se actualiza ahí, no se agrega otro
-      const ll = medLlaveVentana(m), ya = ll ? medCorteDeLaVentana(seccion, nivel, cuarto, ll) : null;
+      // (R906, 31-dic) ...solo si la medida puede venir de la ventana, y nunca uno que esta misma vuelta ya creó o cambió
+      const ll = medLlaveVentana(m);
+      const ya = ll && (m.quitar || medPuedeSerDeLaVentana(m, ll, seccion, conVentana)) ? medCorteDeLaVentana(seccion, nivel, cuarto, ll, tocados) : null;
       // (30-nov, b53) lo que estaba de antes y se desmarcó en la ventana: su renglón se va (nunca se agrega nada)
       if(m.quitar){ if(ya) mepQuitarCorte(ya.cut); return; }
       if(ya){
+        tocados.add(ya.cut);
         fillCutDims(ya.cut, m); refreshMaterialOther(ya.cut);
         if(ya.card.dataset) ya.card.dataset.deCamara = '1';
         updateCardTotal(ya.card);
@@ -40423,6 +40466,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // El primer corte ya existe (lo creo addMeasureRow): se reusa.
       const cut = entrada.usados === 0 ? $$('.meas-cut', cutsBox)[0] : addCutRow(cutsBox);
       entrada.usados++;
+      tocados.add(cut);            // (R906, 31-dic) renglón nuevo de esta vuelta: el pedazo siguiente no lo pisa
       fillCutDims(cut, m);
       refreshMaterialOther(cut);
       if(m.companion) addCompanionCut(cut, m.companion);
@@ -78076,13 +78120,25 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const start = (+m[1])*60 + (+m[2]);
     return { start, end: start + dur };
   }
+  // (R906, 31-dic) un turno de OTRO día en minutos del día `day`: el de la víspera va −1440 (lo que pasa de la medianoche cae en la
+  // madrugada de `day`) y el del día siguiente +1440. Solo la víspera y el día siguiente; otro día, o sin horas = null.
+  function shiftSpanVecino(day, workDate, from, to){
+    const a = Date.parse(String(day || '').slice(0, 10) + 'T00:00:00Z'), b = Date.parse(String(workDate || '').slice(0, 10) + 'T00:00:00Z');
+    if(!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const off = Math.round((b - a) / 86400000);
+    if(off !== -1 && off !== 1) return null;
+    const s = shiftSpan(from, to);
+    return s ? { start: s.start + off * 1440, end: s.end + off * 1440 } : null;
+  }
   function overlappingEntryFor(day, from, to){
     const span = shiftSpan(from, to);
     if(!span) return null;
+    // (R906, 31-dic) también contra la víspera y el día siguiente: el turno de noche del 30 (10 PM–6 AM) cubre la madrugada del 31
     const choca = e => {
-      if(!e || String(e.work_date || '').slice(0, 10) !== day) return false;
-      const other = shiftSpan(e.clock_in, e.clock_out);
-      if(!other) return !!e._temp;   // (R873) el día de temporal sin horas escritas: ese día ya está apuntado
+      if(!e) return false;
+      const mismo = String(e.work_date || '').slice(0, 10) === day;
+      const other = mismo ? shiftSpan(e.clock_in, e.clock_out) : shiftSpanVecino(day, e.work_date, e.clock_in, e.clock_out);
+      if(!other) return mismo && !!e._temp;   // (R873) el día de temporal sin horas escritas: ese día ya está apuntado
       // 1 minute of slack so "ends 12:00 / starts 12:00" is not an overlap
       return span.start < other.end - 1 && other.start < span.end - 1;
     };
@@ -78139,11 +78195,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const clash = overlappingEntryFor(day, from, to);
     if(clash && clash._hist){   // (R873) ya está en su historial (pagado, o de cuando era temporal): no se apunta dos veces
       const en = typeof rdEn === 'function' && rdEn(), hs = clash.clock_in && clash.clock_out ? fmtTime12(clash.clock_in) + ' - ' + fmtTime12(clash.clock_out) : '';
-      alert(en ? `That day is already in your history${clash._temp ? ' (from when you were temporary)' : ' (already paid)'}:\n\n${day}${hs ? '\n' + hs : ''}\n\nIt cannot be entered twice. If something is missing, tell your manager.`
-               : `Ese día ya está en su historial${clash._temp ? ' (de cuando era temporal)' : ' (ya pagado)'}:\n\n${day}${hs ? '\n' + hs : ''}\n\nNo se puede apuntar dos veces. Si falta algo, avísele a su manager.`);
+      const diaH = String(clash.work_date || '').slice(0, 10) || day, otroH = diaH !== day;   // (R906, 31-dic) el turno que choca puede ser de la víspera
+      alert(en ? `${otroH ? 'That time' : 'That day'} is already in your history${clash._temp ? ' (from when you were temporary)' : ' (already paid)'}:\n\n${diaH}${hs ? '\n' + hs : ''}\n\nIt cannot be entered twice. If something is missing, tell your manager.`
+               : `${otroH ? 'Esa hora' : 'Ese día'} ya está en su historial${clash._temp ? ' (de cuando era temporal)' : ' (ya pagado)'}:\n\n${diaH}${hs ? '\n' + hs : ''}\n\nNo se puede apuntar dos veces. Si falta algo, avísele a su manager.`);
       return;
     }
     if(clash){
+      // (R906, 31-dic) choca con un turno de la víspera o del día siguiente (uno que pasa la medianoche): se dice de qué día es
+      const diaC = String(clash.work_date || '').slice(0, 10);
+      if(diaC && diaC !== day){
+        alert(`Esa hora ya está en el turno del ${diaC}:\n\n${fmtTime12(clash.clock_in)} - ${fmtTime12(clash.clock_out)} (${hhmm(hoursBetween(clash.clock_in, clash.clock_out)||0)})\n\nUn turno que pasa la medianoche también cubre las primeras horas del día siguiente. No se puede trabajar dos turnos a la vez. Si el turno guardado está mal, tóquelo y use Corregir.`);
+        return;
+      }
       const same = (clash.clock_in||'').slice(0,5) === from && (clash.clock_out||'').slice(0,5) === to;
       alert(same
         ? `Ese turno ya está guardado:\n\n${day}\n${fmtTime12(clash.clock_in)} - ${fmtTime12(clash.clock_out)}\n\nNo hace falta mandarlo otra vez.`
@@ -97986,10 +98049,13 @@ function msgDocumentosHtml(adj){
 function msgDocSoloNombre(m){ try{ return (Array.isArray(m.adjuntos)?m.adjuntos:[]).some(a=>a&&a.tipo==='documento'&&a.mime==='application/pdf'&&typeof a.path==='string'&&String(m.texto).trim()==='📄 '+String(a.nombre||'').trim()); }catch(e){ return false; } }
 document.addEventListener('click',async e=>{
   const b=e.target.closest?.('[data-msg-document]');if(!b)return;e.stopPropagation();if(!b.dataset.msgDocument)return;
-  const owner=lumiLaborDocOwner();b.disabled=true;
+  // (R906, 31-dic) el temporal no tiene SES (entra con su PIN): lumiLaborDocOwner() tronaba y tocar el PDF no hacía nada. Con
+  // cuenta, igual que antes; sin cuenta, la llave del temporal (mmlOwner, la misma que usan sus fotos del chat).
+  const docDueno=()=>{try{return SES?lumiLaborDocOwner():(typeof mmlOwner==='function'?mmlOwner():'');}catch(e){return '';}};
+  const owner=docDueno();b.disabled=true;
   try{
     const url=await msgPrivateMedia.resolve(msgFotoUrl(b.dataset.msgDocument));const r=await fetch(url,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('No pude abrir el PDF.');
-    const blob=await r.blob();if(owner!==lumiLaborDocOwner())throw Error('La cuenta cambió.');
+    const blob=await r.blob();if(owner!==docDueno())throw Error('La cuenta cambió.');
     if(blob.size>16*1024*1024||new TextDecoder().decode(await blob.slice(0,5).arrayBuffer())!=='%PDF-')throw Error('El archivo no es un PDF válido.');
     const nombre=b.dataset.documentName||'Documento.pdf';
     if(msgPdfVer(blob,nombre))return;   // (R890) primero se VE adentro, como WhatsApp; Compartir vive en el visor
@@ -114214,6 +114280,7 @@ function lumiIncompleteSpeechReply(text){
       if(ghVa) await ghVa;
       if(planVa) await planVa;
       await colVa;
+      RDMT.cargadoAt = Date.now(); RDMT.cargadoCo = rdmtCo();   // (R906, 31-dic) el mapa ya leyó todo una vez: el reparto se puede rehacer entero
       return true;
     }catch(e){ return false; }
     finally{ RDMT.cargando = false; }
@@ -115053,10 +115120,10 @@ function lumiIncompleteSpeechReply(text){
       if(!jefe) return;
       const a = (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(z => z && z.tipo === 'ruta' && String(z.fecha) === hoy); if(!a) return;
       const at = Date.parse(m.created_at || '') || 0, fa = rdmtRutaFirma(Array.isArray(a.paradas) ? a.paradas : []);
-      (m.para_grupo_id ? deG(m.para_grupo_id) : m.para_user_id ? [String(m.para_user_id)] : []).forEach(u => { const y = ult.get(u); if(!y || at > y.at) ult.set(u, { at, f: fa }); });
+      (m.para_grupo_id ? deG(m.para_grupo_id) : m.para_user_id ? [String(m.para_user_id)] : []).forEach(u => { const y = ult.get(u); if(!y || at > y.at) ult.set(u, { at, f: fa, q: rdmtEsQuitada(a) }); });   // (R906, 31-dic) q: le quitaron la ruta
     });
     const nota = new Map();   // cuenta -> { tx: 'hoy' | 'antes' | 'despues', j }
-    mias.forEach(u => { const y = ult.get(u); if(y && y.f !== f) nota.set(u, { tx: 'hoy', j: -1 }); });
+    mias.forEach(u => { const y = ult.get(u); if(y && y.f !== f && !y.q) nota.set(u, { tx: 'hoy', j: -1 }); });
     // (2) las otras rutas de «Mandar las N rutas» que todavía no le llegan (salen en el orden de la lista)
     if(r.i >= 0) (RDMT.R || []).forEach((rj, j) => {
       if(j === r.i || !rj || rj.enviada || rdmtRutaFirma(rj.ws || []) === f) return;   // (r14) la ya mandada ya está en (1)
@@ -115246,12 +115313,12 @@ function lumiIncompleteSpeechReply(text){
       if(ok && !ok(m)) return;
       const at = Date.parse(m.created_at || '') || 0, y = por.get(key), at0 = y ? Math.min(y.at0, at) : at;
       const pa = Array.isArray(a.paradas) ? a.paradas : [];
-      if(!y || at > y.at) por.set(key, { key, id: String(m.id), at, at0, de: String(m.de_nombre || ''), deId: String(m.de_user_id || ''),
+      if(!y || at > y.at) por.set(key, { key, id: String(m.id), at, at0, q: rdmtEsQuitada(a), de: String(m.de_nombre || ''), deId: String(m.de_user_id || ''),   // (R906, 31-dic) q: es una QUITADA
         nombre: String(a.para_nombre || a.grupo_nombre || m.para_nombre || ''), paradas: pa,
         cambio: a.cambio && typeof a.cambio === 'object' ? a.cambio : null, antes: y ? (y.antes || []).concat(y.paradas || []) : [] });   // (D3) las paradas de las rutas de antes
       else { y.at0 = at0; y.antes = (y.antes || []).concat(pa); }
     });
-    return [...por.values()].sort((x, y) => (x.at0 - y.at0) || (x.at - y.at));
+    return [...por.values()].filter(e => !e.q).sort((x, y) => (x.at0 - y.at0) || (x.at - y.at));   // (R906, 31-dic) la más nueva es una QUITADA: ese destino ya no tiene ruta hoy
   }
   // las casas del mapa de una ruta mandada, en su orden (como rdmtRutaDeHoy: la llave, el dir_key o las claves de la casa)
   function rdmtCasasDe(ts, paradas){
@@ -116223,7 +116290,7 @@ function lumiIncompleteSpeechReply(text){
       return g ? (g.miembros || []).map(m => m && String(m.user_id || '')).filter(Boolean) : []; }catch(e){ return []; } };   // (R698)
     por.forEach((ws, id0) => (/^g:/.test(id0) ? miembrosDe(id0.slice(2)).filter(u => !jefeId || u !== jefeId || ws.some(w => w && w.va && String(w.va.user_id || '') === jefeId)) /* (R825) */ : [id0]).forEach(id => { try{ if(AP[id]){ AP[id].ps = AP[id].ps.concat(ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: 0 }))); return; }
       const p0 = pers.get(id); AP[id] = { n: String((p0 && p0.n) || ''), ps: ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: w.tipo === 'activo' ? (+w.dia || 0) : 0 })) }; }catch(e){} }));
-    if(rdmtSoyJefe()) RDMT.autoPlan = AP;   // (R674) a la nube con el plan del día: cada líder lee lo suyo (fr-66)
+    if(rdmtSoyJefe()){ RDMT.autoPlan = AP; try{ RDMT.autoRutasR = rdmtAutoRutasDe(RE); RDMT.autoRutas = [...new Set(RDMT.autoRutasR.flatMap(r => r.ids))].sort(); }catch(e){ RDMT.autoRutasR = []; RDMT.autoRutas = []; } }   // (R674) a la nube con el plan del día: cada líder lee lo suyo (fr-66); (R906, 31-dic) y con qué rutas se armó
     por.forEach((ws, id) => {
       const esG = /^g:/.test(id), key = esG ? id : 'c:' + id, deMiGrupo = x => { if(esG) return false; try{ return [x.key].concat(x.otros || []).some(k => { const o = rdmtDestObj(k); if(!o || o.t !== 'g') return false;   // (R697) la ruta de su grupo
           const g = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).find(y => y && String(y.id) === o.id); return !!g && (g.miembros || []).some(m => m && String(m.user_id || '') === id); })
@@ -117028,12 +117095,69 @@ function lumiIncompleteSpeechReply(text){
   // cuántas rutas (RDMT.nRutas) y sus colores (RDMT.colPlan / colVisto) vivían solo en este teléfono. Ahora: se leen de la nube con lo
   // demás del mapa (rdmtCargar) y, si aquí cambian, se guardan 1.5 s después (el último gana). Antes de la primera lectura no se guarda
   // nada (un teléfono recién abierto no le borra el plan a nadie). Sin fr-48 (404/400): como antes, cada teléfono con lo suyo.
-  const rdmtPlanEstado = () => ({ v: 1, hoy: String(todayStr()), nr: Math.round(+RDMT.nRutas) || 0, plan: RDMT.plan || null, cp: RDMT.colPlan || {}, cv: RDMT.colVisto || {}, auto: RDMT.autoPlan || {} });   // (R674) + lo automático
-  const rdmtPlanFirma = x => { try{ return JSON.stringify([x.hoy, x.nr, x.plan, x.cp, x.cv, x.auto || {}]); }catch(e){ return ''; } };
+  // (R906, 31-dic) EL REPARTO DEL DÍA (plan.auto: las casas automáticas y la lista «fuera» de cada trabajador; la cuadrilla lo lee con
+  // mapa_mi_ruta_auto) lo reescribía el último jefe que abría el mapa con lo que veía su teléfono, aunque viera incompleto: la ruta directa
+  // de la Oficina sin confirmar todavía (rdmtRutasVerificar va al final de la pintada) o que un manager ni puede leer (fr-16). Ahora:
+  //   1) al leer el plan, el reparto de la nube queda en la memoria (la primera pintada ya no lo cree «cambio»);
+  //   2) el reparto viaja con las rutas con que se armó (ar: los ids de los mensajes de ruta de hoy que contó);
+  //   3) este teléfono lo reescribe entero solo si ya leyó todo (el mapa, Mensajes, la ruta que sigue y la nube ya dijo de quién es cada
+  //      ruta de hoy) y cuenta TODAS las rutas que contó quien lo guardó (o sabe por qué ya no: borrada, cambiada por otra, quitada);
+  //   4) si no, manda el de la nube y solo le suma lo que de verdad sabe de más: las rutas que la nube no contó (las que este jefe acaba de
+  //      mandar) sacan sus casas de las automáticas de todos y su «fuera» entra. Lo demás del plan se guarda como siempre.
+  function rdmtAutoListo(){
+    try{
+      if(!RDMT.cargadoAt || RDMT.cargadoCo !== rdmtCo()) return false;   // el mapa todavía no termina de leer (rdmtCargar)
+      if(typeof MSG === 'undefined' || !MSG || !(MSG.cargado || MSG.fullAt)) return false;   // Mensajes todavía no llega de la nube
+      if(typeof RDMT_LO !== 'undefined' && RDMT_LO && RDMT_LO.ok == null) return false;   // la ruta que sigue de días antes (fr-57) todavía no se lee
+      if(RDMT.rutaJefeVa) return false;   // la nube está diciendo de quién son las rutas
+      const hoy = String(todayStr()), L = typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : (MSG.lista || []), J = RDMT.rutaJefe instanceof Map ? RDMT.rutaJefe : new Map();
+      return !(Array.isArray(L) ? L : []).some(m => m && m.id && !m.borrado_at && !J.has(String(m.id)) && !rdmtRutaDeJefe(m)
+        && (Array.isArray(m.adjuntos) ? m.adjuntos : []).some(z => z && z.tipo === 'ruta' && String(z.fecha) === hoy));   // una ruta de hoy sin respuesta todavía
+    }catch(e){ return false; }
+  }
+  // las rutas mandadas de hoy que contó rdmtAuto (sin la que sigue de días antes ni las automáticas) -> [{ ids, ks, at }]
+  function rdmtAutoRutasDe(RE){
+    const sg = id => { try{ return typeof RDMT_LO !== 'undefined' && RDMT_LO && RDMT_LO.sigue instanceof Map && RDMT_LO.sigue.has(String(id)); }catch(e){ return false; } };
+    return (RE || []).filter(r => r && r.enviada && !/^auto:/.test(String(r.enviada)) && Array.isArray(r.nombres) && !sg(r.id)).map(r => {
+      const ids = [...new Set([String(r.id)].concat(r.nombres.map(e => String((e && e.id) || ''))).filter(Boolean))];
+      const ks = [...new Set((r.ws || []).map(w => String((w && w.k) || '')).concat((r.paradas || []).map(p => String((p && p.k) || ''))).filter(Boolean))];
+      return { ids, ks, at: +r.at || 0 };
+    });
+  }
+  // lo que va a la nube del reparto -> { auto, ar }
+  function rdmtAutoNube(){
+    const A = RDMT.autoPlan || {}, ar = (Array.isArray(RDMT.autoRutas) ? RDMT.autoRutas : []).map(String);
+    const N = RDMT.autoNube && typeof RDMT.autoNube === 'object' ? RDMT.autoNube : null, arN = N && Array.isArray(N.ar) ? N.ar.map(String) : [];
+    let todo = false;
+    try{
+      if(rdmtAutoListo()){
+        const tengo = new Set(ar), falta = arN.filter(id => !tengo.has(id));
+        if(!falta.length) todo = true;
+        else { const L = (typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : []).concat(Array.isArray(MSG.lista) ? MSG.lista : []);
+          todo = !falta.some(id => { const m = L.find(x => x && String(x.id) === id); return !m || (!m.borrado_at && !rdmtRutaDeJefe(m)); }); }   // una que no veo o que para mí no cuenta: veo menos
+      }
+    }catch(e){ todo = false; }
+    if(todo) return { auto: A, ar: ar.slice().sort() };
+    const base = N && N.auto && typeof N.auto === 'object' ? N.auto : {};
+    const nuevas = (Array.isArray(RDMT.autoRutasR) ? RDMT.autoRutasR : []).filter(r => r && Array.isArray(r.ids) && r.ids.length && !r.ids.some(id => arN.includes(String(id))));
+    if(!nuevas.length) return { auto: base, ar: arN.slice().sort() };
+    const ks = new Set(), ats = new Set(); nuevas.forEach(r => { (r.ks || []).forEach(k => ks.add(String(k))); ats.add(+r.at || 0); });
+    const out = {};
+    Object.keys(base).forEach(id => { const x = base[id]; if(!x || typeof x !== 'object') return;
+      const y = Object.assign({}, x, { ps: (Array.isArray(x.ps) ? x.ps : []).filter(p => !(p && ks.has(String(p.k)))) });
+      if(Array.isArray(x.fuera)) y.fuera = x.fuera.map(f => Object.assign({}, f)); out[id] = y; });
+    Object.keys(A).forEach(id => { const f = (A[id] && Array.isArray(A[id].fuera) ? A[id].fuera : []).filter(y => y && ats.has(+y.at || 0)); if(!f.length) return;
+      const o = out[id] || (out[id] = { n: String(A[id].n || ''), ps: [] }), l = Array.isArray(o.fuera) ? o.fuera : (o.fuera = []);
+      f.forEach(y => { const z = l.find(q => q && q.k === y.k); if(z) z.at = Math.max(+z.at || 0, +y.at || 0); else l.push({ k: y.k, at: y.at }); });
+      l.sort((p, q) => (p.k < q.k ? -1 : p.k > q.k ? 1 : 0)); });
+    return { auto: out, ar: [...new Set(arN.concat(...nuevas.map(r => r.ids.map(String))))].sort() };
+  }
+  const rdmtPlanEstado = () => { const A = rdmtAutoNube(); return { v: 1, hoy: String(todayStr()), nr: Math.round(+RDMT.nRutas) || 0, plan: RDMT.plan || null, cp: RDMT.colPlan || {}, cv: RDMT.colVisto || {}, auto: A.auto || {}, ar: A.ar || [] }; };   // (R674) + lo automático; (R906) y con qué rutas se armó
+  const rdmtPlanFirma = x => { try{ return JSON.stringify([x.hoy, x.nr, x.plan, x.cp, x.cv, x.auto || {}, x.ar || []]); }catch(e){ return ''; } };
   async function rdmtPlanLeer(){
     if(RDMT.planOk === false && Date.now() - (RDMT.planLeidoAt || 0) < 600000) return false;
     const co = rdmtCo(), hoy = String(todayStr()); if(!co) return false;
-    if(RDMT.planCo !== co || RDMT.planHoy !== hoy){ RDMT.planCo = co; RDMT.planHoy = hoy; RDMT.planVer = 0; RDMT.planNube = false; RDMT.planOk = null; RDMT.planSucio = false; }
+    if(RDMT.planCo !== co || RDMT.planHoy !== hoy){ RDMT.planCo = co; RDMT.planHoy = hoy; RDMT.planVer = 0; RDMT.planNube = false; RDMT.planOk = null; RDMT.planSucio = false; RDMT.autoNube = null; }   // (R906, 31-dic) autoNube
     RDMT.planLeidoAt = Date.now();
     try{
       const r = await authFetch('/rest/v1/rpc/mapa_plan_leer', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ p_fecha: hoy }) });
@@ -117046,6 +117170,8 @@ function lumiIncompleteSpeechReply(text){
       if(RDMT.planGuardando || RDMT.planSucio) return false;   // hay un cambio de aquí por guardar: al guardarse, ese gana
       const p = x.plan; if(!p || p.hoy !== hoy) return false;
       RDMT.nRutas = Math.round(+p.nr) || 0; RDMT.plan = p.plan && p.plan.hoy === hoy ? p.plan : null; RDMT.colPlan = p.cp || {}; RDMT.colVisto = p.cv || {};
+      // (R906, 31-dic) el reparto de la nube también queda en la memoria: la primera pintada ya no lo cree «cambio» ni lo sube
+      RDMT.autoNube = { auto: p.auto && typeof p.auto === 'object' ? p.auto : {}, ar: Array.isArray(p.ar) ? p.ar.map(String) : [] }; RDMT.autoPlan = RDMT.autoNube.auto; RDMT.autoRutas = RDMT.autoNube.ar.slice(); RDMT.autoRutasR = [];
       RDMT.planVer = +x.version; RDMT.planNube = true; RDMT.planNr = RDMT.nRutas; RDMT.planSig = rdmtPlanFirma(rdmtPlanEstado()); RDMT.firma = '';
       return true;
     }catch(e){ return false; }
@@ -117068,6 +117194,7 @@ function lumiIncompleteSpeechReply(text){
       if(!r.ok){ clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 15000); return; }
       const x = await r.json();
       if(rdmtCo() === co && x && x.version) RDMT.planVer = +x.version;
+      if(rdmtCo() === co){ try{ RDMT.autoNube = JSON.parse(JSON.stringify({ auto: st.auto || {}, ar: st.ar || [] })); }catch(e){} }   // (R906, 31-dic) ahora la nube tiene este reparto
       RDMT.planNube = true;
       if(RDMT.planSig === firma) RDMT.planSucio = false; else { clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 1500); }
     }catch(e){ clearTimeout(RDMT.planT); RDMT.planT = setTimeout(rdmtPlanGuardar, 15000); }
@@ -118532,7 +118659,7 @@ function lumiIncompleteSpeechReply(text){
             : '<a class="rdmt-azul" href="' + esc(rdmtApple(S.w)) + '">' + rdmtSvg(RDMT_SV.nav, '#fff') + esc(rdmtT('Cómo llegar')) + '</a>')
           + '<button type="button" class="rdmt-fi-x" data-rdmt-sigx aria-label="' + esc(rdmtT('Cerrar')) + '">' + rdmtSvg(RDMT_SV.x, '#3a3d42') + '</button></div>'; }
       else if(modo !== 'armar' && RDMT.mandadaAviso && Date.now() - RDMT.mandadaAviso.at < 20000){ const M = RDMT.mandadaAviso;   // (R755) «✓ Mandada a team anibal · 2 paradas · 31 mi · 12:08 · en su chat»
-        h = '<div class="rdmt-ar-c rdmt-ar-mand"><span class="rdmt-ar-tx"><b data-no-idioma>' + esc(rdmtF('✓ Mandada a {p}', { p: M.a })) + '</b><small data-no-idioma>' + esc([rdmtF(M.n === 1 ? '{n} parada' : '{n} paradas', { n: M.n }), rdmtMi(M.mi), rdmtHora(M.at), rdmtT('en su chat')].filter(Boolean).join(' · ')) + '</small></span>'
+        h = '<div class="rdmt-ar-c rdmt-ar-mand"><span class="rdmt-ar-tx"><b data-no-idioma>' + esc(rdmtF('✓ Mandada a {p}', { p: M.a })) + '</b><small data-no-idioma>' + esc([rdmtF(M.n === 1 ? '{n} parada' : '{n} paradas', { n: M.n }), rdmtMi(M.mi), rdmtHora(M.at), rdmtT('en su chat')].filter(Boolean).join(' · ')) + '</small>' + (M.mal ? '<small class="aviso" role="status" data-no-idioma>' + esc(M.mal) + '</small>' : '') + '</span>'   /* (R906, 31-dic) */
           + '<button type="button" class="rdmt-fi-x" data-rdmt-mandx aria-label="' + esc(rdmtT('Cerrar')) + '">' + rdmtSvg(RDMT_SV.x, '#fff') + '</button></div>'; }
       else if(modo === 'armar' && !RDMT.ven) h = '<div class="rdmt-ar-c"><span class="rdmt-ar-tx"><b>' + esc(rdmtT('Ruta nueva')) + '</b><small' + (RDMT.armarAviso ? ' class="aviso" role="status"' : '') + ' data-no-idioma>' + esc(RDMT.armarAviso || L.sub || '') + '</small></span>'
         + '<button type="button" class="rdmt-fi-x" data-rdmt-armarx aria-label="' + esc(rdmtT('Salir de Armar ruta')) + '">' + rdmtSvg(RDMT_SV.x, '#3a3d42') + '</button></div>';
@@ -119396,12 +119523,15 @@ function lumiIncompleteSpeechReply(text){
       if(!k) return;
       if(ok && !ok(m)) return;
       const x = { id: m.id, at, paradas: ps, de: String(m.de_nombre || '') };
+      if(rdmtEsQuitada(a)) x.q = true;   // (R906, 31-dic) la QUITADA gana como la más nueva y abajo se borra: ese destino se queda sin ruta
       if(a.pasada) x.pasada = a.pasada;
       if(a.cambio && typeof a.cambio === 'object') x.cambio = a.cambio;   // (r14, A) lo que cambió el manager («Agregar»; r15: «Cambiar ruta»)
       if(a.modo === 'agregar' && a.pasada){ sueltas.push(Object.assign(x, { k })); return; }
       const y = out[k];
       if(!y || at > y.at) out[k] = x;
     });
+    // (R906, 31-dic) la QUITADA más nueva deja ese destino sin ruta: ni la de antes ni lo suelto que le pasaron antes de quitarla
+    Object.keys(out).forEach(k => { if(!out[k].q) return; const tq = out[k].at; for(let i = sueltas.length - 1; i >= 0; i--) if(sueltas[i].k === k && sueltas[i].at <= tq) sueltas.splice(i, 1); delete out[k]; });
     // a dónde entran los sueltos: a la ruta entera más nueva (de cualquier llave); sin ninguna, el suelto más viejo es la base
     let kN = '';
     Object.keys(out).forEach(k => { if(!kN || out[k].at > out[kN].at) kN = k; });
@@ -119583,6 +119713,7 @@ function lumiIncompleteSpeechReply(text){
     return { ps: out, ks };
   }
   function rdmtRutaCardHtml(m, a){
+    if(rdmtEsQuitada(a)) return rdmtQuitadaCardHtml(m, a);   // (R906, 31-dic) «Se quitó la ruta de hoy»
     const psT = Array.isArray(a.paradas) ? a.paradas : [], hoy = String(a.fecha) === todayStr();
     let ps = psT.filter(p => !(typeof rdmtParadaFuera === 'function' && rdmtParadaFuera(p)));   // (R744) sin el nuevo cancelado / cerrado sin nadie / borrado
     let hora = ''; try{ hora = new Date(m.created_at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }catch(e){}
@@ -119667,7 +119798,9 @@ function lumiIncompleteSpeechReply(text){
       RDMT.mandadaAviso = { a: ds.map(rdmtDestCorto).filter(Boolean).join(', '), n: ws1.length, mi: rdmtLargo(rdmtPunto(RDMT.bodega), ws1.filter(w => cliPuntoOk(w.lat, w.lng))), at: Date.now() };
       clearTimeout(RDMT.mandadaTm); RDMT.mandadaTm = setTimeout(() => { RDMT.mandadaAviso = null; RDMT.firma = ''; try{ rdmtPintar(); }catch(e){} }, 20000); }catch(e){}
       if(key === 'armar' && res.ok && typeof rdmtVenCerrarTodo === 'function' && typeof rdmtModoPoner === 'function'){ rdmtVenCerrarTodo(); rdmtModoPoner('rutas'); return; } }   // (R755) desde Armar ruta, todo mandado: la hoja se cierra, se sale de Armar y arriba se ve que se mandó
-    if(salio && /^@/.test(key) && !l.some(y => rdmtDestK(y) === key.slice(1))){ try{ await rdmtQuitarRuta(key.slice(1)); }catch(e){} RDMT.firma = ''; }   // (R680) pasada: a quien la tenía se le quita
+    if(salio && /^@/.test(key) && !l.some(y => rdmtDestK(y) === key.slice(1))){ let qo = false; try{ qo = await rdmtQuitarRuta(key.slice(1)); }catch(e){} RDMT.firma = '';   // (R680) pasada: a quien la tenía se le quita
+      // (R906, 31-dic) si no se le pudo quitar (sin señal, o la mandó otro jefe a un grupo donde usted no está), arriba se avisa: tendrían las mismas casas
+      if(!qo){ try{ const r0 = rdmtPersonaRuta(key.slice(1)), nom = r0 ? rdmtRutaNombre(r0) : ''; if(RDMT.mandadaAviso) RDMT.mandadaAviso.mal = rdmtF('A {p} no se le pudo quitar: toque su nombre y «Quitar la ruta».', { p: nom || '?' }); }catch(e){} } }
     rdmtPintar(); rdmtEncuadrarVen();
   }
 
@@ -120048,7 +120181,7 @@ function lumiIncompleteSpeechReply(text){
       const key = RDMT.pConf; RDMT.enviando = true; RDMT.pRes = null; rdmtPintar();
       Promise.resolve(rdmtQuitarRuta(key)).catch(() => false).then(ok => { RDMT.enviando = false;
         if(ok){ RDMT.pConf = ''; RDMT.rutaSel = -1; RDMT.firma = ''; if(RDMT.ven && RDMT.ven.tipo === 'persona') rdmtVenAtras(); else rdmtPintar(); }
-        else { RDMT.pRes = { ok: false }; rdmtPintar(); } }); return; }
+        else { RDMT.pRes = Object.assign({ ok: false }, RDMT.quitarMal || {}); rdmtPintar(); } }); return; }   // (R906, 31-dic) con el motivo (no_miembro: «La mandó …»)
     if((b = t.closest('[data-rdmt-sugmas]'))){ e.preventDefault(); e.stopPropagation(); if(!b.disabled && !RDMT.enviando){ RDMT.sugJuntar = ''; rdmtVenAbrir('sugmas', b.dataset.rdmtSugmas); } return; }
     if((b = t.closest('[data-rdmt-scambiar]'))){ e.preventDefault(); const i = (RDMT.RT || []).findIndex(r => r && r.key === b.dataset.rdmtScambiar); rdmtVenAtras(); if(i >= 0){ RDMT.rutaSel = i; RDMT.firma = ''; rdmtPintar(); } return; }
     if((b = t.closest('[data-rdmt-sjuntar]'))){ e.preventDefault(); if(!b.disabled){ RDMT.sugJuntar = b.dataset.rdmtSjuntar; rdmtPintar(); } return; }
@@ -121814,7 +121947,7 @@ function lumiIncompleteSpeechReply(text){
     if(RDMT.pConf === key){
       const n = (r.rem || []).length, nom = rdmtRutaNombre(r);
       return '<div class="rdmt-pq" role="alert"><b data-no-idioma>' + esc(rdmtF('¿Quitar la ruta de {p}?', { p: nom })) + '</b><p>' + esc(rdmtF(n === 1 ? 'Su {n} casa queda sin mandar para dársela a otro.' : 'Sus {n} casas quedan sin mandar para dárselas a otro.', { n })) + '</p>'
-        + (RDMT.pRes && !RDMT.pRes.ok ? '<p class="rdmt-rcard-mal">' + esc(rdmtT('No se pudo quitar. Revise su internet y vuelva a intentar.')) + '</p>' : '')
+        + (RDMT.pRes && !RDMT.pRes.ok ? '<p class="rdmt-rcard-mal" data-no-idioma>' + esc(RDMT.pRes.motivo === 'no_miembro' ? rdmtF('La mandó {p} y usted no está en ese grupo de Mensajes: no se pudo quitar.', { p: rdmtCorto(RDMT.pRes.de) || '?' }) : rdmtT('No se pudo quitar. Revise su internet y vuelva a intentar.')) + '</p>' : '')   /* (R906, 31-dic) */
         + '<div class="rdmt-pq-b"><button type="button" class="rdmt-gris" data-rdmt-pno' + (RDMT.enviando ? ' disabled' : '') + '>' + esc(rdmtT('Cancelar')) + '</button><button type="button" class="rdmt-rojo" data-rdmt-psi' + (RDMT.enviando ? ' disabled' : '') + '>'
         + esc(rdmtT(RDMT.enviando ? 'Quitando…' : 'Quitar')) + '</button></div></div>';
     }
@@ -121829,22 +121962,88 @@ function lumiIncompleteSpeechReply(text){
   // (R680) «QUITAR LA RUTA»: los mensajes de ruta de HOY que yo le mandé a esa persona (o grupo) se borran como «Eliminar» de Mensajes y
   // le llega «Se quitó tu ruta de hoy.»; en el plan del día (fr-48, en la nube) la ruta queda quitada (si después se le manda otra, esa sí
   // cuenta) y sus casas ya no regresan solas a nadie (sinAuto): quedan sin mandar. -> true si se quitó
+  // (R906, 31-dic) LA RUTA QUE MANDÓ OTRO JEFE, O LA QUE SIGUE DE DÍAS ANTES. Antes solo se borraba lo mío de hoy, pero igual se daba por
+  // quitada: en los mapas de los jefes desaparecía y la cuadrilla la seguía teniendo (sin aviso); con «Pasar», dos personas con las mismas
+  // casas; y la que sigue de ayer (rdmtLoMsgs le pone la fecha de hoy) BORRABA el mensaje de ayer y revivía una más vieja. Ahora, si debajo
+  // de lo mío queda una ruta que no puedo borrar (de otro jefe, o la de días antes que volvería a «seguir»), sale un mensaje de ruta MÍO al mismo destino, sin casas y marcado
+  // «quitada»: es la ruta más nueva en todos los teléfonos (como «Cambiar ruta»), la cuadrilla se queda sin esa ruta y le llega la tarjeta
+  // «Se quitó la ruta de hoy». Nada se borra. La Oficina sí la puede mandar a un grupo (fr-44: un solo adjunto de tipo ruta). Si no sale
+  // (sin señal, o usted no está en ese grupo), la ruta NO se da por quitada y se avisa. La mía de hoy sin nada debajo: igual que antes.
+  Object.assign(IDI_DICC, { "Se quitó la ruta de hoy": "Today's route was removed", "La quitó {p} · sus casas quedan sin ruta": "Removed by {p} · its houses have no route",
+    "Sus casas quedan sin ruta": "Its houses have no route", "La mandó {p} y usted no está en ese grupo de Mensajes: no se pudo quitar.": "Sent by {p}, and you are not in that Messages group: it could not be removed.",
+    "A {p} no se le pudo quitar: toque su nombre y «Quitar la ruta».": "It could not be removed from {p}: tap their name and «Remove the route»." });
+  function rdmtEsQuitada(a){ return !!(a && a.tipo === 'ruta' && a.quitada); }
+  // (R906) la quitada más nueva de hoy de cada destino -> Map(destino -> hora); y si una ruta queda tapada por ella (para quien busca «la
+  // ruta más nueva con casas» y salta las vacías: la de antes no debe volver)
+  function rdmtQuitadasMapa(lista){
+    const M = new Map(); let hoy = ''; try{ hoy = String(todayStr()); }catch(e){ return M; }
+    (Array.isArray(lista) ? lista : []).forEach(x => { if(!x || x.borrado_at) return; const a = (Array.isArray(x.adjuntos) ? x.adjuntos : []).find(z => rdmtEsQuitada(z) && String(z.fecha) === hoy); if(!a) return;
+      const k = rdmtDestDeMsg(x), t = Date.parse(x.created_at || '') || 0; if(k && t > (M.get(k) || 0)) M.set(k, t); });
+    return M;
+  }
+  function rdmtTapadaPor(M, m){
+    try{ if(!M || !M.size || !m || (Array.isArray(m.adjuntos) && m.adjuntos.some(rdmtEsQuitada))) return false;
+      const t = M.get(rdmtDestDeMsg(m)); return !!t && t >= (Date.parse(m.created_at || '') || 0); }catch(e){ return false; }
+  }
+  // (R906) la tarjeta en el chat: cabecera gris, «Se quitó la ruta de hoy» y quién la quitó (sin paradas ni botones)
+  function rdmtQuitadaCardHtml(m, a){
+    let hora = ''; try{ hora = new Date(m.created_at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }catch(e){}
+    let mia = false; try{ mia = typeof msgMio === 'function' && !!msgMio(m); }catch(e){}
+    const q = a && a.quitada && typeof a.quitada === 'object' ? a.quitada : {}, de = rdmtCorto(q.de || m.de_nombre || ''), hoy = String(a.fecha) === todayStr();
+    return '<div class="rdmt-rc rdmt-rc-quitada' + (mia ? ' mia' : '') + '" data-msg-id="' + esc(m.id || '') + '"><div class="rdmt-rc-cab" style="background:#5f646b">' + rdmtSvg(RDMT_SV7.menos, '#fff')
+      + '<b>' + esc(hoy ? rdmtT('RUTA DE HOY') : rdmtF('RUTA DEL {f}', { f: String(a.fecha || '').slice(5).replace('-', '/') })) + '</b><small>' + esc(hora) + '</small></div>'
+      + '<p class="rdmt-pa-t" data-no-idioma>' + esc(rdmtT('Se quitó la ruta de hoy')) + '</p>'
+      + '<p class="rdmt-pa-s" data-no-idioma style="padding-bottom:12px">' + esc(de ? rdmtF('La quitó {p} · sus casas quedan sin ruta', { p: de }) : rdmtT('Sus casas quedan sin ruta')) + '</p></div>';
+  }
+  // (R906) manda la QUITADA a un destino (k = g:<grupo> | c:<cuenta> | t:<temporal>). Confirma que de verdad se guardó (la nube regresa la
+  // fila con su id, la marca y el mismo destino). Sin señal no se manda (no se queda en la cola para salir después). -> { ok, id, motivo }
+  async function rdmtRutaQuitadaMandar(k, r){
+    const o = rdmtDestObj(k); if(!o) return { ok: false, motivo: 'sin_destino' };
+    try{ if(typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return { ok: false, motivo: 'red' }; }catch(e){}
+    const col = o.t === 'g' ? 'para_grupo_id' : o.t === 'c' ? 'para_user_id' : 'para_casual_id';
+    const e0 = r && Array.isArray(r.nombres) ? r.nombres.find(y => y && y.key === k) : null, nom = String((e0 && e0.nombre) || (r && r.key === k ? r.nombre : '') || '');
+    const adj = { tipo: 'ruta', v: 1, fecha: String(todayStr()), grupo_id: o.t === 'g' ? o.id : '', grupo_nombre: o.t === 'g' ? (nom || rdmtGrupoNombreMsg(o.id)) : '', paradas: [],
+      quitada: { de: rdmtMiNombre(), at: new Date().toISOString(), base: String((r && r.id) || ''), n: ((r && r.ws) || []).length } };
+    if(o.t !== 'g' && nom) adj.para_nombre = nom;
+    try{
+      const fila = await msgEnviar(rdmtT('Se quitó tu ruta de hoy.'), { para: k, adjuntos: [adj], __deCola: true });   // (R906, revisión Lupa) sin la cola: si falla, truena y la ruta NO se da por quitada
+      const a = fila && fila.id && (Array.isArray(fila.adjuntos) ? fila.adjuntos : []).find(rdmtEsQuitada);
+      if(!a || String(fila[col] || '') !== o.id) return { ok: false, motivo: 'no_guardo' };
+      try{ if(Array.isArray(MSG.lista) && !MSG.lista.some(m => m && m.id === fila.id)) MSG.lista.unshift(fila); }catch(e){}
+      return { ok: true, id: fila.id };
+    }catch(e){ return { ok: false, motivo: e && e.noMiembro ? 'no_miembro' : 'red' }; }
+  }
   async function rdmtQuitarRuta(key){
     const r = rdmtPersonaRuta(key); if(!r) return false;
+    RDMT.quitarMal = null;
     const ks = [r.key].concat(r.otros || []), hoy = String(todayStr());
     let yo = ''; try{ yo = String(SES.user_id || ''); }catch(e){}
     if(!/^auto:/.test(String(r.enviada || ''))){
-      const lista = typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : (MSG.lista || []);
-      const ms = (Array.isArray(lista) ? lista : []).filter(m => m && !m.borrado_at && yo && String(m.de_user_id || '') === yo && ks.includes(rdmtDestDeMsg(m))
-        && (Array.isArray(m.adjuntos) ? m.adjuntos : []).some(z => z && z.tipo === 'ruta' && String(z.fecha) === hoy));
-      for(const m of ms){
-        const at = new Date().toISOString();
-        try{ const x = await authFetch('/rest/v1/mensajes?id=eq.' + encodeURIComponent(m.id), { method: 'PATCH', headers: cloudHeaders(), body: JSON.stringify({ borrado_at: at, texto: '', adjuntos: [] }) });
-          if(!x.ok) return false; }catch(e){ return false; }
-        m.borrado_at = at; m.texto = ''; m.adjuntos = [];
-        try{ const y = (MSG.lista || []).find(z => z && z.id === m.id); if(y && y !== m) Object.assign(y, { borrado_at: at, texto: '', adjuntos: [] }); }catch(e){}
+      const lista = typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : (MSG.lista || []), L = Array.isArray(lista) ? lista : [];
+      const d0 = Date.parse(hoy + 'T00:00:00') || 0, rutaHoy = m => (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(z => z && z.tipo === 'ruta' && String(z.fecha) === hoy) || null;
+      const sigue = m => { try{ return (typeof RDMT_LO !== 'undefined' && RDMT_LO.sigue instanceof Map && RDMT_LO.sigue.has(String(m.id))) || !!(rutaHoy(m) || {}).sigue; }catch(e){ return false; } };
+      const miaHoy = m => !!yo && String(m.de_user_id || '') === yo && !sigue(m) && (Date.parse(m.created_at || '') || 0) >= d0;   // (R906) nunca un mensaje de otro día
+      const noJefe = m => { try{ return RDMT.rutaJefe instanceof Map && RDMT.rutaJefe.get(String(m.id)) === false; }catch(e){ return false; } };
+      // la ruta de días antes de ese destino (ruta_ultimas, fr-71) que volvería a «seguir» hoy si borro la mía
+      const vieja = k => { try{ return (typeof RDMT_LO !== 'undefined' && RDMT_LO && Array.isArray(RDMT_LO.ultimas) ? RDMT_LO.ultimas : []).some(u => u && u.ruta && Array.isArray(u.ruta.paradas) && u.ruta.paradas.length
+        && !u.ruta.quitada && rdmtDestDeMsg({ para_grupo_id: u.para_grupo_id || null, para_user_id: u.para_user_id || null }) === k); }catch(e){ return false; } };
+      for(const k of ks){
+        const de = L.filter(m => m && m.id && !m.borrado_at && rdmtDestDeMsg(m) === k && rutaHoy(m));
+        const ms = de.filter(miaHoy), otras = de.filter(m => !miaHoy(m) && !noJefe(m)).sort((x, y) => (Date.parse(y.created_at || '') || 0) - (Date.parse(x.created_at || '') || 0));
+        if(otras.length ? !rdmtEsQuitada(rutaHoy(otras[0])) : (ms.length > 0 && vieja(k))){   // (R906) debajo queda una ruta que no puedo borrar (o volvería la de días antes): sale la QUITADA
+          const x = await rdmtRutaQuitadaMandar(k, r);
+          if(!x.ok){ RDMT.quitarMal = { motivo: x.motivo || 'red', de: String(r.de || '') }; return false; }
+          continue;
+        }
+        for(const m of ms){
+          const at = new Date().toISOString();
+          try{ const x = await authFetch('/rest/v1/mensajes?id=eq.' + encodeURIComponent(m.id), { method: 'PATCH', headers: cloudHeaders(), body: JSON.stringify({ borrado_at: at, texto: '', adjuntos: [] }) });
+            if(!x.ok) return false; }catch(e){ return false; }
+          m.borrado_at = at; m.texto = ''; m.adjuntos = [];
+          try{ const y = (MSG.lista || []).find(z => z && z.id === m.id); if(y && y !== m) Object.assign(y, { borrado_at: at, texto: '', adjuntos: [] }); }catch(e){}
+        }
+        if(ms.length){ try{ await msgEnviar(rdmtT('Se quitó tu ruta de hoy.'), { para: k }); }catch(e){} }
       }
-      if(ms.length) for(const k of ks){ try{ await msgEnviar(rdmtT('Se quitó tu ruta de hoy.'), { para: k }); }catch(e){} }
     }
     const P = RDMT.plan || (RDMT.plan = { hoy, n: 0, b: '', rutas: [] }), Q = P.quitadas || (P.quitadas = {}), S = P.sinAuto || (P.sinAuto = {}), at = Date.now();
     ks.forEach(k => { Q[k] = at; }); (r.ws || []).forEach(w => { if(w && w.k) S[w.k] = 1; });
@@ -129056,6 +129255,21 @@ function lumiIncompleteSpeechReply(text){
     MSG.fullAt = Date.now(); MSG.fullDueno = MSG.dueno; MSG.ultAt = msgUltimoAt((MSG.lista || []).concat(MSG.mapaExtra || []));
     return true;
   }
+  // (R906, 31-dic) LO DEL DUEÑO, APARTE (lo usa msgCargarTodo). Con fr-73 la nube le entrega al dueño TODO lo de la compañía y los
+  // 400 más nuevos se llenaban de pláticas entre la cuadrilla (que la app tira): sus directos sin leer se salían de la ventana y el
+  // globito quedaba en 0. Aquí se pide lo que es de él — lo que manda, lo que le mandan, lo de todo el equipo y lo de los grupos
+  // donde es miembro (lo mismo que cualquier otro perfil recibe de la nube, fr-16), los 400 más nuevos — y además sus directos
+  // sin leer aunque sean viejos. Si la nube falla, truena igual que la lista grande: no se cambia nada de lo de antes (R103).
+  async function msgDuenoLoSuyo(){
+    const id = /^[0-9a-f-]{36}$/i, yo = String((SES && SES.user_id) || ''); if(!id.test(yo)) return [];
+    const gs = (MSG.grupos || []).filter(g => g && id.test(String(g.id || '')) && msgSoyDelGrupo(g)).map(g => g.id);
+    const pedir = async q => { const r = await authFetch('/rest/v1/mensajes?select=*&' + q, { headers: cloudHeaders() });
+      if(!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if(!Array.isArray(j)) throw new Error('no-list'); return j; };
+    const [suyos, sinLeer] = await Promise.all([
+      pedir('or=(de_user_id.eq.' + yo + ',para_user_id.eq.' + yo + ',para_todos.is.true' + (gs.length ? ',para_grupo_id.in.(' + gs.join(',') + ')' : '') + ')&order=created_at.desc&limit=400'),
+      pedir('para_user_id=eq.' + yo + '&leido_at=is.null&borrado_at=is.null&order=created_at.desc&limit=200')]);
+    return suyos.concat(sinLeer);
+  }
   async function msgCargarTodo(){
     // (R103, revisión) si la nube falla, NADA cambia: ni la lista pintada ni lo guardado en el teléfono (antes un error dejaba la
     // lista vacía y se guardaba vacía encima de la buena). Y si otra persona entró mientras se esperaba, lo que llegó no se usa.
@@ -129065,6 +129279,11 @@ function lumiIncompleteSpeechReply(text){
     if(!res0.ok) throw new Error('HTTP ' + res0.status);
     const res = { ok: true, json: async () => { const j = await res0.json(); if(!Array.isArray(j)) throw new Error('no-list'); otro(); return j; } };
     const crudos = res.ok ? await res.json() : [];
+    // (R906, 31-dic) el dueño: además de los 400 de la compañía, lo suyo (msgDuenoLoSuyo), sin repetir y del más nuevo al más viejo.
+    // Para los demás perfiles msgSoyElDueno es falso: la misma lectura de siempre.
+    if(msgSoyElDueno()){ const extra = await msgDuenoLoSuyo(); otro(); const ya = new Set(crudos.map(m => m && m.id));
+      for(const m of extra) if(m && m.id && !ya.has(m.id)){ ya.add(m.id); crudos.push(m); }
+      crudos.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))); }
     MSG.lista = crudos.filter(msgMeToca);
     try{ colaMezclar(); colaCargar(); }catch(e){}   // (3-dic) la cola sin señal
     // (fr-44, 1-dic) EL ASISTENTE CON EL MAPA: las rutas que el dueño mandó DIRECTO a cada persona (y los trabajos y avisos de ruta) no
@@ -130453,8 +130672,8 @@ function lumiIncompleteSpeechReply(text){
   // no cuenta, y las casas que me pasaron hoy se agregan al final
   function rcxMiRutaMsg(){
     try{ const hoy = rcxHoy(), grp = /^g:/.test(String(MSG.con || '')) ? MSG.con : ''; let mejor = null; const pas = [];
-      const L = typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : (MSG.lista || []);
-      for(const m of L){ if(!m || m.borrado_at) continue; const a = rcxAdj(m, 'ruta'); if(!a || String(a.fecha || '') !== hoy || !Array.isArray(a.paradas) || !a.paradas.length) continue;
+      const L = typeof rdmtMsgsMapa === 'function' ? rdmtMsgsMapa() : (MSG.lista || []), TQ = rdmtQuitadasMapa(L);   // (R906, 31-dic) la que tapa una QUITADA más nueva no cuenta
+      for(const m of L){ if(!m || m.borrado_at || rdmtTapadaPor(TQ, m)) continue; const a = rcxAdj(m, 'ruta'); if(!a || String(a.fecha || '') !== hoy || !Array.isArray(a.paradas) || !a.paradas.length) continue;
         const mio = MSG.yo && msgKeyDe(m) === MSG.yo; if(mio && !m.para_grupo_id) continue;   // la que yo mandé a una persona (pasada)
         if(!(mio || (typeof msgEsParaMi === 'function' && msgEsParaMi(m)))) continue;
         if(!mio && !a.pasada && m.para_grupo_id && typeof rdmtRutaEsMia === 'function' && !rdmtRutaEsMia(String(m.para_grupo_id))) continue;   // (R709) un grupo que no es mío
@@ -132904,9 +133123,9 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
   const k10SoyJefe = g => { try{ return typeof rdgeSoyJefe === 'function' ? rdgeSoyJefe(g) : (!msgEsCasual() && (g.creado_por === SES.user_id || msgSoyOficina())); }catch(e){ return false; } };
   // ---------- Info del grupo como WhatsApp (sobre el panel de siempre: lo de siempre se queda y se acomoda) ----------
   function k10RutaHoy(g){
-    try{ const hoy = todayStr(); let mejor = null;
+    try{ const hoy = todayStr(); let mejor = null; const TQ = rdmtQuitadasMapa(MSG.lista);   // (R906, 31-dic) la que tapa una QUITADA más nueva no cuenta
       for(const m of MSG.lista){ if(!m || m.borrado_at) continue; const a = (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(x => x && x.tipo === 'ruta' && String(x.fecha || '') === hoy && Array.isArray(x.paradas) && x.paradas.length);
-        if(a && (m.para_grupo_id === g.id || String(a.grupo_id || '') === String(g.id)) && (!mejor || String(m.created_at) > String(mejor.created_at))) mejor = m; }
+        if(a && (m.para_grupo_id === g.id || String(a.grupo_id || '') === String(g.id)) && !rdmtTapadaPor(TQ, m) && (!mejor || String(m.created_at) > String(mejor.created_at))) mejor = m; }
       return mejor; }catch(e){ return null; }
   }
   function k10Info(pnl, g){
@@ -133752,6 +133971,10 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
       return { id: cid, cuenta: a && a.saldo != null ? a.saldo : null };
     }catch(e){ return null; }
   }
+  // (R906, 31-dic) el adelanto de su ficha de temporal que la hoja de SU CUENTA tiene que restar (0 = nada que restar)
+  function msgCajaFavorTemp(c){
+    return (c && c.tipo === 'c' && c.m && c.m.peticion === 'pago' && c.deTemp && !c.deTemp.id && c.deTemp.favor > 0.005) ? Math.round(c.deTemp.favor * 100) / 100 : 0;
+  }
   function msgCajaAbrir(m, op){
     const root = MSG.root; if(!root || !m || !msgSoyOficina() || !msgPetCiclo() || !msgPetDinero(m)) return false;
     const con = msgKeyDe(m); if(!/^[ct]:/.test(con)) return false;
@@ -133771,7 +133994,10 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
       c.s = r.s; c.ya = r.ya; c.yaNo = !!r.yaNo; c.debe = r.s.balance; c.huella = r.huella;
       if(!c.tocada && msgCajaAMedias(c, fl.h, r)){ c.tocada = 'medio'; c.ya = null; }   // (rev. 3) quedó a medias: no se ve como hecho
       if(!c.tocada && fl.h && r.huella !== fl.h) c.tocada = 'duda';   // (rev. 2) después de una falla dudosa su saldo cambió: algo quedó
-      if(!c.tocado && !c.monto){ const v = m.peticion === 'pago' ? (c.debe != null && c.debe > 0.005 ? c.debe : m.monto) : m.monto; c.monto = msgCajaMontoTxt(v); }
+      // (R906, 31-dic) si va adelantado en su ficha de temporal, la cantidad ya escrita es lo de su cuenta MENOS ese adelanto (antes traía la
+      // cuenta entera y solo decía «réstelo»: se pagaba de más). Si el adelanto lo cubre todo, la casilla queda vacía.
+      if(!c.tocado && !c.monto){ const fv = msgCajaFavorTemp(c), neto = (fv > 0.005 && c.debe != null) ? Math.round((c.debe - fv) * 100) / 100 : null;
+        const v = m.peticion === 'pago' ? (neto != null ? (neto > 0.005 ? neto : null) : (c.debe != null && c.debe > 0.005 ? c.debe : m.monto)) : m.monto; c.monto = msgCajaMontoTxt(v); }
       // escribió que ya le mandó, la petición ya dice Enviado y el dinero ya está anotado: no hay nada que preguntar, se manda y ya
       if(c.modo === 'frase' && c.ya && m.estado === 'enviada'){ msgCajaCerrar(); const no = msgCajaSoloMandar(c); if(no) msgCajaAvisoFuera(no); return; }
       msgCajaPintar();
@@ -133812,6 +134038,24 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
                                : (en ? 'No open days: it is recorded as a payment.' : 'No tiene días abiertos: se anota como pago.'));
     else if(crew) out.push(resto > 0.005 ? (en ? 'His hours stay open.' : 'Sus horas siguen abiertas.') : (en ? 'Closes his hours.' : 'Cierra sus horas.'));
     else out.push(en ? 'Closes his days.' : 'Cierra sus días.');
+    // (R906, 31-dic) quien subió de temporal y va adelantado en su ficha de temporal: lo que queda se cuenta con ese adelanto, y se avisa
+    // que en Pagos las dos fichas se cancelan (la cuenta sigue diciendo lo que falta y la ficha el adelanto: no se paga dos veces)
+    const fvT = msgCajaFavorTemp(c);
+    if(fvT > 0.005){
+      const neto = Math.round((resto - fvT) * 100) / 100, dn = msgDinero(Math.abs(neto));
+      out.push(Math.abs(neto) < 0.01 ? (en ? 'With his temporary advance he is all square.' : 'Con su adelanto de temporal queda al día.')
+        : neto > 0 ? (en ? `${dn} still owed (temporary advance already subtracted).` : `Quedan ${dn} pendientes (ya restado su adelanto de temporal).`)
+        : (en ? `${dn} left as credit (with his temporary advance).` : `Quedan ${dn} a su favor (con su adelanto de temporal).`));
+      if(resto > 0.005){ const cub = msgDinero(Math.min(resto, fvT));
+        out.push(en ? `In Payments his account will still show ${msgDinero(resto)} and his temporary record −${msgDinero(fvT)}: ${cub} of that is already covered by the advance. Do not pay it again.`
+                    : `En Pagos su cuenta va a seguir diciendo ${msgDinero(resto)} y su ficha de temporal −${msgDinero(fvT)}: ${cub} de eso ya lo cubre el adelanto. No se lo pague otra vez.`); }
+      return out;
+    }
+    // (R906, 31-dic) en su ficha de temporal (quien subió), lo que sobra va a su cuenta nueva (msgCajaGuardar), no queda a su favor aquí
+    if(!crew && c.deTemp && c.deTemp.id && s.balance > 0.005 && resto < -0.005){
+      out.push(en ? `The extra ${msgDinero(-resto)} is recorded as pay on his new account.` : `Los ${msgDinero(-resto)} que sobran se anotan como pago en su cuenta nueva.`);
+      return out;
+    }
     const d = msgDinero(Math.abs(resto));
     out.push(Math.abs(resto) < 0.01 ? (en ? 'He is all square.' : 'Queda al día.') : resto > 0 ? (en ? `${d} still owed.` : `Quedan ${d} pendientes.`) : (en ? `${d} left as credit.` : `Quedan ${d} a su favor.`));
     return out;
@@ -133848,11 +134092,22 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
     const pidio = m.monto != null ? (en ? `Requested ${msgDinero(m.monto)} · ${fecha}` : `Pidió ${msgDinero(m.monto)} · ${fecha}`) : (en ? `Requested his pay · ${fecha}` : `Pidió su pago · ${fecha}`);
     let x = '<div class="msg-caja-cab"><span class="msg-pet-ico ' + esc(m.peticion) + '">' + MSG_ICO[d.ico] + '</span><div class="msg-caja-cab-t"><b id="msgCajaT">' + esc(titulo) + '</b><span>' + esc(pidio) + '</span></div></div>';
     if(c.modo === 'frase' && c.texto) x += '<div class="msg-caja-msj" data-no-idioma>' + esc(c.texto) + '</div>';
-    if(c.deTemp && !c.deTemp.id && c.deTemp.favor > 0.005) x += '<div class="msg-caja-msj" data-no-idioma>&#9888;&#65039; ' + esc(en ? 'Careful: on his temporary record he is paid ahead by ' + msgDinero(c.deTemp.favor) + '. Subtract it before paying.' : 'Ojo: en su ficha de temporal va adelantado ' + msgDinero(c.deTemp.favor) + '. Réstelo antes de pagar.') + '</div>';
+    // (R906, 31-dic) con el saldo de su cuenta ya leído, la hoja hace la resta y la enseña; sin él (cargando, sin tarifa), el aviso de antes
+    if(c.deTemp && !c.deTemp.id && c.deTemp.favor > 0.005){
+      const fv = c.deTemp.favor, hay = pago && !c.cargando && !c.error && c.debe != null, neto = hay ? Math.round((c.debe - fv) * 100) / 100 : 0;
+      x += '<div class="msg-caja-msj" data-no-idioma>&#9888;&#65039; ' + esc(!hay
+        ? (en ? 'Careful: on his temporary record he is paid ahead by ' + msgDinero(fv) + '. Subtract it before paying.' : 'Ojo: en su ficha de temporal va adelantado ' + msgDinero(fv) + '. Réstelo antes de pagar.')
+        : neto > 0.005
+          ? (en ? 'His temporary advance is already subtracted: account ' + msgDinero(c.debe) + ' − advance ' + msgDinero(fv) + ' = ' + msgDinero(neto) + '.'
+                : 'Ya se restó su adelanto de temporal: cuenta ' + msgDinero(c.debe) + ' − adelanto ' + msgDinero(fv) + ' = ' + msgDinero(neto) + '.')
+          : (en ? 'His temporary advance (' + msgDinero(fv) + ') covers his account (' + msgDinero(Math.max(0, c.debe)) + '): nothing is owed.'
+                : 'Su adelanto de temporal (' + msgDinero(fv) + ') cubre lo de su cuenta (' + msgDinero(Math.max(0, c.debe)) + '): no se le debe nada.')) + '</div>';
+    }
     if(c.deTemp && c.deTemp.id) x += '<div class="msg-caja-msj" data-no-idioma>' + esc((en ? 'These are his days from when he was temporary: they close in his temporary record.' : 'Son sus días de cuando era temporal: se cierran en su ficha de temporal.')
-      + (c.deTemp.cuenta != null && c.deTemp.cuenta > 0.005 ? (en ? ' What he is owed on his new account (' + msgDinero(c.deTemp.cuenta) + ') is paid separately in Payments.' : ' Lo de su cuenta nueva (' + msgDinero(c.deTemp.cuenta) + ') se paga aparte en Pagos.') : '')) + '</div>';   // (R888)
+      + (c.deTemp.cuenta != null && c.deTemp.cuenta > 0.005 ? (en ? ' What he is owed on his new account (' + msgDinero(c.deTemp.cuenta) + ') is paid separately in Payments.' : ' Lo de su cuenta nueva (' + msgDinero(c.deTemp.cuenta) + ') se paga aparte en Pagos.') : '')
+      + (en ? ' If you gave him more, the extra is recorded on his new account.' : ' Si le dio más, lo que sobre se anota en su cuenta nueva.')) + '</div>';   // (R888) (R906, 31-dic) lo que sobra
     if(pago && !c.ya && !c.tocada && !c.hecha){
-      const deb = c.debe;
+      const deb = c.debe != null ? Math.round((c.debe - msgCajaFavorTemp(c)) * 100) / 100 : c.debe;   // (R906, 31-dic) ya restado su adelanto de temporal
       x += c.cargando ? '<div class="msg-caja-debe"><span>' + (en ? 'You owe him' : 'Le debe') + '</span><b>…</b></div>'
         : c.error ? ''
         : deb == null ? '<div class="msg-caja-debe cero"><span>' + (en ? 'You owe him' : 'Le debe') + '</span><b>' + (en ? 'His rate is missing' : 'Falta su tarifa') + '</b></div>'
@@ -133965,19 +134220,42 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
       if(pre.ya) return msgCajaAMedias(c, c.duda ? c.huella : null, pre) ? { tocada: 'medio' } : { ya: pre.ya };
       if(c.duda && pre.huella !== c.huella) return { tocada: 'duda' };
       const s = pre.s;
-      const mov = async kind => { try{ await casualAnotarMovimiento(c.id, kind, X, todayStr(), nota, metodo); return true; }catch(e){ return false; } };
+      const mov = async (kind, monto) => { try{ await casualAnotarMovimiento(c.id, kind, monto == null ? X : monto, todayStr(), nota, metodo); return true; }catch(e){ return false; } };
       if(!pago) return { ok: await mov('adelanto') };
       if(c.debe != null && s.balance != null && Math.abs(s.balance - c.debe) >= 0.01) return { cambio: true, debe: s.balance, s, huella: pre.huella };
-      if(s.balance == null || !s.horas) return { ok: await mov('pago') };
-      const r = await casualCerrarDias({ desdeChat: true, cash: X, nota, metodo, avisado: true });
-      if(r && (r.cancelado || r.sinDias)) return { cancelado: true, empresa: !!r.empresa };
-      if(r && r.ok && r.dinero) return { ok: true };
-      if(r && r.dinero) return { ok: true, aviso: r.empresa ? 'Se anotó el pago, pero un día cambió de empresa y no se cerró. Revise su tabla en Pagos.'   // (17-nov, G1)
-        : 'Se anotó el pago, pero no se cerraron todos sus días. Revise su tabla en Pagos.' };
-      return { ok: false };
+      // (R906, 31-dic) quien subió de temporal: su ficha de temporal recibe SOLO lo que se le debe ahí; lo que sobra es pago de su cuenta
+      // nueva (msgCajaSobranteACuenta). Antes todo iba a la ficha y lo de más quedaba «a su favor» en un libro que ya no usa.
+      const sobra = (c.deTemp && c.deTemp.id && s.balance != null && s.balance > 0.005 && X > s.balance + 0.005) ? Math.round((X - s.balance) * 100) / 100 : 0;
+      const Xf = sobra ? s.balance : X;
+      let res;
+      if(s.balance == null || !s.horas) res = { ok: await mov('pago', Xf) };
+      else {
+        const r = await casualCerrarDias({ desdeChat: true, cash: Xf, nota, metodo, avisado: true });
+        if(r && (r.cancelado || r.sinDias)) return { cancelado: true, empresa: !!r.empresa };
+        res = (r && r.ok && r.dinero) ? { ok: true }
+          : (r && r.dinero) ? { ok: true, aviso: r.empresa ? 'Se anotó el pago, pero un día cambió de empresa y no se cerró. Revise su tabla en Pagos.'   // (17-nov, G1)
+            : 'Se anotó el pago, pero no se cerraron todos sus días. Revise su tabla en Pagos.' }
+          : { ok: false };
+      }
+      if(!sobra || !res.ok) return res;
+      return await msgCajaSobranteACuenta(c, Xf, sobra, nota, metodo, res.aviso || '');
     });
   }
   // (rev. 1) "Pagado" limpio, pero algunos turnos ya los había pagado alguien más (markPaid no los paga dos veces)
+  // (R906, 31-dic) LO QUE SOBRA de un pago a la ficha de temporal de quien ya subió: pago de su cuenta nueva con la misma rutina de Pagos
+  // (savePartialPay) y la misma marca del pedido. T = lo que se anotó en la ficha, Y = lo que sobra. Si no se pudo confirmar, la hoja ya
+  // no ofrece Anotar (tocada) y dice cuánto falta y dónde revisarlo.
+  async function msgCajaSobranteACuenta(c, T, Y, nota, metodo, avisoAntes){
+    const uid = String((c && c.con) || '').slice(2);
+    let ok = false;
+    try{
+      const r = await pagosConFicha(uid, async () => { const x = await savePartialPay({ desdeChat: true, kind: 'pago', monto: Y, nota, metodo }); return { ok: !!(x && x.ok) }; });
+      ok = !!(r && r.ok);
+    }catch(e){ ok = false; }
+    if(ok) return { ok: true, aviso: [avisoAntes, 'Con ' + msgDinero(T) + ' se cerró su ficha de temporal y los ' + msgDinero(Y) + ' que sobraban se anotaron como pago en su cuenta nueva.'].filter(Boolean).join(' ') };
+    return { tocada: 'medias', aviso: [avisoAntes, 'Se anotaron ' + msgDinero(T) + ' en su ficha de temporal, pero no se pudo confirmar que los ' + msgDinero(Y)
+      + ' que sobraban quedaran en su cuenta nueva. Revise su cuenta en Pagos → Cuadrilla: si no están, anótelos ahí como pago. Aquí no se vuelven a anotar.'].filter(Boolean).join(' ') };
+  }
   const msgCajaYaOtros = r => (r && r.ya > 0) ? `${r.ya} turno(s) ya los había pagado alguien más: no se pagaron dos veces. Revise su tabla en Pagos.` : '';
   async function msgCajaAnotar(){
     const c = MSG.caja; if(!c || c.ocupado || c.cargando || c.ya || c.tocada || c.hecha) return;
@@ -134001,7 +134279,7 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
     c.ocupado = false;
     if(r && r.ya){ c.ya = r.ya; c.yaNo = !!r.yaNo; c.aviso = ''; msgCajaPintar(); return; }   // otro teléfono lo anotó mientras: solo se marca Enviado
     if(r && (r.tocada === 'duda' || r.tocada === 'medio')){ c.tocada = r.tocada; c.ya = null; c.aviso = ''; msgCajaPintar(); return; }
-    if(r && r.cambio){ c.huella = r.huella || c.huella; c.s = r.s; c.debe = r.debe; c.aviso = idiEn() ? `The balance changed: you now owe him ${msgDinero(r.debe)}. Check it and tap again.` : `El saldo cambió: ahora le debe ${msgDinero(r.debe)}. Revise y toque otra vez.`; msgCajaPintar(); return; }
+    if(r && r.cambio){ const debeN = r.debe != null ? Math.round((r.debe - msgCajaFavorTemp(c)) * 100) / 100 : r.debe; c.huella = r.huella || c.huella; c.s = r.s; c.debe = r.debe; c.aviso = idiEn() ? `The balance changed: you now owe him ${msgDinero(debeN)}. Check it and tap again.` : `El saldo cambió: ahora le debe ${msgDinero(debeN)}. Revise y toque otra vez.`; msgCajaPintar(); return; }   // (R906, revisión Lupa) el aviso ya resta el adelanto de temporal, como el cuadro «Le debe»
     if(r && r.cancelado){ c.aviso = r.empresa ? 'Las horas cambiaron de empresa: no se anotó nada. Revise su tabla en Pagos.' : 'No se anotó nada.'; msgCajaPintar(); return; }   // (17-nov, G1) por qué   // (rev. 1) él dijo que no en el aviso de Pagos
     // (rev. 1) algo ya se movió en Pagos: esta petición no vuelve a ofrecer Anotar (su r quedó apuntada arriba; en otros teléfonos la
     // frenan sus horas cerradas)
@@ -135810,8 +136088,8 @@ mejor.c = papelAfina(cv, papelOrden(mejor.c), W, H); const mx = mejor.c.reduce((
   function voyRuta(){
     try{ if(typeof rcxMiRutaMsg === 'function'){ const R = rcxMiRutaMsg(), ps = R && R.a && Array.isArray(R.a.paradas) ? R.a.paradas.filter(p => p && (p.k || p.direccion)) : [];   // (R709) la ruta del mapa: la de ayer que sigue, el orden del líder
       if(ps.length) return ps.map((p, i) => ({ k: String(p.k || ''), cliente: String(p.cliente || ''), direccion: String(p.direccion || ''), lat: +p.lat, lng: +p.lng, n: i + 1, t: ps.length })); } }catch(e){}
-    const hoy = todayStr(); let mejor = null;
-    for(const m of MSG.lista){ if(!m || m.borrado_at) continue;
+    const hoy = todayStr(); let mejor = null; const TQ = rdmtQuitadasMapa(MSG.lista);   // (R906, 31-dic) la que tapa una QUITADA más nueva no cuenta
+    for(const m of MSG.lista){ if(!m || m.borrado_at || rdmtTapadaPor(TQ, m)) continue;
       const a = (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(x => x && x.tipo === 'ruta' && String(x.fecha || '') === hoy && Array.isArray(x.paradas) && x.paradas.length); if(!a) continue;
       if(!(msgEsParaMi(m) || voyMio(m))) continue;
       const aqui = voyGrupo() && voyDe(m) === MSG.con;   // la ruta mandada a este grupo gana
@@ -136367,6 +136645,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     for(const m of (MSG.lista || [])){
       if(!m || !m.id || MAV.vistos.has(m.id)) continue; MAV.vistos.add(m.id);
       if(m.borrado_at || m._pendiente || m._cola || String(m.id).startsWith('tmp-') || msgMio(m)) continue;
+      if(!msgEsParaMi(m)) continue;   // (R906, 31-dic) el dueño ve grupos ajenos y lo que la oficina cruza con un trabajador (fr-73): eso no suena ni sale arriba
       if(typeof lbtEsLumi === 'function' && lbtEsLumi(m)) continue;
       if(typeof rbOculto === 'function' && rbOculto(m)) continue;   // (17-dic) de alguien bloqueado: sin sonido, burbuja ni tarjeta con su texto
       const at = Date.parse(m.created_at || '') || 0; if(!at || ahora - at > 10 * 60000) continue;
