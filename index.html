@@ -26258,7 +26258,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-02-R939';
+  const APP_BUILD = '2027-01-02-R940';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -113875,8 +113875,8 @@ function lumiIncompleteSpeechReply(text){
   const rdccCont = x => /\bcontents?\b/.test(rdccNm(x));
   function rdccOrden(dat, r){   // los perfiles de ESE cliente (mismo nombre de base), el mejor primero
     const cli = rdccNm(dat && dat.cliente), cb = rdccBase(dat && dat.cliente), qc = rdccCont(dat && dat.cliente), seg = r && r.seguro && r.seguro.id ? String(r.seguro.id) : '';
-    const cs = (r && Array.isArray(r.candidatos) ? r.candidatos : []).filter(c => c && c.id && (String(c.id) === seg || (cb && rdccBase(c.nombre) === cb)));
-    const peso = c => (String(c.id) === seg ? -100 : 0) + (rdccNm(c.nombre) === cli ? 0 : 10) + (rdccCont(c.nombre) !== qc ? 5 : 0) - (+c.puntos || 0) / 100;
+    const cs = (r && Array.isArray(r.candidatos) ? r.candidatos : []).filter(c => c && c.id && (String(c.id) === seg || (cb && rdccBase(c.nombre) === cb) || +c.puntos >= 10));   // (CCX) la misma casa aunque el nombre esté escrito distinto
+    const peso = c => (String(c.id) === seg ? -100 : 0) + (rdccNm(c.nombre) === cli ? 0 : 10) + (cb && rdccBase(c.nombre) === cb ? 0 : 20) + (rdccCont(c.nombre) !== qc ? 5 : 0) - (+c.puntos || 0) / 100;
     return cs.map((c, i) => ({ c, p: peso(c), i })).sort((a, b) => (a.p - b.p) || (a.i - b.i)).map(x => x.c);
   }
   async function rdccActividad(id){   // cuándo tuvo movimiento ese perfil (ms; 0 si no se sabe)
@@ -113893,6 +113893,80 @@ function lumiIncompleteSpeechReply(text){
     return top[k];
   }
   const rdccTel = () => { try{ return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || ''); }catch(e){ return false; } };
+  // ==== (CCX, 2-ene-2027) COMPANYCAM: SE HALLA POR LA DIRECCIÓN, EL MAPA USA SU NOMBRE, Y SI NO HAY PERFIL SE CREA AQUÍ ====
+  // El dueño: una clienta con el nombre corregido en CompanyCam ya no abría desde la app, y los trabajos nuevos a veces no tienen perfil.
+  const ccxEs = (es, en) => rdtjEs(es, en);
+  const CCX = { h: null, el: null, kb: false, nom: null, va: false, t: 0 };
+  // ---- el nombre de CompanyCam en el mapa: se guarda por dirección y se revisa cada hora (y cada vez que se abre ese perfil) ----
+  const ccxNomMem = () => { if(!CCX.nom){ try{ CCX.nom = JSON.parse(localStorage.getItem('ccx_nombres') || '{}') || {}; }catch(e){ CCX.nom = {}; } } return CCX.nom; };
+  const ccxClave = w => rdccNm(w && w.direccion);
+  const ccxLimpio = n => String(n || '').replace(/\s*[-–]\s*contents?\s*$/i, '').replace(/\s+/g, ' ').trim();
+  // el mismo cliente: comparten un apellido o nombre (nunca se pone el de otro que vivió en esa casa)
+  const ccxParecido = (a, b) => { const y = rdccBase(b).split(' ').filter(x => x.length > 2); return rdccBase(a).split(' ').some(x => x.length > 2 && y.includes(x)); };
+  function ccxAprende(w, p){   // true si el nombre del mapa cambia
+    const k = ccxClave(w); if(!k || !/^\d/.test(k)) return false; const M = ccxNomMem(), antes = (M[k] || {}).n || '';
+    const sirve = p && p.nombre && +p.puntos >= 10 && !rdccCont(p.nombre), n = sirve ? ccxLimpio(p.nombre) : antes;
+    M[k] = { n, at: Date.now() };
+    try{ const ks = Object.keys(M); if(ks.length > 200) ks.sort((a, b) => M[a].at - M[b].at).slice(0, ks.length - 200).forEach(q => delete M[q]); localStorage.setItem('ccx_nombres', JSON.stringify(M)); }catch(e){}
+    return !!n && n !== antes && n !== String(w.cliente || '') && ccxParecido(n, w.cliente);
+  }
+  function ccxNombres(d){
+    try{ const M = ccxNomMem(); (d && d.trabajos || []).forEach(w => { const x = w && M[ccxClave(w)]; if(x && x.n && w.cliente && x.n !== w.cliente && ccxParecido(x.n, w.cliente)){ w.clienteApp = w.cliente; w.cliente = x.n; } }); ccxRevisar(d); }catch(e){}
+    return d;
+  }
+  function ccxRevisar(d){
+    if(CCX.va || CCX.t || Date.now() < (CCX.no || 0) || navigator.onLine === false || !document.getElementById('rdMapa')) return;
+    const M = ccxNomMem(), L = (d && d.trabajos || []).filter(w => w && w.cliente && /^\d/.test(ccxClave(w)) && Date.now() - ((M[ccxClave(w)] || {}).at || 0) > 3600000).slice(0, 40); if(!L.length) return;
+    CCX.t = setTimeout(async () => { CCX.t = 0; CCX.va = true; let cambio = false;
+      try{ for(const w of L){ const v = document.getElementById('rdMapa'); if(!v || document.hidden) break; if((ccxNomMem()[ccxClave(w)] || {}).at > Date.now() - 3600000) continue;
+        const dat = { cliente: w.cliente, direccion: w.direccion }, r = await Promise.race([ccLlamar({ accion: 'buscar_proyecto', nombre: dat.cliente, direccion: dat.direccion }), new Promise(ok => setTimeout(() => ok(null), 12000))]);
+        if(!r || !r.ok){ CCX.no = Date.now() + 600000; break; } if(ccxAprende(w, r.seguro || rdccOrden(dat, r)[0])) cambio = true; await new Promise(ok => setTimeout(ok, 500)); } }catch(e){ CCX.no = Date.now() + 600000; }   // sin señal o sin permiso: otra vez en 10 min
+      CCX.va = false; if(cambio) ccxRepinta();
+      try{ ccxRevisar(RDMT.ultimo); }catch(e){} }, 2500);   // las casas que llegaron mientras tanto
+  }
+  // nunca redibujar con el dedo puesto: el toque se perdía
+  ['pointerdown', 'pointerup', 'pointercancel'].forEach(k => document.addEventListener(k, () => { CCX.dedo = k === 'pointerdown' ? Date.now() : 0; CCX.solto = k === 'pointerdown' ? 0 : Date.now(); }, true));
+  function ccxRepinta(){ if((CCX.dedo && Date.now() - CCX.dedo < 3000) || Date.now() - (CCX.solto || 0) < 400) return void setTimeout(ccxRepinta, 150); try{ RDMT.firma = ''; rdmtPintar(); }catch(e){} }
+  const ccxTelTxt = t => { const d = String(t || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(t || ''); };
+  // ---- no hay perfil: crearlo con lo que ya se sabe ----
+  function ccxFalta(dat, r, alAbrir){
+    let tel = String(dat.telefono || ''); if(!tel) try{ tel = (rdtjTelHref(rdtjTelSabido(dat)) || rdtjTelHref((rdtjCliente(dat) || {}).telefono || '')).replace(/^tel:/, ''); }catch(e){}
+    CCX.h = { paso: 'crear', n: ccxLimpio(dat.cliente), d: String(dat.direccion || ''), t: ccxTelTxt(tel), cs: (r && r.candidatos || []).filter(c => c && c.id).slice(0, 3), va: false, mal: '', abrir: alAbrir, p: null }; ccxPintar();
+  }
+  const ccxUrl = id => 'https://app.companycam.com/projects/' + encodeURIComponent(String(id));
+  function ccxCerrar(){ const e = CCX.el; CCX.h = null; CCX.el = null; if(e){ try{ document.activeElement && e.contains(document.activeElement) && document.activeElement.blur(); }catch(x){} e.classList.remove('on'); setTimeout(() => e.remove(), 300); } }
+  function ccxPintar(){
+    const H = CCX.h; if(!H) return ccxCerrar(); let h;
+    if(!CCX.el){ const d = document.createElement('div'); d.className = 'avc-velo ccx'; d.innerHTML = '<div class="avc-hoja" role="dialog" aria-modal="true"></div>'; document.body.appendChild(d); CCX.el = d; ccxTeclado(); requestAnimationFrame(() => requestAnimationFrame(() => d.classList.add('on'))); }
+    const cab = (t, s) => '<div class="avc-ag"></div><div class="avc-cab"><div><h2>' + esc(t) + '</h2><p' + (H.paso === 'listo' ? ' data-no-idioma' : '') + '>' + esc(s) + '</p></div><button type="button" class="avc-x" data-ccx-x aria-label="' + esc(ccxEs('Cerrar', 'Close')) + '"' + (H.va ? ' disabled' : '') + '><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>';
+    if(H.paso === 'listo') h = cab(H.ya ? ccxEs('Ya estaba en CompanyCam', 'Already in CompanyCam') : ccxEs('Perfil creado', 'Profile created'), H.p.nombre)
+      + (H.p.aviso ? '<div class="avc-cu"><p class="ccx-mal">' + esc(H.p.aviso) + '</p></div>' : '') + '<div class="avc-pie"><button type="button" class="avc-b" data-ccx-abre>' + esc(ccxEs('Abrir en CompanyCam', 'Open in CompanyCam')) + '</button></div>';
+    else { const dis = H.va ? ' disabled' : '', c = (k, et, tipo) => '<label class="ccx-l"><span>' + esc(et) + '</span><input data-ccx-in="' + k + '" type="' + (tipo || 'text') + '" autocomplete="off" autocapitalize="words" spellcheck="false" data-no-idioma value="' + esc(H[k]) + '"' + dis + '></label>';
+      h = cab(ccxEs('No está en CompanyCam', 'Not in CompanyCam'), ccxEs('Crea su perfil con lo que ya tenemos.', 'Create the profile with what we have.')) + '<div class="avc-cu">'
+        + (H.cs.length ? '<p class="ccx-t">' + esc(ccxEs('¿Es uno de estos?', 'Is it one of these?')) + '</p>' + H.cs.map((x, i) => '<button type="button" class="ccx-c" data-ccx-c="' + i + '" data-no-idioma' + dis + '><b>' + esc(x.nombre) + '</b><small>' + esc(x.direccion || '') + '</small></button>').join('') + '<p class="ccx-t">' + esc(ccxEs('Si no, créalo', 'If not, create it')) + '</p>' : '')
+        + c('n', ccxEs('Nombre', 'Name')) + c('d', ccxEs('Dirección', 'Address')) + c('t', ccxEs('Teléfono (si lo tienes)', 'Phone (if you have it)'), 'tel') + (H.mal ? '<p class="ccx-mal" role="alert">' + esc(H.mal) + '</p>' : '') + '</div>'
+        + '<div class="avc-pie"><button type="button" class="avc-b" data-ccx-crea' + dis + '>' + esc(H.va ? ccxEs('Creando el perfil…', 'Creating the profile…') : ccxEs('Crear el perfil', 'Create the profile')) + '</button></div>'; }
+    CCX.el.querySelector('.avc-hoja').innerHTML = h;
+  }
+  function ccxTeclado(){ if(CCX.kb || !window.visualViewport) return; CCX.kb = true; const f = () => { try{ const v = window.visualViewport, k = Math.max(0, window.innerHeight - v.height - v.offsetTop); if(CCX.el){ CCX.el.style.setProperty('--kb', k + 'px'); CCX.el.style.setProperty('--vt', Math.max(0, Math.round(v.offsetTop)) + 'px'); } }catch(e){} }; window.visualViewport.addEventListener('resize', f); window.visualViewport.addEventListener('scroll', f); }
+  async function ccxCrear(){
+    const H = CCX.h; if(!H || H.va) return; H.n = H.n.replace(/\s+/g, ' ').trim(); H.d = H.d.trim();
+    H.mal = !H.n ? ccxEs('Escribe el nombre.', 'Enter the name.') : !/^\d+\s*\S*\s+\S/.test(H.d) ? ccxEs('Falta la dirección con número y calle.', 'The address needs a number and street.') : ''; if(H.mal) return ccxPintar();
+    H.va = true; ccxPintar(); let r = null, er = '';
+    try{ r = await ccLlamar({ accion: 'crear_proyecto', nombre: H.n, direccion: H.d, telefono: H.t }); }catch(e){ er = String(e && e.message || ''); }
+    H.va = false; if(CCX.h !== H) return; const p = r && r.proyecto;
+    if(!p || !p.id){ H.mal = ccxEs('No se pudo crear. Revisa la señal y toca otra vez.', 'Could not create it. Check the signal and tap again.') + (er && !/fetch|network|load failed/i.test(er) ? ' (' + er.slice(0, 120) + ')' : ''); return ccxPintar(); }
+    H.p = p; H.ya = !!r.existia; H.paso = 'listo'; ccxPintar();
+  }
+  document.addEventListener('input', e => { const i = e.target, H = CCX.h; if(H && i && i.dataset && i.dataset.ccxIn && CCX.el && CCX.el.contains(i)) H[i.dataset.ccxIn] = i.value; }, true);
+  document.addEventListener('click', e => {
+    const t = e.target, H = CCX.h; if(!CCX.el || !t || !CCX.el.contains(t)) return; e.stopPropagation(); if(!t.closest('input,label')) e.preventDefault();
+    let b; if(t.closest('[data-ccx-x]') || t === CCX.el){ if(!H || !H.va) ccxCerrar(); return; } if(!H || H.va) return;
+    if((b = t.closest('[data-ccx-c]')) || t.closest('[data-ccx-abre]')){ const p = b ? H.cs[+b.dataset.ccxC] : H.p, f = H.abrir; ccxCerrar(); try{ f && f(p); }catch(x){} return abrirEnSafari(ccxUrl(p.id)); }
+    if(t.closest('[data-ccx-crea]')) return void ccxCrear();
+  }, true);
+  (function(){ try{ const st = document.createElement('style'); st.id = 'ccxCss'; st.textContent = `.avc-hoja .ccx-l{display:block;margin:0 0 10px}.avc-hoja .ccx-l span,.avc-hoja .ccx-t{display:block;margin:0 0 5px;font:600 13.5px/1.3 "Avenir Next",var(--sf),-apple-system,sans-serif;color:#5f646b}.avc-hoja .ccx-t{margin-top:4px}.avc-hoja .ccx-l input{display:block;width:100%;height:48px;margin:0;padding:0 13px;border:1.5px solid #d5d8dd;border-radius:13px;background:#fff;color:#15181c;font:600 16px/1.2 "Avenir Next",var(--sf),-apple-system,sans-serif;-webkit-appearance:none;appearance:none}.avc-hoja .ccx-l input:focus{outline:none;border-color:#1f5fd6}
+.avc-hoja .ccx-c{display:block;width:100%;min-height:50px;margin:0 0 8px;padding:8px 13px;border-radius:13px;background:#eaf2fe;text-align:left}.ccx-c b{display:block;font-size:15.5px;font-weight:700;color:#1f5fd6;overflow-wrap:anywhere}.ccx-c small{display:block;font-size:13px;font-weight:500;color:#5f646b}.avc-hoja .ccx-mal{margin:2px 0 8px;font:600 14px/1.35 "Avenir Next",var(--sf),-apple-system,sans-serif;color:#b3261e}`; document.head.appendChild(st); }catch(e){} })();
   const RDTJ_CC = { busca: '', mem: {} };
   function rdtjCcBtn(id){
     const va = RDTJ_CC.busca === id;
@@ -113993,6 +114067,7 @@ function lumiIncompleteSpeechReply(text){
     let p = null; try{ p = await rdccElegir(dat, r); }catch(e){ p = (r && r.seguro) || null; }
     RDTJ_CC.busca = ''; pintar(false);
     if(p && p.id){ RDTJ_CC.mem[clave] = String(p.id); return ir('https://app.companycam.com/projects/' + encodeURIComponent(String(p.id))); }
+    if(r && r.ok && typeof ccxFalta === 'function'){ if(win){ try{ win.close(); }catch(e){} win = null; } return ccxFalta(dat, r, q => { RDTJ_CC.mem[clave] = String(q.id); }); }
     // sin perfil suyo: en el teléfono la búsqueda no abre la app (se iba a Safari a pedir la clave): se abre CompanyCam en su inicio
     ir(rdccTel() ? 'https://app.companycam.com/' : 'https://app.companycam.com/projects?q=' + encodeURIComponent(String(dat.cliente || String(dat.direccion || '').split(',')[0] || '')));
   }
@@ -116666,11 +116741,11 @@ function lumiIncompleteSpeechReply(text){
       // (r8) dónde queda cada trabajo nuevo: lo que dice el despacho (trabajo_despacho_lugar) y, si no, lo que la nube deja ver a todos (fr-36)
       const lug = Object.assign({}, RDMT.lugares || {});
       (RDMT.nuevos || []).forEach(n => { if(n && n.id && !(lug[n.id] && lug[n.id].direccion)) lug[n.id] = { card_id: n.id, cliente: n.cliente, direccion: n.direccion, lat: n.lat, lng: n.lng }; });
-      return rdmtQtAplicar(rdmtRgAplicar(rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: (typeof rdmtGruposMapa === 'function' ? rdmtGruposMapa(RDMT.grupos || []) : (RDMT.grupos || [])), /* (R745) sin los grupos que juntan a varios teams */
+      return ccxNombres(rdmtQtAplicar(rdmtRgAplicar(rdmtCalcular({ visitas: visLeer(), ruta: (typeof rutaLeer === 'function' ? rutaLeer() : []), hoy: todayStr(), ahora: Date.now(), uid: nubeYo(), nombres: rdMisNombres(), mgr: rdmtSoyJefe(), grupos: (typeof rdmtGruposMapa === 'function' ? rdmtGruposMapa(RDMT.grupos || []) : (RDMT.grupos || [])), /* (R745) sin los grupos que juntan a varios teams */
         turnos: (typeof rdmtTurnosVivos === 'function' ? rdmtTurnosVivos() : (RDMT.turnos || [])), /* (R744) turnos vivos */ lugares: lug, ofertas: rdmtOfertas(), tarjetas: rdmtTarjetas(),
         nuevosOk: RDMT.nuevosOk === true, fuera: RDMT.anulados || null, vivos: RDMT.tomados || null, fueraOk: RDMT.fueraOk === true, /* (R869) */ /* (R744) la parada «n:» que ya no va */ geo: rdmtGeo, mismaCasa: rdmtMismaCasa, malEscrita: d => !!rdmtCalleDedo(d), enSitio: visEnSitio, casaDe: rdmtCasaDe,
         colGuardados: RDMT.colG || null, idos: RDMT.idos || [], pickLL: RDMT.pickLL || [], perfiles: (rdmtSoyJefe() && RDMT.perfilesCo === rdmtCo()) ? RDMT.perfiles : null, mandadas: rdmtSoyJefe() ? null : rdmtConAuto(rdmtMandadasOk(todayStr())), esMia: rdmtSoyJefe() ? null : (typeof rdmtRutaEsMia === 'function' ? rdmtRutaEsMia : null),   // (R709) rutaGrupos: rdmtSoyJefe() ? null : rdmtRutaGruposMios(),
-        ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe, mover: rdmtSoyJefe() ? rdmtMoverHoy() : null, llDia: rdmtSoyJefe() ? (RDMT.llDia || []) : null, pausa: rdmtSoyJefe() ? (RDMT.pausa || null) : null })));   // (R705) + rdmtRgAplicar   // (R776) + rdmtQtAplicar   // (r11) (r14: lo movido hoy en Grupos de hoy) (r19: quién terminó su día; r19c: las cuentas en pausa)
+        ubis: rdmtSoyJefe() ? RDMT.ubis : null, lideres: rdmtSoyJefe(), bodega: RDMT.bodega, nombreDe: rdmtNombreDe, mover: rdmtSoyJefe() ? rdmtMoverHoy() : null, llDia: rdmtSoyJefe() ? (RDMT.llDia || []) : null, pausa: rdmtSoyJefe() ? (RDMT.pausa || null) : null }))));   // (R705) + rdmtRgAplicar   // (R776) + rdmtQtAplicar   // (r11) (r14: lo movido hoy en Grupos de hoy) (r19: quién terminó su día; r19c: las cuentas en pausa)
     }catch(e){ console.warn('rdmtDatos', e); return { trabajos: [], grupos: [], misGrupos: [], personas: [], seguir: [], olvidadas: [] }; }
   }
 
@@ -124042,7 +124117,8 @@ function lumiIncompleteSpeechReply(text){
     try{ r = await Promise.race([ccLlamar({ accion: 'buscar_proyecto', nombre: String(w.cliente || ''), direccion: String(w.direccion || '') }), new Promise(ok => setTimeout(() => ok(null), 12000))]); }catch(e){ r = null; }
     let p = null; try{ p = typeof rdccElegir === 'function' ? await rdccElegir({ cliente: w.cliente, direccion: w.direccion }, r) : (r && r.seguro); }catch(e){ p = r && r.seguro; }   // (R866) gemelos
     RDMT.ccBusca = ''; RDMT.firma = ''; rdmtPintar();
-    if(p && p.id){ mem[clave] = String(p.id); return ir('https://app.companycam.com/projects/' + encodeURIComponent(String(p.id))); }
+    if(p && p.id){ mem[clave] = String(p.id); try{ if(ccxAprende(w, p)){ RDMT.firma = ''; rdmtPintar(); } }catch(e){} return ir('https://app.companycam.com/projects/' + encodeURIComponent(String(p.id))); }
+    if(r && r.ok && typeof ccxFalta === 'function'){ if(win){ try{ win.close(); }catch(e){} win = null; } return ccxFalta({ cliente: w.cliente, direccion: w.direccion, telefono: rdmtAtjTel(w).replace(/^tel:/, '') }, r, q => { mem[clave] = String(q.id); }); }
     ir(typeof rdccTel === 'function' && rdccTel() ? 'https://app.companycam.com/' : 'https://app.companycam.com/projects?q=' + encodeURIComponent(String(w.cliente || rdmtCalle(w.direccion) || '')));   // sin uno seguro: en la compu su búsqueda
   }
   (function(){ try{ const st = document.createElement('style'); st.id = 'rdmtR719';
