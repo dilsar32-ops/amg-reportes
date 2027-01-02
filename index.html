@@ -26258,7 +26258,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-02-R933';
+  const APP_BUILD = '2027-01-02-R934';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -140354,6 +140354,8 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   //       «Ya lo mandé / no trabajé» se recuerda por fecha y por persona y no vuelve a salir. Solo con la respuesta de la nube (sin
   //       señal no se avisa: no se acusa a nadie sin saber), solo a quien ya ha mandado labor logs, nunca al manager ni al temporal.
   //    C) LA BODEGA: los puntos que el teléfono ya guarda (lejosLeer) dicen si estuvo ahí 10 min o más: es una parada más, con su hora.
+  //    (R934) «¿CON QUÉ EQUIPO FUISTE HOY?»: con ruta de hoy en más de un grupo suyo (diaEquipos), la ventana lo pregunta primero
+  //       (hoja 'equipo', se recuerda por día: frDiaEq) y solo lista esa ruta; «Con ninguno de estos» = sin ruta; «Cambiar de equipo» en el paso 1.
   //    (R933) LA RUTA VIEJA QUE «SIGUE» NO ES LA RUTA DE HOY: una parada sg: 1 (RDMT_LO.sigue) sin prueba no se lista; solo se ofrece
   //       en «＋ Falta una casa» (Ayala, 2-ene: la directa del 31-dic le seguía saliendo aunque hoy iba con otro equipo).
   //    (R929) LO QUE VIO OTRO NO ES PRUEBA PROPIA: el «Llegué» de un compañero del grupo y las fotos de CompanyCam (la nube dice
@@ -140808,7 +140810,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     "Así queda tu día": "This is your day", "Horas de cada uno": "Hours for each one", "Enviar al manager": "Send to manager",
     "¿Qué casa falta?": "Which house is missing?", "¿Qué casa es?": "Which house is it?", "Buscar cliente…": "Search client…", "Bodega": "Warehouse",
     "Tus casas de hoy": "Your houses today", "Otros trabajos activos": "Other active jobs", "Clientes": "Clients", "Resultados": "Results",
-    "Cliente nuevo": "New client", "＋ Cliente nuevo": "＋ New client", "Nombre": "Name", "Dirección": "Address", "Usar este cliente": "Use this client",
+    "Cliente nuevo": "New client", "¿Con qué equipo fuiste hoy?": "Which team did you go with today?", "Hoy te llegó ruta en más de un grupo. Toca el tuyo.": "You got a route in more than one group today. Tap yours.", "Con ninguno de estos": "With none of these", "Cambiar de equipo": "Change team", "Grupo": "Group", "＋ Cliente nuevo": "＋ New client", "Nombre": "Name", "Dirección": "Address", "Usar este cliente": "Use this client",
     "Sin resultados.": "No results.", "Escribe el nombre o la dirección.": "Type the name or the address.", "Esa casa ya está en la lista.": "That house is already on the list.",
     "Las horas son aproximadas: revísalas.": "The times are approximate: check them.", "Sin nombres": "No names",
     "{n}, ayer estuviste en 1 casa": "{n}, yesterday you were at 1 house", "{n}, ayer estuviste en {c} casas": "{n}, yesterday you were at {c} houses",
@@ -140863,10 +140865,43 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
   //  · un día anterior: los mensajes de ruta con ESA fecha de origen (a.sigue || a.fecha) que eran para mí, de la copia de Mensajes del
   //    teléfono, del mapa y de las últimas rutas que la nube le dio al mapa (RDMT_LO.ultimas, con su fecha de origen). La más nueva;
   //    la que se quitó ese mismo día después de mandarla no cuenta.
+  // (R934) LAS RUTAS DE HOY POR GRUPO: la más nueva de cada grupo del que esta persona es miembro -> [{ g, nombre, a, at }]
+  function diaEquipos(fecha){
+    var out = [];
+    try{
+      if(fecha !== diaHoyStr()) return out;
+      var L = (typeof rdmtMsgsMapa === 'function') ? (rdmtMsgsMapa() || []) : ((MSG && MSG.lista) || []);
+      var TQ = null; try{ TQ = (typeof rdmtQuitadasMapa === 'function') ? rdmtQuitadasMapa(L) : null; }catch(e){ TQ = null; }
+      var por = {};
+      L.forEach(function(m){
+        if(!m || m.borrado_at || !m.para_grupo_id) return;
+        try{ if(TQ && typeof rdmtTapadaPor === 'function' && rdmtTapadaPor(TQ, m)) return; }catch(e){}
+        var a = null; try{ a = rcxAdj(m, 'ruta'); }catch(e){ a = null; }
+        if(!a || a.pasada || a.sigue || String(a.fecha || '') !== fecha || !Array.isArray(a.paradas) || !a.paradas.length) return;
+        var mio = false; try{ mio = !!(MSG.yo && msgKeyDe(m) === MSG.yo); }catch(e){}
+        var para = false; try{ para = (typeof msgEsParaMi === 'function') && !!msgEsParaMi(m); }catch(e){}
+        if(!mio && !para) return;
+        var g = String(m.para_grupo_id), at = String(m.created_at || '');
+        if(por[g] && por[g].at >= at) return;
+        var nombre = String(a.grupo_nombre || ''); try{ if(!nombre){ var G = msgGrupoDe('g:' + g); nombre = String((G && G.nombre) || ''); } }catch(e){}
+        por[g] = { g: g, nombre: nombre || diaT('Grupo'), a: a, at: at };
+      });
+      Object.keys(por).forEach(function(g){ out.push(por[g]); });
+      out.sort(function(x, y){ return x.at < y.at ? 1 : x.at > y.at ? -1 : 0; });
+    }catch(e){}
+    return out;
+  }
+  function diaEqLlave(){ return 'frDiaEq:v1:' + diaUid(); }
+  function diaEqLeer(fecha){ try{ var o = JSON.parse(localStorage.getItem(diaEqLlave()) || 'null'); return (o && o.f === fecha) ? String(o.g || '') : ''; }catch(e){ return ''; } }
+  function diaEqGuardar(fecha, g){ try{ if(diaUid() === 'x') return; localStorage.setItem(diaEqLlave(), JSON.stringify({ f: fecha, g: String(g || '') })); }catch(e){} }
+  function diaEqPregunta(){ try{ return diaEsHoy() && !diaEqLeer(DIA.fecha) && diaEquipos(DIA.fecha).length > 1; }catch(e){ return false; } }
   function diaRutaDe(fecha){
     var out = { ps: [], g: '', real: false };
     try{
       if(fecha === diaHoyStr()){
+        var eq = diaEqLeer(fecha);   // (R934) el equipo que dijo: solo su ruta; '-' = con ninguno
+        if(eq === '-') return out;
+        if(eq){ var E = diaEquipos(fecha).filter(function(x){ return x.g === eq; })[0]; if(E){ out.ps = E.a.paradas; out.g = eq; out.real = true; return out; } }
         var R = (typeof rcxMiRutaMsg === 'function') ? rcxMiRutaMsg() : null;
         if(R && R.a && Array.isArray(R.a.paradas)){ out.ps = R.a.paradas; out.g = (R.m && R.m.para_grupo_id) ? String(R.m.para_grupo_id) : ''; out.real = !R.a.sigue && out.ps.length > 0; out.sigue = !!R.a.sigue; }
         return out;
@@ -141372,6 +141407,7 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     DIA.abierto = true; DIA.altoSin = 0; r.hidden = false; DIA.capa = ''; DIA.porCuenta = false;
     document.documentElement.classList.add('dia-abierto');
     try{ DIA.altoSin = window.visualViewport ? window.visualViewport.height : 0; }catch(e){}
+    if(!DIA.tocado && !DIA.hoja && diaEqPregunta()) DIA.hoja = { t: 'equipo' };   // (R934) «¿Con qué equipo fuiste hoy?» (no sobre un borrador ya tocado)
     diaPintar(true);
     diaEntradaPintar(); diaAyerPintar();
     diaFotosPedir();
@@ -141406,7 +141442,8 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
       l.forEach(function(c, i){
         h += '<button type="button" class="dia-fila" data-dia="casa" data-i="' + i + '"><span class="dia-n">' + (i + 1) + '</span><span class="dia-t"><b>' + diaE(c.ini ? diaBodegaTxt(c) : diaNombreCasa(c)) + '</b><span>' + (sinConf(c) ? '<i class="dia-sc">' + diaE(etiq(c)) + '</i>' + (c.d ? ' · ' : '') : '') + diaE(diaDirCorta(c.d)) + '</span></span><span class="dia-hr">' + diaHorasHtml(c, i, n) + '</span></button>';
       });
-      h += '<button type="button" class="dia-sug" data-dia="falta">' + diaE(diaT('＋ Falta una casa')) + '</button></div>';
+      h += '<button type="button" class="dia-sug" data-dia="falta">' + diaE(diaT('＋ Falta una casa')) + '</button>'
+        + (hoy && diaEquipos(DIA.fecha).length > 1 ? '<div class="dia-mut dia-mt"><button type="button" class="dia-link" data-dia="equipo-cambiar">' + diaE(diaT('Cambiar de equipo')) + '</button></div>' : '') + '</div>';   // (R934)
       p = '<button type="button" class="dia-b o" data-dia="mano">' + diaE(diaT('Llenar a mano')) + '</button><button type="button" class="dia-b r" data-dia="sig">' + diaE(diaT('Sí, está bien →')) + '</button>';
     } else if(DIA.paso === 2){
       var dia = l.length ? diaRango(l[0].f, l[l.length - 1].o, true) : '';
@@ -141494,6 +141531,15 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
         + '<label class="dia-busca"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4 4"/></svg><input type="text" data-dia-q value="' + diaE(H.q || '') + '" placeholder="' + diaE(diaT('Buscar cliente…')) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>'
         + '<div class="dia-lista" data-dia-lista>' + diaListaHtml(H) + '</div><div class="dia-aviso" data-hoja-aviso hidden></div>';
       p = pieDos('', '');
+    } else if(H.t === 'equipo'){
+      var eqs = diaEquipos(DIA.fecha), eqAct = diaEqLeer(DIA.fecha);
+      h += '<div class="dia-lbl dia-lbl-g">' + diaE(diaT('¿Con qué equipo fuiste hoy?')) + '</div><div class="dia-mut">' + diaE(diaT('Hoy te llegó ruta en más de un grupo. Toca el tuyo.')) + '</div>';
+      eqs.forEach(function(x, i){
+        var ps = (x.a.paradas || []).map(function(p){ return diaNombreCasa({ n: p.cliente, d: p.direccion }); }).filter(Boolean);
+        h += '<button type="button" class="dia-fila" data-dia="equipo" data-g="' + diaE(x.g) + '"><span class="dia-n">' + (x.g === eqAct ? '✓' : (i + 1)) + '</span><span class="dia-t"><b>' + diaE(x.nombre) + '</b><span>' + diaE(ps.slice(0, 3).join(' · ') + (ps.length > 3 ? ' · +' + (ps.length - 3) : '')) + '</span></span></button>';
+      });
+      h += '<button type="button" class="dia-op dia-quitar" data-dia="equipo" data-g="-">' + diaE(diaT('Con ninguno de estos')) + '</button>';
+      p = eqAct ? pieDos('', '') : '';
     } else if(H.t === 'nuevo'){
       h += '<div class="dia-lbl dia-lbl-g">' + diaE(diaT('Cliente nuevo')) + '</div>'
         + '<label><span class="dia-sl">' + diaE(diaT('Nombre')) + '</span><input type="text" class="dia-in-txt" data-dia-nv="n" value="' + diaE(H.n || '') + '" autocomplete="off" autocapitalize="words"></label>'
@@ -141700,6 +141746,8 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
     if(que === 'enviar'){ diaEnviar(); return; }
     if(que === 'casa'){ l = diaEncadenar(DIA.casas); DIA.hoja = { t: 'casa', i: i, f: l[i].f, o: l[i].o }; diaAviso(''); diaHojaPintar(); return; }
     if(que === 'falta'){ DIA.hoja = { t: 'buscar', i: null, q: '' }; diaAviso(''); diaHojaPintar(); return; }
+    if(que === 'equipo'){ diaEqGuardar(DIA.fecha, b.getAttribute('data-g') || ''); var gte = DIA.gente; diaArmar(DIA.fecha); DIA.gente = gte; DIA.hoja = null; diaPintar(true); diaFotosPedir(); return; }   // (R934)
+    if(que === 'equipo-cambiar'){ DIA.hoja = { t: 'equipo' }; diaAviso(''); diaHojaPintar(); return; }
     if(que === 'cli' && H && H.t === 'casa'){ DIA.hoja = { t: 'buscar', i: H.i, q: '', vuelve: H }; diaHojaPintar(); return; }
     if(que === 'nuevo' && H){ DIA.hoja = { t: 'nuevo', i: H.i, n: '', d: '', vuelve: H.vuelve }; diaHojaPintar(); return; }
     if(que === 'pick' && H && H.t === 'buscar'){
