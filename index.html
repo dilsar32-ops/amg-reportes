@@ -26258,7 +26258,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-02-R936';
+  const APP_BUILD = '2027-01-02-R937';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -68342,7 +68342,11 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     FP_ENCIMADO.set(k, a); return a;
   }
   function fpAreaTxt(room){ return fpPisoPorRevisar(room) ? 'needs review' : fpRoomDisplayAreaSqFt(room).toFixed(1) + ' sq ft'; }
-  function fpCuantosPorRevisar(rooms){ return (rooms || []).filter(r => fpPisoPorRevisar(r)).length; }
+  // (R936) Un cuarto SIN piso al que el técnico le quitó el nombre (Editar nombres: «Remove this room's name and its measurements»)
+  // es basura del escaneo (2 paredes sueltas): ya lo vio y lo quitó. No se cuenta, no sale en las hojas ni como "needs review"
+  // (la hoja de un cliente decía «1 room not included» por un AC Room de 2 paredes que en el plano no existe).
+  function fpCuartoQuitadoSinPiso(r){ return !!(r && r._nombreQuitado && !r.deleted && typeof fpPisoPorRevisar === 'function' && fpPisoPorRevisar(r)); }
+  function fpCuantosPorRevisar(rooms){ return (rooms || []).filter(r => fpPisoPorRevisar(r) && !fpCuartoQuitadoSinPiso(r)).length; }
   // Lo que se pega junto a un total para que diga que le falta un cuarto (vacio si no falta ninguno).
   function fpNotaPorRevisar(rooms){ const n = fpCuantosPorRevisar(rooms); return n ? ` (${n} room${n > 1 ? 's' : ''} not included: needs review)` : ''; }
   function fpDisplayTotalAreaSqFt(data){
@@ -68524,10 +68528,28 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       const op = suyas.reduce((t, x) => t + x.w * x.h, 0), pw = suyas.reduce((t, x) => t + (x.puerta ? x.w : 0), 0);
       closets.push({ name: sa.name, sa, closet: true, floorSqFt: area, ceilingSqFt: area, outlineOk, perimeterFt: per,
         baseboardFt: Math.max(0, per - pw), wallHeightFt, oddHeights: [], heightKnown: wallHeightFt > 0, insideOpenings: 0,
-        grossWallSqFt: per * wallHeightFt, openingSqFt: op, netWallSqFt: Math.max(0, per * wallHeightFt - op), guessedFt: 0 });
+        grossWallSqFt: per * wallHeightFt, openingSqFt: op, netWallSqFt: Math.max(0, per * wallHeightFt - op), guessedFt: 0, abiertoFt: 0 });
     });
+    // (R936) El tramo del borde que la app cerró sola: si va por una pared escaneada (la del cuarto vecino) es pared medida y se
+    // queda; si NINGUNA pared lo cubre es un lado abierto (un paso sin marco, la sala abierta al comedor): no es pared ni lleva
+    // rodapié, igual que en Medir en plano. El perímetro sigue siendo el borde del piso. Los tramos que no quedaron en el borde
+    // final (los usó el contorno y luego los dejó) no cuentan para nada. La puerta que cae en un lado abierto ya va dentro de él.
+    let abiertoFt = 0; const abiertos = [];
+    if(outlineOk && !(room && room._inferido) && typeof fpDistToPolygon === 'function'){
+      const plano = (typeof fpPlanoDe === 'function' && fpPlanoDe(room)) || { rooms: [room] };
+      const ri = (plano.rooms || []).indexOf(room);
+      (gi.bridgeSegs || []).forEach(b => {
+        if(!(b && b.a && b.b && (b.d > 1 || b.cuenta))) return;
+        const mid = { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 };
+        if(![b.a, b.b, mid].every(q => fpDistToPolygon(q, poly) < 0.1)) return;
+        if(typeof fpAiSegmentCoveredByOtherWalls === 'function' && fpAiSegmentCoveredByOtherWalls(plano, ri, b, room.level || 1)) return;
+        abiertoFt += b.d; abiertos.push(b);
+      });
+      abiertoFt = Math.min(abiertoFt, perimeterFt);
+    }
+    if(abiertos.length) resto = resto.filter(x => !(x.pos && abiertos.some(b => fpDistToPolygon(x.pos, [b.a, b.b]) < 0.6)));
     const openingSqFt = resto.reduce((t, x) => t + x.w * x.h, 0), doorWidthFt = resto.reduce((t, x) => t + (x.puerta ? x.w : 0), 0);
-    const grossWallSqFt = perimeterFt * wallHeightFt;
+    const grossWallSqFt = Math.max(0, perimeterFt - abiertoFt) * wallHeightFt;
     return {
       closets,
       floorSqFt, outlineOk,
@@ -68536,7 +68558,8 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // por eso la hoja lo dice en letra, en vez de dejarlo suponer.
       ceilingSqFt: floorSqFt,
       perimeterFt,
-      baseboardFt: Math.max(0, perimeterFt - doorWidthFt),
+      baseboardFt: Math.max(0, perimeterFt - abiertoFt - doorWidthFt),
+      abiertoFt,
       wallHeightFt, oddHeights,
       // Sin altura no hay pared que calcular. Se DECLARA, porque 0.0 en
       // una columna de medidas se lee como "este cuarto no tiene pared",
@@ -69974,12 +69997,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
 
   function fpPlanMeasurements(data, onLevel){
     const t = { rooms: 0, floorSqFt: 0, ceilingSqFt: 0, perimeterFt: 0, baseboardFt: 0,
-                grossWallSqFt: 0, openingSqFt: 0, netWallSqFt: 0, guessedFt: 0, guessedRooms: 0,
+                grossWallSqFt: 0, openingSqFt: 0, netWallSqFt: 0, guessedFt: 0, guessedRooms: 0, abiertoFt: 0, abiertoRooms: 0,
                 odd: [], noHeight: [], noOutline: [], noFloor: [], insideOpenings: 0 };
     if(typeof fpConocerPlano === 'function') fpConocerPlano(data);     // (12-nov) ver fpPlanoDelCuarto
     ((data && data.rooms) || []).forEach((r, i) => {
       if(r.deleted || !(r.walls||[]).length) return;
       if(onLevel && !onLevel(r)) return;
+      if(typeof fpCuartoQuitadoSinPiso === 'function' && fpCuartoQuitadoSinPiso(r)) return;   // (R936)
       const m = fpRoomMeasurements(r);
       t.rooms++;
       // (12-nov, revision) contorno cruzado en "8" o sin contorno: su area no es su piso, no entra al TOTAL
@@ -69987,12 +70011,13 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // Un cuarto sin contorno no aporta perimetro ni pared: sumar su
       // numero inventado contaminaria el TOTAL de toda la casa.
       const keys = m.outlineOk
-        ? ['floorSqFt','ceilingSqFt','perimeterFt','baseboardFt','grossWallSqFt','openingSqFt','netWallSqFt','guessedFt']
+        ? ['floorSqFt','ceilingSqFt','perimeterFt','baseboardFt','grossWallSqFt','openingSqFt','netWallSqFt','guessedFt','abiertoFt']
         : (sinPiso ? [] : ['floorSqFt','ceilingSqFt']);
       keys.forEach(k => { t[k] += m[k]; });
       // (1-nov, Remiendo) el renglón de cada clóset aparte entra al TOTAL: la suma es el total del plano
       (m.closets || []).forEach(c => keys.forEach(k => { t[k] += c[k]; }));
       if(m.guessedFt > 1) t.guessedRooms++;
+      if(m.outlineOk && (m.abiertoFt || 0) > 1) t.abiertoRooms++;
       if(m.oddHeights.length) t.odd.push({ idx: i, room: r, m });
       // Un cuarto sin altura no aporta pared, y el TOTAL lo estaria
       // soltando en silencio: se guarda para decirlo.
@@ -70072,7 +70097,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const line = sheet ? '#c8d0da' : 'var(--line)';
     const fs = sheet ? 15 : 12;
     const all = ((data && data.rooms) || []).map((r, i) => ({ r, i }))
-      .filter(x => !x.r.deleted && (x.r.walls||[]).length && (!onLevel || onLevel(x.r)));
+      .filter(x => !x.r.deleted && (x.r.walls||[]).length && (!onLevel || onLevel(x.r)) && !(typeof fpCuartoQuitadoSinPiso === 'function' && fpCuartoQuitadoSinPiso(x.r)));
     if(!all.length) return '';
     const o = opts || {};
     // (13-nov-2026, Nombres) el nombre como se imprime (con typeof: las pruebas que sacan esta función sola no traen fpNombreImpreso)
@@ -70096,7 +70121,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // que su perimetro, su pared y su rodapie traen un tramo adivinado.
       // (12-nov, revision) el cuarto sin piso que dar lleva su marca; abajo, raya en piso y techo
       const sinPiso = typeof fpPisoPorRevisar === 'function' && fpPisoPorRevisar(r);
-      const mark = (m.guessedFt > 1 ? '<span style="color:#8a6d1a;">&dagger;</span>' : '') + (sinPiso ? '<span style="color:#8a6d1a;">&sect;</span>' : '');
+      const mark = (!sheet && (m.abiertoFt || 0) > 1 ? '<span style="color:#8a6d1a;">&dagger;</span>' : '') + (sinPiso ? '<span style="color:#8a6d1a;">&sect;</span>' : '');
       const dash = '&mdash;';
       // Sin contorno no hay perimetro, y sin perimetro no hay pared ni
       // rodapie. Se pone raya: publicar el numero que sale del lazo seria
@@ -70122,7 +70147,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     const notes = [];
     if(o.compact){
       const bits = [];
-      if(t.guessedRooms) bits.push(`&dagger; part of the boundary was closed by the app, not measured (${n1(t.guessedFt)} ft in ${t.guessedRooms} room${t.guessedRooms>1?'s':''})`);
+      if(!sheet && t.abiertoRooms) bits.push(`&dagger; open side with no wall (${n1(t.abiertoFt)} ft in ${t.abiertoRooms} room${t.abiertoRooms>1?'s':''}): not counted as wall or baseboard`);
       if(t.noHeight.length) bits.push(`&dagger; ${t.noHeight.length} room${t.noHeight.length>1?'s have':' has'} no wall height, so ${t.noHeight.length>1?'they are':'it is'} left out of the Wall SF total`);
       // (12-nov, revision) dice CUAL cuarto falta en el total
       if(t.noFloor.length) bits.push(`&sect; needs review, NOT in the totals: ${t.noFloor.slice(0,4).map(x => nomDe(x.room, x.idx)).join(', ')}${t.noFloor.length>4?`, +${t.noFloor.length-4} more`:''} (room outline crosses itself)`);
@@ -70140,9 +70165,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       // por decision suya; los avisos siguen completos en la app.
       return html + `<div style="font-size:${fs-3}px; line-height:1.5; color:${soft}; padding-top:8px;">${bits.join(' &middot; ')}</div>`;
     }
-    notes.push(`Wall SF is each room's perimeter times its ceiling height, with every door, window and passage deducted (${n1(t.openingSqFt)} sq ft removed from ${n1(t.grossWallSqFt)} sq ft gross).`);
+    notes.push(`Wall SF is each room's walls times its ceiling height, with every door, window and passage deducted (${n1(t.openingSqFt)} sq ft removed from ${n1(t.grossWallSqFt)} sq ft gross). An open side with no wall is not counted.`);
     notes.push(`Ceiling SF assumes one flat ceiling at the height shown. The scan does not measure ceiling shape, so a vaulted, sloped or dropped ceiling is not detected here.`);
-    notes.push(`Baseboard LF is the perimeter less the width of every door and passage. Windows are not deducted.`);
+    notes.push(`Baseboard LF is the length of the walls less the width of every door and passage. Windows are not deducted.`);
     // Lo mas peligroso de todo esto: un total de pared al que le faltan
     // cuartos se ve igual de creible que uno completo.
     // (12-nov, revision) el cuarto sin piso: se dice con nombre y que el TOTAL no lo trae
@@ -70150,18 +70175,18 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     if(t.noOutline.length) notes.push(`<span style="color:#8a6d1a;">${t.noOutline.length} room${t.noOutline.length>1?'s':''} (${t.noOutline.slice(0,4).map(x => nomDe(x.room, x.idx)).join(', ')}) could not be outlined - not enough connected walls - so no perimeter, wall or baseboard figure is given for ${t.noOutline.length>1?'them':'it'} and ${t.noOutline.length>1?'they are':'it is'} left out of those totals. The floor area still stands.</span>`);
     fpStudWallPairs(data, onLevel).forEach(p => notes.push(`<span style="color:#8a6d1a;">${fpStudPartitionNote(p)}</span>`));
     fpStudSinPartir(all).forEach(n => notes.push(`<span style="color:#8a6d1a;">${n}</span>`));
-    if(t.insideOpenings) notes.push(`Wall SF and Baseboard LF cover the room's outer boundary. ${t.insideOpenings} door or opening sits on an interior partition inside a room (a closet divider, for example); that partition is not part of the perimeter, so it is not measured here.`);
+    if(!sheet && t.insideOpenings) notes.push(`Wall SF and Baseboard LF cover the room's outer boundary. ${t.insideOpenings} door or opening sits on an interior partition inside a room (a closet divider, for example); that partition is not part of the perimeter, so it is not measured here.`);
     if(t.noHeight.length) notes.push(`<span style="color:#8a6d1a;">No wall height was recorded for ${t.noHeight.length} room${t.noHeight.length>1?'s':''} (${t.noHeight.slice(0,4).map(x => nomDe(x.room, x.idx)).join(', ')}${t.noHeight.length>4?`, +${t.noHeight.length-4} more`:''}), so no wall area could be calculated for ${t.noHeight.length>1?'them':'it'} and the Wall SF total above does NOT include ${t.noHeight.length>1?'those rooms':'that room'}. Measure ${t.noHeight.length>1?'those walls':'that wall'} on site.</span>`);
-    if(t.guessedRooms) notes.push(`<span style="color:#8a6d1a;">&dagger; ${n1(t.guessedFt)} ft of boundary in ${t.guessedRooms} room${t.guessedRooms>1?'s':''} was closed by the app, not measured. Those rooms' perimeter, wall and baseboard figures include that stretch.</span>`);
+    if(!sheet && t.abiertoRooms) notes.push(`<span style="color:#8a6d1a;">&dagger; ${n1(t.abiertoFt)} ft of open side in ${t.abiertoRooms} room${t.abiertoRooms>1?'s':''} has no scanned wall, so it is not counted as wall or baseboard.</span>`);
     // Tope de 6, como el resto del archivo: una nota por cuarto empujaba
     // las demas advertencias fuera de la hoja sin avisar. Lo que no cabe
     // se DICE, no se pierde.
-    t.odd.slice(0, 6).forEach(o => {
+    if(!sheet) t.odd.slice(0, 6).forEach(o => {
       const list = o.m.oddHeights.map(h => `${n1(h.lengthFt)} ft at ${fpFeetInches(h.heightFt)}`).join(', ');
       const many = o.m.oddHeights.length > 1;
       notes.push(`<span style="color:#8a6d1a;">${nomDe(o.room, o.idx)}: ${list} instead of ${fpFeetInches(o.m.wallHeightFt)}. The figures above use ${fpFeetInches(o.m.wallHeightFt)} for the whole room - check ${many ? 'those walls' : 'that wall'}.</span>`);
     });
-    if(t.odd.length > 6) notes.push(`<span style="color:#8a6d1a;">+ ${t.odd.length - 6} more rooms have a wall measured at a different height. Open Measurements in the app to see them all.</span>`);
+    if(!sheet && t.odd.length > 6) notes.push(`<span style="color:#8a6d1a;">+ ${t.odd.length - 6} more rooms have a wall measured at a different height. Open Measurements in the app to see them all.</span>`);
     // Dos cuartos no pueden ser duenos del mismo piso. Nuestra propia
     // verificacion ya encontro 49 sq ft repetidos en la casa real, y el
     // TOTAL de piso y de techo de arriba los suma dos veces. NO se
@@ -73492,7 +73517,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   }
   function fpTablaMedidasSvg(data, floorNum, x0, y0, w, u){
     const enPiso = r => (r.level || 1) === floorNum;
-    const cuartos = ((data && data.rooms) || []).map((r, i) => ({ r, i })).filter(x => !x.r.deleted && (x.r.walls || []).length && enPiso(x.r));
+    const cuartos = ((data && data.rooms) || []).map((r, i) => ({ r, i })).filter(x => !x.r.deleted && (x.r.walls || []).length && enPiso(x.r) && !fpCuartoQuitadoSinPiso(x.r));
     if(!cuartos.length) return '';
     const t = fpPlanMeasurements(data, enPiso);
     const n1 = v => (+v || 0).toFixed(1), raya = '\u2014';
@@ -73521,7 +73546,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       y += u * 1.75;
       // (12-nov, revision) el cuarto sin piso que dar: marca, raya en piso y techo, fuera del TOTAL
       const sinPiso = typeof fpPisoPorRevisar === 'function' && fpPisoPorRevisar(r);
-      const marca = (m.guessedFt > 1 ? '<tspan fill="#8a6d1a">\u2020</tspan>' : '') + (sinPiso ? '<tspan fill="#8a6d1a">\u00a7</tspan>' : '');
+      const marca = (sinPiso ? '<tspan fill="#8a6d1a">\u00a7</tspan>' : '');
       o += celda(0, y, (closet ? '\u00a0\u00a0' : '') + esc(nombre) + marca);
       o += celda(1, y, sinPiso ? raya : n1(m.floorSqFt));
       o += celda(2, y, (m.outlineOk && m.heightKnown) ? n1(m.netWallSqFt) : raya);
@@ -73537,7 +73562,6 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       + celda(2, y, n1(t.netWallSqFt) + (t.noHeight.length ? '\u2020' : ''), 700, '#1C2530') + celda(3, y, n1(t.ceilingSqFt) + (t.noFloor.length ? '\u00a7' : ''), 700, '#1C2530')
       + celda(4, y, n1(t.perimeterFt), 700, '#1C2530') + celda(5, y, n1(t.baseboardFt), 700, '#1C2530');
     const notas = [];
-    if(t.guessedRooms) notas.push(`\u2020 part of the boundary was closed by the app, not measured (${n1(t.guessedFt)} ft in ${t.guessedRooms} room${t.guessedRooms > 1 ? 's' : ''})`);
     if(t.noHeight.length) notas.push(`\u2020 ${t.noHeight.length} room${t.noHeight.length > 1 ? 's have' : ' has'} no wall height, so ${t.noHeight.length > 1 ? 'they are' : 'it is'} left out of the Wall SF total`);
     if(t.noFloor.length) notas.push(`\u00a7 needs review, NOT in the totals: ${t.noFloor.slice(0, 4).map(x => esc(fpNombreImpreso(x.room) || `Room ${x.idx + 1}`)).join(', ')}${t.noFloor.length > 4 ? `, +${t.noFloor.length - 4} more` : ''}`);
     if(t.noOutline.length) notas.push(`${t.noOutline.length} room${t.noOutline.length > 1 ? 's' : ''} could not be outlined`);
@@ -73589,7 +73613,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
     // pie: cinco casillas
     const yT = svgH - m - hF, yTxt = yT + hF * 0.56, ancho = svgW - 2*m;
     if(conTabla){
-      const nC = fpCuantosRenglones(((data && data.rooms) || []).filter(r => !r.deleted && (r.walls || []).length && (r.level || 1) === floorNum));
+      const nC = fpCuantosRenglones(((data && data.rooms) || []).filter(r => !r.deleted && (r.walls || []).length && (r.level || 1) === floorNum && !fpCuartoQuitadoSinPiso(r)));
       o += fpTablaMedidasSvg(data, floorNum, m + u * 0.6, yT - fpAltoTablaMedidas(nC, u) + u * 0.3, svgW - 2*m - u * 1.2, u);
     }
     o += `<line x1="${m + u * 0.6}" y1="${yT}" x2="${svgW - m - u * 0.6}" y2="${yT}" stroke="#d3dce8" stroke-width="1.2"/>`;
@@ -74405,7 +74429,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
       lvls.forEach((lvl, li) => {
         // (12-nov, la hoja de Aroldo en CompanyCam) un cuarto SIN paredes no se dibuja: tampoco va en la lista ni en "Rooms:"
         // (decía "Closet: -Infinity'-NaN" x -Infinity'-NaN" · 0.0 sq ft" y contaba 7 cuartos con 6 en el dibujo)
-        const lvlRooms = rooms.map((r, i) => ({r, i})).filter(x => !x.r.deleted && (x.r.walls || []).length && (!multi || (x.r.level||1) === lvl));
+        const lvlRooms = rooms.map((r, i) => ({r, i})).filter(x => !x.r.deleted && (x.r.walls || []).length && (!multi || (x.r.level||1) === lvl) && !fpCuartoQuitadoSinPiso(x.r));
         // (20-oct) El dibujo de la hoja que se manda: con la caja que le va a tocar en la hoja (fpMakeSheet:
         // 1142 px de ancho; de alto lo que deja la banda de abajo) sabe a cuántos puntos impresos sale cada
         // letra. Si al armar la hoja la caja salió de otro tamaño, fpAjustarLetraHoja lo vuelve a dibujar.
