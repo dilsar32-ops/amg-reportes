@@ -26258,7 +26258,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-02-R935';
+  const APP_BUILD = '2027-01-02-R936';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -123175,6 +123175,8 @@ function lumiIncompleteSpeechReply(text){
   //     (ruta_orden_poner). Se aplica a la tarjeta RUTA DE HOY en rdmtMsgsMapa: así el manager y la cuadrilla la ven igual. Si el manager
   //     la manda o la cambia DESPUÉS, manda la del manager.
   //   · Sin ruta hoy, sigue la última que mandó un manager a ese destino (ruta_ultimas, hasta 14 días), con lo que siga en el mapa.
+  //     (R936, 2-ene-2027, el dueño) …pero NO si hoy le mandaron ruta a un grupo del que la persona es miembro (va con ellos; Ayala con
+  //     Team minor seguía con James Garton y Mark Valentine del 31-dic); y la casa que el mapa ya cerró (pick up hecho) no sigue.
   //   · Etiqueta arriba de cada casa al acercar el mapa (NUEVO, INICIO, SECANDO, PICK UP, PRÓXIMO PICK UP, NO SE PUDO).
   //   · Dedo sostenido de la cuadrilla en su parada: + «Que sea la siguiente» (el líder), «Marcar: próximo pick up» y «Cómo llegar».
   // Sin fr-57 (404): todo como antes. Aparte de lo de Faro: solo enganches de una línea con typeof.
@@ -123221,16 +123223,18 @@ function lumiIncompleteSpeechReply(text){
   function rdmtLoMsgs(lista){
     try{
       if(RDMT_LO.ok !== true || !Array.isArray(lista)) return lista;
-      const hoy = todayStr(), firma = lista.length + '|' + (lista[0] && lista[0].id) + '|' + (lista[lista.length - 1] && lista[lista.length - 1].id) + '|' + RDMT_LO.ver + '|' + hoy + '|' + (typeof RDMT_CL !== 'undefined' ? RDMT_CL.cache.size : 0);   // (R676) + los tramos que ya llegaron
+      const hoy = todayStr(), firma = lista.length + '|' + (lista[0] && lista[0].id) + '|' + (lista[lista.length - 1] && lista[lista.length - 1].id) + '|' + RDMT_LO.ver + '|' + hoy + '|' + (typeof RDMT_CL !== 'undefined' ? RDMT_CL.cache.size : 0) + '|' + (RDMT.ultimo && Array.isArray(RDMT.ultimo.trabajos) ? RDMT.ultimo.trabajos.length + '/' + (RDMT.ultimo.ocultas || []).length : 'x');   // (R676) + los tramos que ya llegaron   // (R936) + el mapa calculado
       if(RDMT_LO.cache && RDMT_LO.cache.firma === firma) return RDMT_LO.cache.out;
       const esRuta = m => m && !m.borrado_at && (Array.isArray(m.adjuntos) ? m.adjuntos : []).find(z => z && z.tipo === 'ruta' && String(z.fecha) === hoy);
       const conHoy = new Set(lista.filter(m => { const z = esRuta(m); return !!z && !z.pasada; }).map(m => typeof rdmtDestDeMsg === 'function' ? rdmtDestDeMsg(m) : '').filter(Boolean));   // (R759-5) recibir un pase no es tener ruta nueva hoy: la de días antes SIGUE (y el pase entra en ella)
       // (R699) quién ya tiene ruta HOY, también por su grupo (y el grupo, por su gente), y las casas que hoy ya van en una ruta
       const grs = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []), gente = id => { const g = grs.find(y => y && String(y.id) === id); return g ? (g.miembros || []).map(x => x && String(x.user_id || '')).filter(Boolean) : []; };
-      const tieneHoy = k => { if(conHoy.has(k)) return true; const o = typeof rdmtDestObj === 'function' ? rdmtDestObj(k) : null; if(!o) return false;
-        if(o.t === 'c') return grs.some(g => g && conHoy.has('g:' + g.id) && gente(String(g.id)).includes(o.id));
-        if(o.t === 'g') return gente(o.id).some(u => conHoy.has('c:' + u));
-        return false; };
+      // (R936, 2-ene-2027, el dueño) la persona va HOY con un grupo suyo (le mandaron ruta al grupo, no quitada): su directa vieja no sigue
+      const grHoy = new Set(lista.filter(m => { const z = esRuta(m); return !!z && !z.pasada && !z.quitada && m.para_grupo_id; }).map(m => String(m.para_grupo_id)));
+      const vaConGrupo = k => { const o = typeof rdmtDestObj === 'function' ? rdmtDestObj(k) : null; return !!o && o.t === 'c' && grs.some(g => g && grHoy.has(String(g.id)) && gente(String(g.id)).includes(o.id)); };
+      // (R936) las casas que el mapa ya calculó (solo la cuadrilla, en SUS rutas): la que ya no está activa (pick up hecho) no sigue
+      let enMapa = null; try{ if(typeof rdmtSoyJefe === 'function' && !rdmtSoyJefe() && RDMT.ultimo && Array.isArray(RDMT.ultimo.trabajos)) enMapa = RDMT.ultimo.trabajos.concat(Array.isArray(RDMT.ultimo.ocultas) ? RDMT.ultimo.ocultas : []); }catch(e){ enMapa = null; }
+      const rutaMia = k => { try{ const yo = typeof SES !== 'undefined' && SES ? String(SES.user_id || '') : ''; return (!!yo && k === 'c:' + yo) || (/^g:/.test(k) && typeof rdmtRutaEsMia === 'function' && rdmtRutaEsMia(k.slice(2))); }catch(e){ return false; } };
       const casasHoy = new Set(); lista.filter(esRuta).forEach(m => { const z = esRuta(m); (Array.isArray(z.paradas) ? z.paradas : []).forEach(p => { if(p && p.k) casasHoy.add(String(p.k)); }); });
       const extra = [];
       RDMT_LO.sigue = new Map();
@@ -123238,9 +123242,11 @@ function lumiIncompleteSpeechReply(text){
         const m = { id: String(u.id), de_user_id: u.de_user_id || null, de_nombre: u.de_nombre || '', para_user_id: u.para_user_id || null, para_grupo_id: u.para_grupo_id || null,
           para_casual_id: null, para_todos: false, para_nombre: u.para_nombre || '', created_at: String(u.created_at || ''), texto: '' };
         const k = rdmtDestDeMsg(m); if(!k || conHoy.has(k)) return;
-        if(/^c:/.test(k) && typeof rdmtRutaDeEquipo === 'function' && rdmtRutaDeEquipo(k, Date.parse(u.created_at || '') || 0, lista)) return;   // (R709) su equipo ya tiene una más nueva   // (R700) solo si a ESE destino se le mandó ruta hoy (por su grupo, no: Aníbal perdía la suya)
+        if(/^c:/.test(k) && typeof rdmtRutaDeEquipo === 'function' && rdmtRutaDeEquipo(k, Date.parse(u.created_at || '') || 0, lista)) return;   // (R709) su equipo ya tiene una más nueva
+        if(vaConGrupo(k)) return;   // (R936) hoy va con su grupo: la directa vieja no sigue (antes R700 la dejaba seguir: Aníbal; el dueño lo cambió el 2-ene-2027)
         const a = Object.assign({}, u.ruta, { fecha: hoy, sigue: String(u.ruta.fecha || '') }); delete a.cambio; delete a.pasada; delete a.modo;
         if(Array.isArray(a.paradas)) a.paradas = a.paradas.filter(p => !(p && p.k && casasHoy.has(String(p.k)))).map(p => Object.assign({}, p, { sg: 1 }));   // (R709) sg: sigue de ayer   // (R699) la casa que hoy ya va en otra ruta, se queda allá
+        try{ if(enMapa && Array.isArray(a.paradas) && rutaMia(k)) a.paradas = a.paradas.filter(p => !(p && p.k && !/^n:/.test(String(p.k)) && cliPuntoOk(p.lat, p.lng) && !enMapa.some(t => rdmtEsParada(t, p)))); }catch(e){}   // (R936) la casa que el mapa ya cerró (pick up hecho) no sigue
         if(!Array.isArray(a.paradas) || !a.paradas.length) return;
         try{ if(typeof rdmtOrdenCorto === 'function' && Array.isArray(a.paradas) && a.paradas.length > 1){   // (R676) de nuevo, el orden más corto
           const con = a.paradas.filter(p => p && cliPuntoOk(p.lat, p.lng)), sin = a.paradas.filter(p => !(p && cliPuntoOk(p.lat, p.lng)));
@@ -140909,6 +140915,8 @@ html body.rd-msgs .msg-root .msg-b.voy .msg-meta{color:#5b6573} html body.rd-msg
         if(eq === '-') return out;
         if(eq){ var E = diaEquipos(fecha).filter(function(x){ return x.g === eq; })[0]; if(E){ out.ps = E.a.paradas; out.g = eq; out.real = true; return out; } }
         var R = (typeof rcxMiRutaMsg === 'function') ? rcxMiRutaMsg() : null;
+        if(!(R && R.a && Array.isArray(R.a.paradas) && R.a.paradas.length && !R.a.sigue)){   // (R936) sin ruta de hoy «suya» (la del grupo es del encargado: rdmtRutaEsMia) pero hoy UN grupo suyo tiene ruta: fue con ellos
+          var E1 = diaEquipos(fecha); if(E1.length === 1){ out.ps = E1[0].a.paradas; out.g = E1[0].g; out.real = true; return out; } }
         if(R && R.a && Array.isArray(R.a.paradas)){ out.ps = R.a.paradas; out.g = (R.m && R.m.para_grupo_id) ? String(R.m.para_grupo_id) : ''; out.real = !R.a.sigue && out.ps.length > 0; out.sigue = !!R.a.sigue; }
         return out;
       }
