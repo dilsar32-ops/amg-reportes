@@ -26258,7 +26258,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-labor-continu
   // "did this phone really get the update?" has been the wrong answer more
   // than once, because installing over a running app leaves the old bundle
   // live until it is fully closed.
-  const APP_BUILD = '2027-01-02-R931';
+  const APP_BUILD = '2027-01-02-R932';
 
   // LA REJA DEL AUTO-ACTUALIZADOR.
   // Que tan nuevo tiene que ser el codigo NATIVO (camara, escaner, voz) para
@@ -118369,11 +118369,10 @@ function lumiIncompleteSpeechReply(text){
     const rdmtDuenoHoy0 = (w, hoy, RE) => { if(!w || w.tipo === 'nuevo') return rdmtDuenoDe(w, hoy);
       if(w.vaNuevo){ const dn = rdmtDuenoDe({ tipo: 'nuevo', va: w.vaNuevo }, hoy); if(dn) return dn; }   // (R744) el nuevo de esta casa: quien lo tomó
       if(w.grupoId && rdmtRecibe(w.grupoId) && ((d && (d.gruposTodos || d.grupos)) || []).some(g => g && g.id === w.grupoId)) return 'g:' + w.grupoId;   // (R744) la casa de un grupo de equipo: de ese grupo (su ruta, o una suya)
-      let mejor = null;
-      (RE || []).forEach(r => { if(!r || !r.enviada || /^auto:/.test(String(r.enviada)) || !(r.ws || []).length) return; const o = rdmtDestObj(r.key); if(!o || (o.t !== 'c' && o.t !== 'g')) return;
-        const x = rdmtMejorLugar(r.ws, RDMT.bodega, w); if(x && Number.isFinite(+x.mas) && (!mejor || x.mas < mejor.mas - 1e-9)) mejor = { mas: +x.mas, o }; });
-      if(mejor && !rdmtDuenoDe(w, hoy)) w.porCerca = true;   // (R759-S) nadie de un equipo ha ido en 2 días: va ahí solo por estar de camino
-      return mejor ? (mejor.o.t === 'g' ? 'g:' + mejor.o.id : mejor.o.id) : rdmtDuenoDe(w, hoy); };
+      // (R932, el dueño: «ellos ya tienen su ruta; no porque aparezca otro trabajo se lo va a agarrar como parada 1») UNA RUTA MANDADA NO SE
+      // TOCA: la casa sin dueño ya no se mete sola en la ruta donde «quedaba de camino» (R759-S, w.porCerca); queda «Sin ruta hoy» hasta que
+      // el manager la mande. Solo queda el dueño de verdad: quien fue en los últimos 2 días (rdmtDuenoDe).
+      return rdmtDuenoDe(w, hoy); };
     const fuera = (RDMT.plan && RDMT.plan.fuera) || {}, por = new Map();
     (ts || []).forEach(w => { if(w && w.porCerca) w.porCerca = false; });   // (R759-S)
     // (R759-1) «Quitárselas» (hoja Mandar, R755): a quien HOY se le mandó una ruta nueva SIN las casas de su ruta de días antes (la que
@@ -118394,21 +118393,26 @@ function lumiIncompleteSpeechReply(text){
     por.forEach((ws, id0) => (/^g:/.test(id0) ? miembrosDe(id0.slice(2)).filter(u => !jefeId || u !== jefeId || ws.some(w => w && w.va && String(w.va.user_id || '') === jefeId)) /* (R825) */ : [id0]).forEach(id => { try{ if(AP[id]){ AP[id].ps = AP[id].ps.concat(ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: 0 }))); return; }
       const p0 = pers.get(id); AP[id] = { n: String((p0 && p0.n) || ''), ps: ws.map(w => ({ k: String(w.k || ''), cliente: String(w.cliente || ''), direccion: String(w.direccion || ''), lat: +w.lat, lng: +w.lng, dia: w.tipo === 'activo' ? (+w.dia || 0) : 0 })) }; }catch(e){} }));
     if(rdmtSoyJefe()){ RDMT.autoPlan = AP; try{ RDMT.autoRutasR = rdmtAutoRutasDe(RE); RDMT.autoRutas = [...new Set(RDMT.autoRutasR.flatMap(r => r.ids))].sort(); }catch(e){ RDMT.autoRutasR = []; RDMT.autoRutas = []; } }   // (R674) a la nube con el plan del día: cada líder lee lo suyo (fr-66); (R906, 31-dic) y con qué rutas se armó
+    const fueraDeMandada = new Set();   // (R932) las casas que NO entran a una ruta mandada: tampoco van en el plan del día (AP.ps)
     por.forEach((ws, id) => {
       const esG = /^g:/.test(id), key = esG ? id : 'c:' + id, deMiGrupo = x => { if(esG) return false; try{ return [x.key].concat(x.otros || []).some(k => { const o = rdmtDestObj(k); if(!o || o.t !== 'g') return false;   // (R697) la ruta de su grupo
           const g = (typeof MSG !== 'undefined' && Array.isArray(MSG.grupos) ? MSG.grupos : []).find(y => y && String(y.id) === o.id); return !!g && (g.miembros || []).some(m => m && String(m.user_id || '') === id); })
           || (!!x.gid && x.gid === 'l:' + id); }catch(e){ return false; } };
       const r = RE.find(x => x && (x.key === key || (x.otros || []).includes(key) || (esG && x.gid === id.slice(2)))) || (() => { const gT = new Set(ws.map(w => { const v = w && (w.tipo === 'nuevo' ? w.va : w.vaNuevo); return v ? (eqId(v, uidDe(v)) || (v.grupo_id && !/^l:/.test(String(v.grupo_id)) ? String(v.grupo_id) : '')) : ''; }).filter(Boolean)), deSuToma = x => !gT.size || [x.key].concat(x.otros || []).some(k => { const o = rdmtDestObj(k); return !!o && o.t === 'g' && gT.has(String(o.id)); });   /* (R824, el dueño: «tomé trabajos con team samuel y el mapa los pone en la ruta de Anderson») el trabajo tomado va solo a la ruta del grupo con que se tomó; la ruta vieja de otro grupo donde también está (Team Anderson del 17-dic) ya no se lo lleva */ const c = RE.filter(x => x && x.enviada && !/^auto:/.test(String(x.enviada)) && deMiGrupo(x) && deSuToma(x)); return c.length === 1 ? c[0] : null; })()   /* (R818) solo si es de UN grupo con ruta: quien está en varios (el manager) lleva su ruta propia; antes caía en la primera (la de team anibal) */
         || (esG ? RE.find(x => { if(!x || !x.enviada || /^auto:/.test(String(x.enviada))) return false; const o = rdmtDestObj(x.key); return !!o && o.t === 'c' && o.id !== jefeId && !(typeof RDMT_LO !== 'undefined' && RDMT_LO.sigue && RDMT_LO.sigue.has(String(x.id))) /* (R825) no la ruta vieja de un miembro */ && miembrosDe(id.slice(2)).includes(o.id); }) : null);   // (R744) el grupo sin ruta suya: la de uno de sus miembros
-      if(r){ ws.forEach(w => { const x = rdmtMejorLugar(r.rem || [], r.desde || RDMT.bodega, w); const i = x ? x.i : (r.rem || []).length;
+      if(r){ // (R932, el dueño) UNA RUTA MANDADA NO SE TOCA: solo entra lo que esa cuadrilla tomó con «Yo voy»; la casa que apareció después queda «Sin ruta hoy»
+        const mandada = !!r.enviada && !/^auto:/.test(String(r.enviada)), toma = w => !!(w && ((w.tipo === 'nuevo' && w.va) || w.vaNuevo));
+        const meter = mandada ? ws.filter(toma) : ws; if(mandada) ws.forEach(w => { if(!toma(w)) fueraDeMandada.add(String(w.k || '')); });
+        meter.forEach(w => { const x = rdmtMejorLugar(r.rem || [], r.desde || RDMT.bodega, w); const i = x ? x.i : (r.rem || []).length;
         const pos = i < (r.rem || []).length ? r.ws.indexOf(r.rem[i]) : r.ws.length; if(!rdmtHecha(w, null)) r.rem.splice(i, 0, w); /* (R726) lo ya hecho no es «lo que falta» */ r.ws.splice(pos < 0 ? r.ws.length : pos, 0, w); });
-        r.auto = (r.auto || 0) + ws.length; r.mi = rdmtLargo(RDMT.bodega, r.ws); return; }
+        if(meter.length){ r.auto = (r.auto || 0) + meter.length; r.mi = rdmtLargo(RDMT.bodega, r.ws); } return; }
       const p = pers.get(id), g0 = (ws[0].gente || []).find(x => x && String(x.id) === id);
       const nombre = (esG && (EQ.find(g => String(g.id) === id.slice(2)) || {}).nombre) /* (R825) el nombre del equipo primero */ || (esG && ws[0].va && ws[0].va.grupo_nombre) || (esG && (rdmtGrupoDe(d, id.slice(2)) || {}).nombre) /* (R744) */ || (p && p.n) || (g0 && g0.n) || (ws[0].va && ws[0].va.quien_nombre) || '';   // (R698) la del grupo: su nombre
       const ord = rdmtOrdenCorto(RDMT.bodega, ws), t = Date.now();   // (R674) el orden más corto
       RE.push({ key, id: 'auto:' + id, at: t, at0: t, de: '', deId: '', nombre, paradas: [], cambio: null, firma: '', otros: [], nombres: [], gid: rdmtGidDe(d, key),
         ws: ord, rem: ord.filter(w => !rdmtHecha(w, null)), desde: rdmtDesdeDe(d, rdmtGidDe(d, key), RDMT.bodega), enviada: 'auto:' + id, auto: ord.length, sola: true, mi: rdmtLargo(RDMT.bodega, ord) });
     });
+    if(fueraDeMandada.size) Object.keys(AP).forEach(id => { if(AP[id] && Array.isArray(AP[id].ps)) AP[id].ps = AP[id].ps.filter(p => !fueraDeMandada.has(String(p && p.k || ''))); });   // (R932) ni al teléfono de la cuadrilla
     // (R759-4) LA CASA QUE HOY QUEDÓ EN LA RUTA DE OTRO EQUIPO (se le mandó hoy a otro: D5, o estaba en la ruta de días antes que sigue: R699).
     // El teléfono del equipo de antes no puede leer la ruta del otro (no es su plática) y la seguía enseñando en «Mi ruta»: los dos equipos
     // iban a la misma casa. Va con el plan del día (fr-48/fr-66, sin SQL nuevo): plan.auto[cuenta].fuera = [{ k: la parada, at: cuándo se mandó
